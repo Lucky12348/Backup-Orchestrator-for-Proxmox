@@ -9,6 +9,7 @@ import { pbsConfigNote } from "../src/views/disks/diskModel.ts";
 import {
   autoTitle,
   firstOccurrence,
+  isAutoTitle,
   newPlanForm,
   planFormFromEvent,
   planPayload,
@@ -21,6 +22,8 @@ import {
 import { describeSchedule, formFromJob, formToValues, jobLabel, jobProblems, parseSchedule } from "../src/views/resources/jobsModel.ts";
 
 const FR = translations.fr.planningV2.form;
+const EN = translations.en.planningV2.form;
+const AUTO_TEXTS = { en: EN, fr: FR };
 const PARIS = "Europe/Paris";
 // Monday 16 Nov 2026, 12:00 Paris.
 const NOW = new Date("2026-11-16T11:00:00Z");
@@ -94,12 +97,43 @@ test("planning form: payload, and an edit keeps the first occurrence while the s
   assert.deepEqual([created.disk_serial, created.vm_groups, created.start_mode, created.auto_eject_after_success], ["WD-A", [], "auto_on_disk_detected", true]);
 
   const event = { ...created, recurrence_type: "weekly" as const, window_starts_at: "2026-10-05T07:00:00Z" };
-  const editForm = planFormFromEvent(event, PARIS);
+  const editForm = planFormFromEvent(event, PARIS, AUTO_TEXTS);
   assert.equal(editForm.preset, "weekly");
   assert.equal(planPayload(editForm, FR, "fr", NOW, PARIS).window_starts_at, "2026-10-05T07:00:00Z"); // rotation order kept
   const moved = { ...editForm, hour: 10 };
   assert.notEqual(scheduleKey(moved), editForm.original?.key);
   assert.equal(planPayload(moved, FR, "fr", NOW, PARIS).window_starts_at, "2026-11-19T09:00:00.000Z");
+});
+
+test("B63: every name autoTitle writes is recognised, whatever the schedule and the language", () => {
+  for (const [lang, texts] of [["fr", FR], ["en", EN]] as const)
+    for (const unit of ["daily", "weekly", "monthly"] as const)
+      for (const interval of [1, 2, 5, 52])
+        for (const weekdays of [[0], [3], [0, 3], [1, 4, 6], [0, 1, 2, 3, 4, 5, 6]]) {
+          const title = autoTitle(form({ preset: "custom", unit, interval, weekdays, monthDay: 31, hour: 5, minute: 3 }), texts, lang);
+          assert.ok(isAutoTitle(title, AUTO_TEXTS), title);
+        }
+});
+
+test("B63: a typed name is never taken for a generated one", () => {
+  for (const title of [
+    "", "Rotation", "Coffre", "Rotation chaque jeudi", "Rotation chaque jeudi à 5:03", "Rotation chaque jeudi à 25:03", "rotation chaque jeudi à 05:03",
+    "Rotation Chaque jeudi à 05:03", "Rotation chaque jeudi à 05:03 ", "Rotation chaque jeudi à 05:03 (coffre)", "Copie de Rotation chaque jeudi à 05:03",
+    "Rotation chaque jeudi et lundi à 05:03", "Rotation chaque semaine à 05:03", "Rotation every jeudi at 05:03", "Rotation tous les 1 jours à 05:03",
+    "Rotation tous les 60 jours à 05:03", "Rotation le 32 de chaque mois à 05:03", "Rotation le 05 de chaque mois à 05:03",
+  ]) assert.ok(!isAutoTitle(title, AUTO_TEXTS), title);
+});
+
+test("B63: a generated name follows the schedule, also when it was already out of date; a typed one stays", () => {
+  // Saved schedule: every Sunday 09:00.
+  const saved = (title: string) =>
+    planFormFromEvent({ ...planPayload(form({ diskSerials: ["a"] }), FR, "fr", NOW, PARIS), title }, PARIS, AUTO_TEXTS);
+  const titleAt = (title: string, hour: number) => planPayload({ ...saved(title), hour }, FR, "fr", NOW, PARIS).title;
+  assert.equal(titleAt("Rotation chaque dimanche à 09:00", 10), "Rotation chaque dimanche à 10:00");
+  assert.equal(titleAt("Rotation every Sunday at 09:00", 10), "Rotation chaque dimanche à 10:00");
+  assert.equal(titleAt("Rotation chaque jeudi à 05:03", 9), "Rotation chaque dimanche à 09:00"); // out of date, schedule untouched
+  assert.equal(titleAt("Coffre du bureau", 10), "Coffre du bureau");
+  assert.equal(titleAt("Rotation chaque dimanche à 09:00 (coffre)", 10), "Rotation chaque dimanche à 09:00 (coffre)");
 });
 
 test("datastore health: disk notes and the dashboard 'To do'", () => {

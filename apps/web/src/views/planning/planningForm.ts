@@ -108,7 +108,8 @@ export interface EventLike {
   verify_after_backup?: boolean | null;
 }
 
-export function planFormFromEvent(event: EventLike, tz: string): PlanForm {
+/** `autoTexts`: the form texts of every language, to recognise a generated name (B63). */
+export function planFormFromEvent(event: EventLike, tz: string, autoTexts: AutoTexts): PlanForm {
   const local = zoned(new Date(event.window_starts_at), tz);
   const config = event.recurrence_config ?? {};
   const interval = Number(config.interval ?? 1) || 1;
@@ -118,7 +119,7 @@ export function planFormFromEvent(event: EventLike, tz: string): PlanForm {
     unit === "weekly" && interval === 1 ? "weekly" : unit === "weekly" && interval === 2 ? "biweekly" : unit === "monthly" && interval === 1 ? "monthly" : "custom";
   const form: PlanForm = {
     title: event.title,
-    titleTouched: true,
+    titleTouched: !isAutoTitle(event.title, autoTexts),
     preset,
     unit,
     interval,
@@ -175,6 +176,37 @@ function scheduleSentence(form: PlanForm, texts: FormTexts, lang: Lang): string 
 export function autoTitle(form: PlanForm, texts: FormTexts, lang: Lang): string {
   const when = scheduleSentence(form, texts, lang);
   return texts.autoTitle.replace("{when}", when.charAt(0).toLocaleLowerCase(lang) + when.slice(1));
+}
+
+export type AutoTexts = Record<Lang, FormTexts>;
+
+/** B63: a name `autoTitle` writes, in any language and for ANY schedule (names
+ * saved before the fix may describe an older one). The schedule is read from
+ * the name, then the name written again from it: the two must be identical. */
+export function isAutoTitle(title: string, autoTexts: AutoTexts): boolean {
+  return (Object.keys(autoTexts) as Lang[]).some((lang) => {
+    const texts = autoTexts[lang];
+    const s = texts.sentence;
+    const templates: [string, Unit][] = [
+      [s.daily, "daily"], [s.dailyN, "daily"], [s.weekly, "weekly"], [s.weeklyN, "weekly"], [s.monthly, "monthly"], [s.monthlyN, "monthly"],
+    ];
+    return templates.some(([template, unit]) => {
+      const pattern = texts.autoTitle
+        .replace("{when}", template)
+        .replace("{time}", "(?<hour>[01]\\d|2[0-3]):(?<minute>[0-5]\\d)")
+        .replace("{weekday}", "(?<days>.+)")
+        .replace("{n}", "(?<n>\\d+)")
+        .replace("{day}", "(?<day>\\d+)");
+      const found = new RegExp(`^${pattern}$`, "i").exec(title)?.groups;
+      if (!found) return false;
+      const interval = Number(found.n ?? 1);
+      const monthDay = Number(found.day ?? 1);
+      if (interval < 1 || interval > 52 || monthDay < 1 || monthDay > 31) return false;
+      const weekdays = [0, 1, 2, 3, 4, 5, 6].filter((day) => found.days?.includes(weekdayName(day, lang, "long")));
+      const form = { ...newPlanForm(""), preset: "custom" as const, unit, interval, monthDay, weekdays, hour: Number(found.hour), minute: Number(found.minute) };
+      return autoTitle(form, texts, lang) === title;
+    });
+  });
 }
 
 /** « Chaque dimanche à 09:00, sur WD 4 To puis Toshiba 3 To en alternance · toutes vos sauvegardes (main) » */

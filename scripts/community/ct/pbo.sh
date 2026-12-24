@@ -48,6 +48,14 @@ function update_script() {
     $STD runuser -u postgres -- pg_dump --format=custom --file="$BACKUP_FILE" pbo
     msg_ok "Backed up the database to $BACKUP_FILE"
 
+    # Older units: add what is missing (quick stop with open browser tabs, disk photos).
+    UNIT=/etc/systemd/system/pbo.service
+    grep -q -- "--timeout-graceful-shutdown" "$UNIT" || sed -i '/^ExecStart=/s/$/ --timeout-graceful-shutdown 5/' "$UNIT"
+    grep -q "^TimeoutStopSec=" "$UNIT" || sed -i '/^RestartSec=/a TimeoutStopSec=20' "$UNIT"
+    grep -q "^StateDirectory=" "$UNIT" || sed -i '/^EnvironmentFile=/a StateDirectory=pbo' "$UNIT"
+    grep -q "^StateDirectoryMode=" "$UNIT" || sed -i '/^StateDirectory=/a StateDirectoryMode=0750' "$UNIT"
+    systemctl daemon-reload
+
     msg_info "Stopping Service"
     systemctl stop pbo
     msg_ok "Stopped Service"

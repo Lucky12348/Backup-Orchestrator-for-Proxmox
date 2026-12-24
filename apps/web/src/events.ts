@@ -1,9 +1,13 @@
 // Real-time channel: ONE EventSource on /api/v1/events shared by the whole
 // app (wizard included). The browser reconnects by itself and sends
 // Last-Event-ID; when the stream is closed for good (401, server restart
-// refusing the request…) we retry ourselves with a growing delay.
+// refusing the request…) we retry ourselves with a growing delay. A break is
+// also reported to connection.ts, which tells whether PBO still answers (B60);
+// when it is back the stream is opened again at once.
 //
 // Consumers use `subscribe()` (or the useEvents() hook in useEvents.ts).
+
+import { checkConnection, isOnline, onConnectionChange } from "./connection.ts";
 
 export type AppEventType =
   | "disk.added"
@@ -127,6 +131,7 @@ function open() {
       source = null;
       scheduleRetry();
     }
+    void checkConnection();
     // CONNECTING: the browser retries by itself (server `retry:` hint).
   };
   APP_EVENT_TYPES.forEach((type) => next.addEventListener(type, (raw) => dispatch(type, raw as MessageEvent<string>)));
@@ -140,6 +145,14 @@ function scheduleRetry() {
   }, retryDelay);
   retryDelay = Math.min(retryDelay * 2, MAX_RETRY_MS);
 }
+
+/** PBO answers again: no waiting for the retry delay (ours or the browser's). */
+onConnectionChange(() => {
+  if (!isOnline() || connected || users === 0) return;
+  close();
+  retryDelay = 2000;
+  open();
+});
 
 function close() {
   window.clearTimeout(retryTimer);

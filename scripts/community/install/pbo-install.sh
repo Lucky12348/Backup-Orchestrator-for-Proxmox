@@ -85,12 +85,18 @@ User=pbo
 Group=pbo
 WorkingDirectory=/opt/pbo/apps/api
 EnvironmentFile=/etc/pbo/pbo.env
+# Writable data (disk photos): /var/lib/pbo, also under ProtectSystem=strict.
+StateDirectory=pbo
+StateDirectoryMode=0750
 Environment=PYTHONDONTWRITEBYTECODE=1
 # Clear message (no traceback) when the database is not UTF8.
 ExecStartPre=/opt/pbo/.venv/bin/python -m app.db.preflight
-ExecStart=/opt/pbo/.venv/bin/uvicorn app.main:app --host 0.0.0.0 --port 443 --ssl-certfile /etc/pbo/tls/cert.pem --ssl-keyfile /etc/pbo/tls/key.pem --no-server-header
+ExecStart=/opt/pbo/.venv/bin/uvicorn app.main:app --host 0.0.0.0 --port 443 --ssl-certfile /etc/pbo/tls/cert.pem --ssl-keyfile /etc/pbo/tls/key.pem --no-server-header --timeout-graceful-shutdown 5
 Restart=on-failure
 RestartSec=5
+# An open browser tab keeps /api/v1/events open: uvicorn waits 5 s for it, then
+# the app stops its own tasks. systemd kills what is left after 20 s.
+TimeoutStopSec=20
 AmbientCapabilities=CAP_NET_BIND_SERVICE
 CapabilityBoundingSet=CAP_NET_BIND_SERVICE
 NoNewPrivileges=yes

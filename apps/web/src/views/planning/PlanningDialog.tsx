@@ -4,7 +4,7 @@ import { ArrowDown, ArrowUp, Check, ChevronRight } from "lucide-react";
 import { createScheduledBackupEvent, deleteScheduledBackupEvent, getDatastores, updateScheduledBackupEvent, type SourceDatastore } from "../../api";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "../../components/ui/dialog";
 import { cn } from "../../components/ui/utils";
-import type { Language, TranslationDictionary } from "../../i18n";
+import { translations, type Language, type TranslationDictionary } from "../../i18n";
 import { ApiError } from "../../notices";
 import { openRunModal } from "../../runs/openRun";
 import type { ExternalDisk, ScheduledBackupEvent, VirtualMachine } from "../../types";
@@ -31,6 +31,9 @@ import {
   type Preset,
   type Unit,
 } from "./planningForm";
+
+/** Generated names are recognised in both languages (B63). */
+const AUTO_TEXTS = { en: translations.en.planningV2.form, fr: translations.fr.planningV2.form };
 
 /** "duplicate" (context menu): the event's settings in a new planning. */
 export type DialogState = { mode: "create"; start: Date } | { mode: "edit"; event: ScheduledBackupEvent } | { mode: "duplicate"; event: ScheduledBackupEvent };
@@ -104,9 +107,9 @@ export function PlanningDialog({
   useEffect(() => {
     if (!state) return setForm(null);
     setTouched(false);
-    if (state.mode === "edit") setForm(planFormFromEvent(state.event as never, tz));
+    if (state.mode === "edit") setForm(planFormFromEvent(state.event as never, tz, AUTO_TEXTS));
     else if (state.mode === "duplicate") {
-      const copy = planFormFromEvent(state.event as never, tz);
+      const copy = planFormFromEvent(state.event as never, tz, AUTO_TEXTS);
       setForm({ ...copy, title: fill(text.copyOf, { title: state.event.title }), titleTouched: true });
     } else {
       const local = zoned(state.start, tz);

@@ -842,7 +842,7 @@ should reach them — and every call is additionally protected with an
   scroll-spy (`settingsModel.activeSection`), a list on small screens,
   `#<section>` / `#settings-<section>` opens a section.
 
-## Planning deletion, cancelled runs, connection loss (B58–B61)
+## Planning deletion, cancelled runs, connection loss, service stop (B58–B63)
 
 - **Planned runs that have not started never hold a planning (B58)**:
   `planning_scheduler.delete_planning` / `update_planning` withdraw them
@@ -859,10 +859,27 @@ should reach them — and every call is additionally protected with an
   route every 3 s; `ConnectionToast` is the ONE toast, `useReconnect(reload)`
   reloads. Requests are never replayed. Show errors with
   `useErrorToast(t)(error, codeTexts?)` (silent on `network`), never
-  `error.message`.
+  `error.message`. A broken real-time stream (`events.ts` `onerror`) calls
+  `checkConnection()`: one probe at a time, announced only when PBO does not
+  answer (network error, timeout, 502–504); any other answer, a page change or
+  the one-hour end of the stream says nothing. When PBO is back the stream is
+  reopened at once (`tests/stream.test.ts`).
 - **Agent report (B61)**: `sync-state` retries for about two minutes
   (`REPORT_RETRY_DELAYS`) on connection errors and 502–504, then ends with one
   error line. `/disk/rescan` does not retry (the app is waiting).
+- **Service stop (B62)**: `pbo.service` runs uvicorn with
+  `--timeout-graceful-shutdown 5` (an open tab keeps `/api/v1/events` open,
+  uvicorn would wait for it) and `TimeoutStopSec=20`. Keep both units
+  (`scripts/install`, `scripts/community/install`) in step; `update` rewrites
+  the unit, `scripts/community/ct/pbo.sh` adds the missing lines to an older
+  one (also `StateDirectory=pbo`, disk photos).
+  `tests/test_service_stop.py` stops a real uvicorn with a stream open.
+- **Automatic planning name (B63)**: `planFormFromEvent` keeps a name automatic
+  when `isAutoTitle` recognises exactly what `autoTitle` writes, in either
+  language and for any schedule (older names were left out of date); it is
+  regenerated in the UI language at the next save. Any other name is the
+  operator's and never changes. Changing the wording of `autoTitle` stops the
+  names already saved from being recognised.
 
 ## Disk ↔ USB port (Phase 4.4, read before touching the USB passthrough)
 

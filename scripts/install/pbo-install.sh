@@ -313,9 +313,12 @@ StateDirectoryMode=0750
 Environment=PYTHONDONTWRITEBYTECODE=1
 # Clear message (no traceback) when the database is not UTF8.
 ExecStartPre=${PBO_DIR}/.venv/bin/python -m app.db.preflight
-ExecStart=${PBO_DIR}/.venv/bin/uvicorn app.main:app --host 0.0.0.0 --port ${PBO_PORT} --ssl-certfile ${PBO_TLS}/cert.pem --ssl-keyfile ${PBO_TLS}/key.pem --no-server-header
+ExecStart=${PBO_DIR}/.venv/bin/uvicorn app.main:app --host 0.0.0.0 --port ${PBO_PORT} --ssl-certfile ${PBO_TLS}/cert.pem --ssl-keyfile ${PBO_TLS}/key.pem --no-server-header --timeout-graceful-shutdown 5
 Restart=on-failure
 RestartSec=5
+# An open browser tab keeps /api/v1/events open: uvicorn waits 5 s for it, then
+# the app stops its own tasks. systemd kills what is left after 20 s.
+TimeoutStopSec=20
 
 # Port 443 without root.
 AmbientCapabilities=CAP_NET_BIND_SERVICE

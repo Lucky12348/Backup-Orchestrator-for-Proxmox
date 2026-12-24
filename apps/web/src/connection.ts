@@ -1,5 +1,6 @@
-// B60: is PBO answering? api.ts reports a request that got no answer; from
-// there a public route is asked every few seconds until it answers. The shell
+// B60: is PBO answering? api.ts reports a request that got no answer, and
+// events.ts asks for a check when the real-time stream breaks; from there a
+// public route is asked every few seconds until it answers. The shell
 // shows ONE toast meanwhile (ConnectionToast), then the data is reloaded.
 // Requests are never sent again by themselves: an action may have been done.
 // Pure module (node:test).
@@ -10,6 +11,8 @@ export const PROBE_INTERVAL_MS = 3000;
 const PROBE_TIMEOUT_MS = 5000;
 
 let online = true;
+let leaving = false;
+let pending: Promise<boolean> | null = null;
 const listeners = new Set<() => void>();
 
 function set(value: boolean) {
@@ -29,7 +32,8 @@ export function onConnectionChange(listener: () => void): () => void {
 }
 
 export function connectionLost(): void {
-  if (!online) return;
+  // Leaving the page aborts its requests and its stream: PBO is not the cause.
+  if (!online || leaving) return;
   set(false);
   scheduleProbe();
 }
@@ -39,14 +43,42 @@ function scheduleProbe() {
 }
 
 async function probe() {
-  try {
-    const response = await fetch(PROBE_URL, { credentials: "same-origin", cache: "no-store", signal: AbortSignal.timeout(PROBE_TIMEOUT_MS) });
-    if (response.ok) return set(true);
-  } catch {
-    // Still down.
-  }
+  if (await answers()) return set(true);
   scheduleProbe();
 }
+
+/** The real-time stream broke: says so only when PBO does not answer. The end
+ * of a stream (one hour) or an expired session is not a lost connection. */
+export async function checkConnection(): Promise<void> {
+  if (online && !pending && !(await answers())) connectionLost();
+}
+
+/** One request at a time, whoever asks. Any answer of PBO counts, even an error. */
+function answers(): Promise<boolean> {
+  pending ??= fetch(PROBE_URL, { credentials: "same-origin", cache: "no-store", signal: AbortSignal.timeout(PROBE_TIMEOUT_MS) })
+    .then(
+      (response) => !isGatewayError(response.status),
+      () => false,
+    )
+    .finally(() => {
+      pending = null;
+    });
+  return pending;
+}
+
+/** `beforeunload` also fires for a download, where the page stays: a few seconds only. */
+function watchPageChanges() {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const leave = () => {
+    leaving = true;
+    clearTimeout(timer);
+    timer = setTimeout(() => (leaving = false), PROBE_TIMEOUT_MS);
+  };
+  window.addEventListener("beforeunload", leave);
+  window.addEventListener("pagehide", leave);
+  window.addEventListener("pageshow", () => (leaving = false)); // back from the browser's page cache
+}
+if (typeof window !== "undefined") watchPageChanges();
 
 /** A reverse proxy answering in PBO's place while it is stopped. */
 export function isGatewayError(status: number): boolean {
