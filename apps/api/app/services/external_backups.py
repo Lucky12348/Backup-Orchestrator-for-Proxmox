@@ -675,7 +675,7 @@ def assert_no_active_external_backup(db: Session) -> None:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail={
-                "message": "Un backup externe est deja en cours",
+                "message": "Un backup externe est déjà en cours",
                 "active_run_id": active_run.id,
             },
         )
@@ -798,4 +798,4 @@ def _apply_progress_line(run: ExternalBackupRun, line: str | None, now: datetime
         run.failed_groups = existing_failed
     if update.partial_failure:
         summary = summarize_pbs_failure("sync failed with some errors", run.failed_groups)
-        run.progress_message = summary or "Synchronisation terminee avec erreurs"
+        run.progress_message = summary or "Synchronisation terminée avec erreurs"

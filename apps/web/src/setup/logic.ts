@@ -115,7 +115,9 @@ export function parseApiError(status: number, body: string): ApiErrorDetail {
     if (lines.length) return { code: "validation", message: lines.join("\n") };
   }
   if (status === 429) return { code: "too_many_attempts", message: "" };
-  if (status >= 500) return { code: `http_${status}`, message: "" };
+  // An answer PBO did not write: a reverse proxy while it is stopped, or its own crash.
+  if (status >= 502 && status <= 504) return { code: "network", message: "" };
+  if (status >= 500) return { code: "server_error", message: "" };
   return { code: `http_${status}`, message: "" };
 }
 

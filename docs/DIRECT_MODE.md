@@ -18,7 +18,8 @@ echo 'PBO_EXPERIMENTAL_DIRECT=1' >> /etc/pbo/pbo.env
 systemctl restart pbo
 ```
 
-Then open PBO and go through the wizard: the PBS step is not there. Settings ›
+Then open PBO and go through the wizard: the PBS step is not there, and no text
+of the other steps is about PBS. Settings ›
 About shows the mode.
 
 - As soon as `direct` is stored it stays, even without the variable. To go back

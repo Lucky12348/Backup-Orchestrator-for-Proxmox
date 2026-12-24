@@ -205,6 +205,13 @@ The script:
   report) and the udev rule `/etc/udev/rules.d/90-pbo-agent.rules`, then sends
   a first report.
 
+A host already paired with another PBO can be paired again: the installer stops
+the former agent's report and its timer before it changes anything, sends a new
+report to the new PBO, then starts the timer. If the installation stops on the
+way, the timer is started again. If the first report fails, the installer prints
+why; the agent tries again every 5 minutes, and the wizard goes on as soon as a
+report arrives.
+
 **Instant disk detection.** Plugging or unplugging a USB disk fires the udev
 rule, which only asks systemd to start `pbo-agent-report.service` (nothing slow
 runs in udev):
@@ -345,6 +352,8 @@ journalctl -u pbo-agent-report.service -n 50
   block registration for 15 minutes.
 - **"TLS fingerprint mismatch"** (agent side): the app certificate changed
   (e.g. `/etc/pbo/tls` regenerated). Re-run the install command.
+- **"PBO met an internal error"**: try again; if it comes back, its cause is in
+  the journal of the container: `journalctl -u pbo.service -n 50`.
 - **Agent shown offline**: `journalctl -u pbo-agent-report.service` on the host;
   the host must reach `https://<lxc-ip>:443`.
 - **A plugged disk does not show up at once**: on the PVE host,

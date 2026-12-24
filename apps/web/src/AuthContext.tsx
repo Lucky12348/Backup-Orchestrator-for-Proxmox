@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from "react";
 
+import type { BackupMode } from "./backupMode";
 import { connectionLost, isGatewayError } from "./connection";
 import { initialLanguage, LANGUAGE_STORAGE_KEY, reconcileLanguage, type UiLanguage } from "./language";
 import { useReconnect } from "./useConnection";
@@ -17,6 +18,8 @@ interface AuthContextValue {
   /** First-run wizard finished (null while loading). Until then every page leads to /setup. */
   setupCompleted: boolean | null;
   markSetupCompleted: () => void;
+  /** BACKUP_MODE as known without a session: the wizard needs it on its first screen. */
+  backupMode: BackupMode;
   /** UI language (English by default). Saved in this browser and on the account. */
   language: UiLanguage;
   setLanguage: (language: UiLanguage) => void;
@@ -42,13 +45,14 @@ async function readError(response: Response, fallback: string): Promise<CodedErr
   if (Array.isArray(data.detail)) {
     return new Error(data.detail.map((item: { msg?: string }) => item.msg ?? "").filter(Boolean).join("\n") || fallback);
   }
-  return new Error(fallback);
+  return response.status >= 500 ? Object.assign(new Error(fallback), { code: "server_error" }) : new Error(fallback);
 }
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [status, setStatus] = useState<AuthStatus>("loading");
   const [username, setUsername] = useState<string | null>(null);
   const [setupCompleted, setSetupCompleted] = useState<boolean | null>(null);
+  const [backupMode, setBackupMode] = useState<BackupMode>("pbs");
   const [language, setLanguageState] = useState<UiLanguage>(() =>
     initialLanguage(safeStorage(), typeof navigator === "undefined" ? [] : navigator.languages ?? [navigator.language]),
   );
@@ -97,8 +101,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const setup = await fetch("/api/v1/setup/status", { credentials: "same-origin" });
     if (isGatewayError(setup.status)) throw new Error("PBO does not answer."); // a reverse proxy in its place
     const data = setup.ok
-      ? ((await setup.json()) as { needs_setup: boolean; setup_completed?: boolean })
+      ? ((await setup.json()) as { needs_setup: boolean; setup_completed?: boolean; backup_mode?: BackupMode })
       : { needs_setup: false, setup_completed: true };
+    if ("backup_mode" in data && data.backup_mode) setBackupMode(data.backup_mode);
     // Older API without the field: never trap the operator in the wizard.
     setSetupCompleted(data.setup_completed ?? true);
     return data;
@@ -205,6 +210,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         isAuthenticated: status === "authenticated",
         setupCompleted,
         markSetupCompleted,
+        backupMode,
         language,
         setLanguage,
         login,

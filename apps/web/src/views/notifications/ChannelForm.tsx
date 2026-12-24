@@ -76,7 +76,7 @@ export function useDraftTest(t: TranslationDictionary) {
       setTestedKey(answer.ok ? connectionKey(draft) : null);
     } catch (error) {
       const { code } = apiErrorCode(error);
-      setResult({ ok: false, error: (text.errors as Record<string, string>)[code] ?? code });
+      setResult({ ok: false, error: (text.errors as Record<string, string>)[code] ?? (t.apiErrors as Record<string, string>)[code] ?? code });
       setTestedKey(null);
     } finally {
       setTesting(false);

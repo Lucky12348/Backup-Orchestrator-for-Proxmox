@@ -206,6 +206,9 @@ def test_apply_switches_and_keeps_the_previous_release(layout):
     assert ["systemctl", "restart", "pbo-agent.service"] in run.calls
     assert (layout.releases / BUILD_OLD).exists()  # kept for a manual rollback
     assert not layout.env_file.exists()  # tokens untouched (never written)
+    # A report of the former version may be running: `start` would only join it.
+    reports = [call for call in run.calls if "pbo-agent-report.service" in call]
+    assert reports == [["systemctl", "--no-block", "restart", "pbo-agent-report.service"]]
 
 
 def test_apply_rolls_back_when_the_agent_does_not_answer(layout):

@@ -140,7 +140,7 @@ def parse_pbs_progress_line(line: str | None) -> PbsProgressUpdate:
     if "sync failed with some errors" in lowered:
         update.partial_failure = True
     if "no data changes" in lowered:
-        update.warnings.append("Aucun changement de donnees detecte pour l'element courant.")
+        update.warnings.append("Aucun changement de données détecté pour l'élément courant.")
 
     return update
 
@@ -154,8 +154,8 @@ def summarize_pbs_failure(message: str | None, failed_groups: list[dict[str, str
                 for item in failed_groups
                 if item.get("group") and item.get("reason")
             )
-            return f"Synchronisation terminee avec erreurs: {details}" if details else "Synchronisation terminee avec erreurs"
-        return "Synchronisation terminee avec erreurs"
+            return f"Synchronisation terminée avec erreurs: {details}" if details else "Synchronisation terminée avec erreurs"
+        return "Synchronisation terminée avec erreurs"
     return None
 
 
@@ -177,6 +177,6 @@ def _bytes_from_amount(amount: float, unit: str) -> int:
 
 def _group_lock_warning() -> str:
     return (
-        "Un groupe PBS est verrouille, probablement suite a une precedente execution interrompue. "
-        "Verifiez qu'aucun job PBS n'est actif, puis utilisez le nettoyage des jobs temporaires PBO."
+        "Un groupe PBS est verrouillé, probablement suite à une précédente exécution interrompue. "
+        "Vérifiez qu'aucun job PBS n'est actif, puis utilisez le nettoyage des jobs temporaires PBO."
     )

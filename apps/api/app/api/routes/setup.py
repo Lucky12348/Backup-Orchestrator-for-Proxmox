@@ -80,6 +80,7 @@ def get_setup_status(db: DbSession) -> SetupStatusRead:
         ),
         setup_completed=setup_wizard.setup_completed(db),
         current_step=setup_wizard.current_step(db),
+        backup_mode=settings.backup_mode,
     )
 
 

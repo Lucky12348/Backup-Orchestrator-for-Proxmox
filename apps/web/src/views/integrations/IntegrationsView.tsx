@@ -16,7 +16,7 @@ import { useBackupMode } from "../../backupMode";
 import { cn } from "../../components/ui/utils";
 import type { Language, TranslationDictionary } from "../../i18n";
 import { AgentStep } from "../../setup/steps/AgentStep";
-import { WIZARD_TEXT } from "../../setup/i18n";
+import { wizardText } from "../../setup/i18n";
 import { TextContext } from "../../setup/shared";
 import { RECONFIGURE_PATH } from "../../setup/logic";
 import { useConfirm } from "../../ui/confirm";
@@ -62,7 +62,8 @@ export function IntegrationsView({
   onDatastoreChanged,
 }: IntegrationsViewProps) {
   const [choosing, setChoosing] = useState(false);
-  const keys = useBackupMode() === "direct" ? DIRECT_KEYS : KEYS;
+  const direct = useBackupMode() === "direct";
+  const keys = direct ? DIRECT_KEYS : KEYS;
   const text = t.integrationsV2;
   const { toast } = useToast();
   const toastError = useErrorToast(t);
@@ -209,7 +210,7 @@ export function IntegrationsView({
         {installing ? (
           // The very same block as the setup wizard (pairing code, commands, live wait).
           <div className="rounded-xl border border-solid border-border p-1" data-install="">
-            <TextContext.Provider value={WIZARD_TEXT[language]}>
+            <TextContext.Provider value={wizardText(language, direct)}>
               <AgentStep
                 onNext={() => {
                   setInstalling(false);

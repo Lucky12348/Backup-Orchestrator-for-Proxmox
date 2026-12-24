@@ -51,7 +51,7 @@ class ExternalBackupConflictProgressTests(TestCase):
             run_external_backup(self.session, disk.id, confirmation=True)
 
         self.assertEqual(raised.exception.status_code, 409)
-        self.assertEqual(raised.exception.detail["message"], "Un backup externe est deja en cours")
+        self.assertEqual(raised.exception.detail["message"], "Un backup externe est déjà en cours")
 
     def test_manual_backup_returns_503_if_agent_capabilities_are_missing_before_run_creation(self):
         disk = _disk()
@@ -115,7 +115,7 @@ class ExternalBackupConflictProgressTests(TestCase):
 
         refreshed = self.session.get(ExternalBackupRun, run.id)
         self.assertEqual(refreshed.failed_groups, [{"group": "ct/103", "reason": "group lock failed"}])
-        self.assertTrue(any("verrouille" in warning for warning in refreshed.warning_messages))
+        self.assertTrue(any("verrouillé" in warning for warning in refreshed.warning_messages))
 
 
 class _ActiveBridge:

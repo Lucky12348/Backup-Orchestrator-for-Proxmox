@@ -18,7 +18,7 @@ from sqlalchemy.orm import Session
 
 from app.models import VirtualMachine
 from app.models.virtual_machine import VMType
-from app.services.asset_ignores import asset_key_for_vm, get_asset_ignore_map, upsert_asset_ignore
+from app.services.asset_ignores import add_asset_ignore_if_absent, asset_key_for_vm, get_asset_ignore_map
 from app.services.settings_service import load_overrides
 
 INFRASTRUCTURE_REASON = "infrastructure"
@@ -59,4 +59,4 @@ def ensure_infrastructure_ignored(db: Session, vms: list[VirtualMachine]) -> Non
         key = asset_key_for_vm(vm)
         if key in existing:
             continue  # already decided (possibly re-included by the operator)
-        upsert_asset_ignore(db, source=key[0], node=key[1], vmid=key[2], ignored=True, reason=INFRASTRUCTURE_REASON)
+        add_asset_ignore_if_absent(db, source=key[0], node=key[1], vmid=key[2], ignored=True, reason=INFRASTRUCTURE_REASON)

@@ -43,6 +43,8 @@ FIREWALL_MARK="# pbo-agent"
 PVE_NODES_DIR="/etc/pve/nodes"
 PURGE_PVE_ACCESS=0
 WORK_DIR=""
+# 1 = the report timer must be running when the script ends, whatever happens.
+RESUME_REPORTS=0
 
 usage() {
   cat <<EOF
@@ -80,8 +82,26 @@ cleanup() {
   if [[ -n "${WORK_DIR}" && -d "${WORK_DIR}" ]]; then
     rm -rf "${WORK_DIR}"
   fi
+  resume_reports
 }
 trap cleanup EXIT
+
+# The agent of a former pairing may be sending its report right now, and it
+# insists for two minutes when its app is gone: nothing of it may run while the
+# configuration changes.
+pause_reports() {
+  if systemctl is-active --quiet pbo-agent-report.timer 2>/dev/null; then
+    RESUME_REPORTS=1
+  fi
+  systemctl stop pbo-agent-report.timer pbo-agent-report.service 2>/dev/null || true
+}
+
+resume_reports() {
+  if ((RESUME_REPORTS)); then
+    RESUME_REPORTS=0
+    systemctl start pbo-agent-report.timer || true
+  fi
+}
 
 normalize_fp() {
   tr -d ': \n' <<<"$1" | tr '[:lower:]' '[:upper:]' | sed 's/../&:/g; s/:$//'
@@ -471,12 +491,20 @@ install_services() {
   systemctl enable --quiet pbo-agent.service
   systemctl restart pbo-agent.service
   if [[ "${ROLE}" == "host" ]]; then
-    systemctl enable --quiet --now pbo-agent-report.timer
+    systemctl enable --quiet pbo-agent-report.timer
+    RESUME_REPORTS=1  # started once the first report is done (verify, or cleanup)
   fi
 }
 
+# Why the report started at $1 (epoch) failed: the last line it wrote itself
+# (_SYSTEMD_UNIT leaves out systemd's own "Failed to start…"), without its prefix.
+report_failure() {
+  journalctl _SYSTEMD_UNIT=pbo-agent-report.service --since "@$1" -o cat --no-pager 2>/dev/null |
+    sed -E 's/^[0-9-]+ [0-9:,]+ [A-Z]+ [^ ]+ //' | awk 'NF { last = $0 } END { print substr(last, 1, 300) }' || true
+}
+
 verify() {
-  local _
+  local _ since reason
   for _ in $(seq 1 15); do
     if systemctl is-active --quiet pbo-agent.service; then
       break
@@ -486,12 +514,19 @@ verify() {
   systemctl is-active --quiet pbo-agent.service ||
     die "pbo-agent.service did not start: journalctl -u pbo-agent.service -n 50"
   if [[ "${ROLE}" == "host" ]]; then
-    if systemctl start pbo-agent-report.service; then
+    info "Sending the first report to the app"
+    since="$(date +%s)"
+    # restart, not start: a USB event may have started a report meanwhile, and
+    # `start` would only wait for that one.
+    if systemctl restart pbo-agent-report.service; then
       info "First heartbeat and disk report sent to the app."
     else
-      echo "WARNING: the first report failed: journalctl -u pbo-agent-report.service -n 50" >&2
+      reason="$(report_failure "${since}")"
+      echo "WARNING: the first report was not sent: ${reason:-no reason in the journal}" >&2
+      echo "         The agent tries again every 5 minutes. Details: journalctl -u pbo-agent-report.service -n 50" >&2
     fi
   fi
+  resume_reports
 }
 
 legacy_notice() {
@@ -563,6 +598,7 @@ main() {
   write_https_helper
   confirm_app_certificate
   detect_listen_ip
+  pause_reports
   install_agent_code
   create_certificate
   register_agent

@@ -49,7 +49,7 @@ def update_backup_job_selection(
         if not is_include_selected_backup_job(current):
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
-                detail="Mode de selection non supporte pour modification dans PBO.",
+                detail="Mode de sélection non pris en charge : ce job ne peut pas être modifié dans PBO.",
             )
 
         before = parse_backup_job_vmids(current)
@@ -76,7 +76,7 @@ def create_backup_job(payload: ProxmoxBackupJobUpsert, db: DbSession) -> Proxmox
     if not payload.selected_vmids:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Selectionnez au moins une VM/CT pour ce job.",
+            detail="Sélectionnez au moins une VM/CT pour ce job.",
         )
 
     client = ProxmoxClient(get_settings())
@@ -92,7 +92,7 @@ def create_backup_job(payload: ProxmoxBackupJobUpsert, db: DbSession) -> Proxmox
     if created is None:
         raise HTTPException(
             status_code=status.HTTP_502_BAD_GATEWAY,
-            detail="Job cree sur Proxmox mais introuvable ensuite pour confirmation. Verifie dans Proxmox directement.",
+            detail="Job créé sur Proxmox mais introuvable ensuite pour confirmation. Vérifiez directement dans Proxmox.",
         )
     return _job_to_read(created, db)
 
@@ -102,7 +102,7 @@ def replace_backup_job(job_id: str, payload: ProxmoxBackupJobUpsert, db: DbSessi
     if not payload.selected_vmids:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Selectionnez au moins une VM/CT pour ce job.",
+            detail="Sélectionnez au moins une VM/CT pour ce job.",
         )
 
     client = ProxmoxClient(get_settings())
@@ -271,7 +271,7 @@ def _job_to_read(job: dict, db: DbSession) -> ProxmoxBackupJobRead:
         comment=job.get("comment"),
         next_run=str(job.get("next-run") or job.get("next_run") or "") or None,
         supported=supported,
-        unsupported_reason=None if supported else "Mode de selection non supporte pour modification dans PBO.",
+        unsupported_reason=None if supported else "Mode de sélection non pris en charge : ce job ne peut pas être modifié dans PBO.",
         included_assets=included_assets,
         available_assets=available_assets,
     )

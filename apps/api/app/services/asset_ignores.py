@@ -2,11 +2,13 @@ from datetime import datetime
 from typing import Iterable
 
 from sqlalchemy import select
+from sqlalchemy.dialects import postgresql, sqlite
 from sqlalchemy.orm import Session
 
 from app.models import AssetIgnore, VirtualMachine
 
 AssetKey = tuple[str, str, str]
+UNIQUE_KEY = ("source", "node", "vmid")
 
 
 def normalize_asset_key(source: str | None, node: str | None, vmid: str | int | None) -> AssetKey:
@@ -35,6 +37,25 @@ def is_vm_ignored(vm: VirtualMachine, ignore_map: dict[AssetKey, AssetIgnore] | 
     return bool(item and item.ignored)
 
 
+def _insert(db: Session, key: AssetKey, *, ignored: bool, reason: str | None):
+    """INSERT … that can be given ON CONFLICT: two requests may write the same
+    row at once (the page load alone sends three that do)."""
+    dialect = postgresql if db.get_bind().dialect.name == "postgresql" else sqlite
+    return dialect.insert(AssetIgnore).values(
+        source=key[0], node=key[1], vmid=key[2], ignored=ignored, reason=reason, updated_at=datetime.utcnow()
+    )
+
+
+def add_asset_ignore_if_absent(
+    db: Session, *, source: str, node: str, vmid: str, ignored: bool, reason: str | None = None
+) -> None:
+    """A default chosen by PBO: the row already there wins, even when it is
+    recorded at this very moment (the operator's choice is never replaced)."""
+    statement = _insert(db, normalize_asset_key(source, node, vmid), ignored=ignored, reason=reason)
+    db.execute(statement.on_conflict_do_nothing(index_elements=UNIQUE_KEY))
+    db.commit()
+
+
 def upsert_asset_ignore(
     db: Session,
     *,
@@ -44,23 +65,14 @@ def upsert_asset_ignore(
     ignored: bool,
     reason: str | None = None,
 ) -> AssetIgnore:
-    key = normalize_asset_key(source, node, vmid)
-    item = db.scalar(
-        select(AssetIgnore).where(
-            AssetIgnore.source == key[0],
-            AssetIgnore.node == key[1],
-            AssetIgnore.vmid == key[2],
-        )
-    )
-    if item is None:
-        item = AssetIgnore(source=key[0], node=key[1], vmid=key[2])
-
-    item.ignored = ignored
-    item.reason = reason
-    item.updated_at = datetime.utcnow()
-    db.add(item)
+    """The operator's choice: always replaces what is recorded."""
+    statement = _insert(db, normalize_asset_key(source, node, vmid), ignored=ignored, reason=reason)
+    statement = statement.on_conflict_do_update(
+        index_elements=UNIQUE_KEY,
+        set_={name: statement.excluded[name] for name in ("ignored", "reason", "updated_at")},
+    ).returning(AssetIgnore)
+    item = db.scalars(statement, execution_options={"populate_existing": True}).one()
     db.commit()
-    db.refresh(item)
     return item
 
 

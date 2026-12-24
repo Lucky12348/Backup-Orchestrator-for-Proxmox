@@ -22,6 +22,7 @@ def test_status_reports_needs_setup_until_admin_exists(client):
         "pbs_configured": False,
         "setup_completed": False,
         "current_step": "admin",
+        "backup_mode": "pbs",
     }
 
     assert _create_admin(client).status_code == 201

@@ -33,6 +33,8 @@ export class ApiError extends Error {
 /** B60: codes api.ts gives itself, translated in `t.apiErrors`. */
 export const NETWORK_ERROR = "network";
 export const SESSION_EXPIRED = "session_expired";
+/** The API failed without saying why ("Internal Server Error"). */
+export const SERVER_ERROR = "server_error";
 
 /** PBO did not answer: already said by the one connection toast. */
 export function isNetworkError(error: unknown): boolean {

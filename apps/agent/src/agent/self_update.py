@@ -328,7 +328,8 @@ def apply_update(
     _reload_and_restart(role, run)
     if check(settings, to_build):
         _cleanup_releases(layout, keep={release, Path(previous_target) if previous_target else None})
-        run(["systemctl", "--no-block", "start", "pbo-agent-report.service"], check=False, timeout=30)
+        # restart: `start` would join a report of the former version still running.
+        run(["systemctl", "--no-block", "restart", "pbo-agent-report.service"], check=False, timeout=30)
         return write_state(layout, status="success", finished_at=_now(), message=f"Updated to build {to_build}.")
     # Rollback: the previous release, units and udev rule, then the previous agent.
     logger.error("The agent did not answer after the update to %s: rolling back.", to_build)

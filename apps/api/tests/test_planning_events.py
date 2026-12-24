@@ -143,7 +143,7 @@ class PlanningEventTests(TestCase):
         self.assertEqual(raised.exception.status_code, 400)
         self.assertEqual(
             raised.exception.detail,
-            "L'auto-eject planifie est disponible uniquement pour les disques dedies PBS.",
+            "L'auto-éjection planifiée est disponible uniquement pour les disques dédiés PBS.",
         )
 
     def test_create_event_accepts_auto_eject_for_dedicated_disk(self):

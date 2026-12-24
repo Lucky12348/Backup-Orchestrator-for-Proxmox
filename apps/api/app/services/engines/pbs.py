@@ -68,7 +68,7 @@ class PbsEngine(BackupEngine):
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
                 detail={
-                    "message": "Un backup externe est deja en cours",
+                    "message": "Un backup externe est déjà en cours",
                     "active_run_id": active_run_id if isinstance(active_run_id, int) else None,
                 },
             )

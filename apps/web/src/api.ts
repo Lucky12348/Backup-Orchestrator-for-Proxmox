@@ -28,7 +28,7 @@ import type {
 } from "./types";
 
 import { connectionLost, isGatewayError } from "./connection";
-import { ApiError, NETWORK_ERROR, SESSION_EXPIRED } from "./notices";
+import { ApiError, NETWORK_ERROR, SERVER_ERROR, SESSION_EXPIRED } from "./notices";
 
 const API_BASE_PATH = "/api/v1";
 
@@ -43,6 +43,10 @@ export function updateAccountLanguage(language: "en" | "fr") {
 function networkError(): ApiError {
   connectionLost();
   return new ApiError("PBO does not answer.", 0, NETWORK_ERROR);
+}
+
+function serverError(status: number): ApiError {
+  return new ApiError("PBO met an internal error.", status, SERVER_ERROR);
 }
 
 /** fetch(), with the two failures every request shares turned into coded errors:
@@ -96,6 +100,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     } catch {
       parsedDetail = undefined;
     }
+    if (response.status >= 500 && !parsedDetail && !code) throw serverError(response.status);
     throw new ApiError(parsedDetail || body || `Request failed with status ${response.status}`, response.status, code, details);
   }
 
@@ -698,17 +703,18 @@ export async function uploadDiskPhoto(diskId: number, file: File): Promise<Exter
   const response = await send(`/disks/${diskId}/photo`, { method: "PUT", body });
   if (!response.ok) {
     let code: string | undefined;
-    let message = `Request failed with status ${response.status}`;
+    let message = "";
     try {
       const parsed = (await response.json()) as { detail?: { code?: string; message?: string } | string };
       if (parsed.detail && typeof parsed.detail === "object") {
         code = parsed.detail.code;
-        message = parsed.detail.message ?? message;
+        message = parsed.detail.message ?? "";
       } else if (typeof parsed.detail === "string") message = parsed.detail;
     } catch {
       // keep the generic message
     }
-    throw new ApiError(message, response.status, code);
+    if (response.status >= 500 && !message && !code) throw serverError(response.status);
+    throw new ApiError(message || `Request failed with status ${response.status}`, response.status, code);
   }
   return (await response.json()) as ExternalDisk;
 }

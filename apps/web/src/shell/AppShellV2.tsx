@@ -18,6 +18,7 @@ import {
   X,
 } from "lucide-react";
 
+import { useBackupMode } from "../backupMode";
 import { useAuth } from "../AuthContext";
 import { cn } from "../components/ui/utils";
 import type { Language, TranslationDictionary } from "../i18n";
@@ -427,8 +428,9 @@ function NavItem({
 /** Live disk events → global toasts ("New disk detected … — Review"). */
 function DiskEventToasts({ language }: { language: Language }) {
   const { toast } = useToast();
+  const direct = useBackupMode() === "direct";
   useEvents(["disk.added", "disk.removed"], (event) => {
-    const item = toastForDiskEvent(event, language === "fr" ? "fr" : "en");
+    const item = toastForDiskEvent(event, language === "fr" ? "fr" : "en", direct);
     if (!item) return;
     toast({
       id: `disk-${item.key}`,

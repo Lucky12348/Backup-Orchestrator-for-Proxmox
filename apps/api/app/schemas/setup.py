@@ -11,6 +11,8 @@ class SetupStatusRead(BaseModel):
     # False until the first-run wizard is finished: the UI redirects to /setup.
     setup_completed: bool = True
     current_step: str = "done"
+    # The first screen (no account yet) already lists the steps of this mode.
+    backup_mode: str = "pbs"
 
 
 class SetupProgressRead(BaseModel):

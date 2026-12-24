@@ -254,6 +254,8 @@ def test_the_wizard_ends_without_pbs(client, session_factory, host):
     with session_factory() as db:
         assert settings_service.ensure_backup_mode(db, ON) == "direct"
     assert client.get("/api/v1/setup/progress").json()["backup_mode"] == "direct"
+    # Public: the first screen, before any account, already lists the steps.
+    assert client.get("/api/v1/setup/status").json()["backup_mode"] == "direct"
     assert client.post("/api/v1/setup/complete").json()["detail"]["code"] == "pve_missing"
     with session_factory() as db:
         settings_service.update_settings(db, {"PVE_API_URL": "https://pve:8006", "PVE_API_TOKEN_ID": "a@pve!b", "PVE_API_TOKEN_SECRET": "x"})

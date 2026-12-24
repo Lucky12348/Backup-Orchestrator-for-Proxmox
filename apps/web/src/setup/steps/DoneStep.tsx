@@ -95,7 +95,7 @@ export function DoneStep({
         </div>
         <div className="flex flex-col gap-3">
           <p className="text-sm font-medium">{text.done.plugDisk}</p>
-          <LiveDisks language={language} onExamine={(diskId) => onFinish(diskPageUrl(diskId))} />
+          <LiveDisks language={language} direct={direct} onExamine={(diskId) => onFinish(diskPageUrl(diskId))} />
         </div>
       </CardContent>
       <CardFooter className="justify-end">

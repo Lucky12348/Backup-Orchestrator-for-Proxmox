@@ -24,7 +24,7 @@ export function formatCapacity(gb: number, lang: Lang): string {
   return formatGib(gb, lang);
 }
 
-export function rejectReasonText(reason: DiskEventData["reject_reason"], minSizeGb: number, lang: Lang, sizeGb?: number): string {
+export function rejectReasonText(reason: DiskEventData["reject_reason"], minSizeGb: number, lang: Lang, sizeGb?: number, direct = false): string {
   if (reason === "zero_size") {
     return lang === "fr"
       ? "Taille 0 : le disque ne répond pas (câble, port USB ou boîtier défaillant, ou lecteur de carte vide)."
@@ -33,6 +33,9 @@ export function rejectReasonText(reason: DiskEventData["reject_reason"], minSize
   if (reason === "too_small") {
     // Phase 5g: the disk's size next to the minimum.
     const size = sizeGb === undefined ? "" : `${formatCapacity(sizeGb, lang)}, `;
+    if (direct) {
+      return lang === "fr" ? `Trop petit : ${size}il faut au moins ${minSizeGb} Gio.` : `Too small: ${size}at least ${minSizeGb} GiB are needed.`;
+    }
     return lang === "fr"
       ? `Trop petit : ${size}il faut au moins ${minSizeGb} Gio pour un datastore PBS.`
       : `Too small: ${size}a PBS datastore needs at least ${minSizeGb} GiB.`;
@@ -88,7 +91,7 @@ export interface DiskToast {
   inbox?: boolean;
 }
 
-export function toastForDiskEvent(event: AppEvent, lang: Lang): DiskToast | null {
+export function toastForDiskEvent(event: AppEvent, lang: Lang, direct = false): DiskToast | null {
   const data = event.data as DiskEventData;
   if (!data || typeof data.id !== "number") return null;
   // Phase 5g: a disk the operator hid makes no noise.
@@ -112,7 +115,7 @@ export function toastForDiskEvent(event: AppEvent, lang: Lang): DiskToast | null
       return {
         key: `${event.id}`,
         tone: "warning",
-        message: `${lang === "fr" ? "Disque rejeté" : "Disk rejected"}${sep}${name} — ${rejectReasonText(data.reject_reason, data.min_size_gb, lang, data.capacity_gb)}`,
+        message: `${lang === "fr" ? "Disque rejeté" : "Disk rejected"}${sep}${name} — ${rejectReasonText(data.reject_reason, data.min_size_gb, lang, data.capacity_gb, direct)}`,
       };
     }
     return {

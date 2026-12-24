@@ -52,7 +52,7 @@ from app.services.planning_scheduler import (
 router = APIRouter(prefix="/planning", tags=["planning"])
 logger = logging.getLogger(__name__)
 ACTIVE_RUN_STATUSES = (*NOT_STARTED_STATUSES, ScheduledBackupRunStatus.RUNNING)
-AUTO_EJECT_UNSUPPORTED_DETAIL = "L'auto-eject planifie est disponible uniquement pour les disques dedies PBS."
+AUTO_EJECT_UNSUPPORTED_DETAIL = "L'auto-éjection planifiée est disponible uniquement pour les disques dédiés PBS."
 
 
 @router.get("/disks", response_model=list[DiskPlanningRead])

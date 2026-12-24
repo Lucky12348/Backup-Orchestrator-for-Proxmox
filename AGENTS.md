@@ -989,6 +989,30 @@ Backups come in 8.4, restores in 8.5, the choice in the wizard in 8.6.
   plain folder, as on Proxmox: Azure runners declare it in fstab. A separate
   `/mnt`, healthy and broken, has its own tests.
 
+## Concurrent first load, agent re-pairing, wizard texts, 500 (Phase 8.3.2)
+
+- **A GET may be sent several times at once** (`fetchAppData` alone sends three
+  that record the infrastructure VMs). A GET that inserts must use
+  `INSERT … ON CONFLICT DO NOTHING`, never read-then-insert:
+  `asset_ignores.add_asset_ignore_if_absent` (default chosen by PBO, the row
+  already there wins). The operator's choice is `upsert_asset_ignore`
+  (`ON CONFLICT DO UPDATE`). `tests/test_first_load.py` holds real sessions with a
+  barrier on SQLite and PostgreSQL (CI job "migrations") and fails on any GET that
+  inserts without `ON CONFLICT`.
+- **Report service**: `systemctl start` on a report already running joins it.
+  After a change of configuration or of code, use `restart` (`install.sh`,
+  `self_update.py`). The installer stops the timer and the report first
+  (`pause_reports`) and starts the timer whatever happens (`resume_reports`,
+  also in the EXIT trap).
+- **Wizard texts**: `wizardText(language, direct)`, never `WIZARD_TEXT` in a
+  component. `/setup/status` gives `backup_mode` (`useAuth().backupMode`), needed
+  before the account exists. `tests/phase832.test.ts` renders each step in direct
+  mode and refuses "PBS".
+- **5xx without a reason**: `ApiError` code `server_error` (`t.apiErrors`,
+  wizard `errors`); an API answer that says why is still quoted.
+- French texts are checked for missing accents (`phase832.test.ts`,
+  `test_french_texts.py`).
+
 ## Disk ↔ USB port (Phase 4.4, read before touching the USB passthrough)
 
 - The host agent reports, for each USB disk, its physical USB location read

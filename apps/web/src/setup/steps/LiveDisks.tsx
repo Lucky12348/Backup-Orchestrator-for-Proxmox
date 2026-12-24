@@ -14,7 +14,7 @@ import { useText } from "../shared";
  * waiting state, then one card per detected disk (new / known / rejected
  * with the reason), turning "unplugged" on disk.removed.
  */
-export function LiveDisks({ language, onExamine }: { language: WizardLanguage; onExamine: (diskId: number) => void }) {
+export function LiveDisks({ language, direct, onExamine }: { language: WizardLanguage; direct: boolean; onExamine: (diskId: number) => void }) {
   const text = useText();
   const [cards, setCards] = useState<DiskCard[]>([]);
   const connected = useEvents(["disk.added", "disk.removed", "disk.updated"], (event) =>
@@ -36,7 +36,7 @@ export function LiveDisks({ language, onExamine }: { language: WizardLanguage; o
         </div>
       ) : (
         cards.map((card) => (
-          <DiskCardView key={`${card.id}`} card={card} language={language} onExamine={() => onExamine(card.id)} />
+          <DiskCardView key={`${card.id}`} card={card} language={language} direct={direct} onExamine={() => onExamine(card.id)} />
         ))
       )}
       {!connected ? (
@@ -49,7 +49,7 @@ export function LiveDisks({ language, onExamine }: { language: WizardLanguage; o
   );
 }
 
-function DiskCardView({ card, language, onExamine }: { card: DiskCard; language: WizardLanguage; onExamine: () => void }) {
+export function DiskCardView({ card, language, direct, onExamine }: { card: DiskCard; language: WizardLanguage; direct: boolean; onExamine: () => void }) {
   const text = useText();
   const rejected = card.status === "rejected";
   const statusLabel = card.unplugged ? text.done.status.unplugged : text.done.status[card.status];
@@ -81,7 +81,7 @@ function DiskCardView({ card, language, onExamine }: { card: DiskCard; language:
             {formatCapacity(card.capacityGb, language)} · {text.done.serial} <span className="font-mono">{card.serial}</span>
           </p>
           {rejected ? (
-            <p className="mt-1 text-[13px] text-warning">{rejectReasonText(card.rejectReason, card.minSizeGb, language)}</p>
+            <p className="mt-1 text-[13px] text-warning">{rejectReasonText(card.rejectReason, card.minSizeGb, language, undefined, direct)}</p>
           ) : null}
         </div>
       </div>

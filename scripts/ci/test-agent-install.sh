@@ -208,6 +208,97 @@ IN ACCEPT -p tcp -dport 22 -log nolog" "$(cat "${file}")"
 }
 firewall_case
 
+# The first report after a pairing (Phase 8.3.2). `systemctl start` on a report
+# already running joins it: here one is still trying to reach a former PBO, and
+# only a report started after the new configuration counts. The fake systemctl
+# keeps the state of the timer and of the report in ${state}.
+#   first_report_case <label> <timer before: active|inactive> <register: ok|fail> <new PBO: up|down>
+first_report_case() {
+  local label="$1" timer="$2" register="$3" app="$4" tmp state out status=0
+  tmp="$(mktemp -d)"
+  state="${tmp}/state"
+  mkdir -p "${state}" "${tmp}/conf"
+  echo "${timer}" >"${state}/timer"
+  echo "AGENT_API_BASE_URL=https://old" >"${tmp}/conf/agent.env"
+  : >"${state}/reports"
+  if [[ "${timer}" == active ]]; then echo old >"${state}/running"; fi
+  out="$(
+    trap cleanup EXIT  # as in the script itself: a subshell does not inherit it
+    ENV_FILE="${tmp}/conf/agent.env"
+    preflight() { ROLE=host; }
+    install_packages() { :; }
+    write_https_helper() { :; }
+    confirm_app_certificate() { APP_FP=AA; }
+    detect_listen_ip() { LISTEN_IP=192.0.2.1; }
+    install_agent_code() { :; }
+    create_certificate() { AGENT_FP=BB; }
+    configure_firewall() { FIREWALL=1; }
+    legacy_notice() { :; }
+    udevadm() { :; }
+    python3() { :; }  # agent.deploy: the units have their own test
+    register_agent() {
+      [[ "$(cat "${state}/timer")" == inactive ]] || echo "timer running while registering" >>"${state}/faults"
+      [[ ! -e "${state}/running" ]] || echo "report running while registering" >>"${state}/faults"
+      [[ "${register}" == ok ]] || die "registration refused"
+      echo "AGENT_API_BASE_URL=https://new" >"${ENV_FILE}"
+      echo old >"${state}/running"  # a USB event at the wrong moment: udev starts a report
+    }
+    journalctl() {
+      echo "2026-12-24 08:00:00,123 WARNING agent PBO cannot be reached (refused), next try in 10 s."
+      echo "2026-12-24 08:02:00,123 ERROR agent Report not sent to PBO at https://new: refused"
+      echo
+    }
+    fresh_report() {
+      command rm -f "${state}/running"
+      cut -d= -f2 "${ENV_FILE}" >>"${state}/reports"
+      [[ "${app}" == up ]]
+    }
+    systemctl() {
+      local verb="$1" unit
+      shift
+      for unit in "$@"; do
+        case "${verb} ${unit}" in
+          "is-active pbo-agent-report.timer") [[ "$(cat "${state}/timer")" == active ]] || return 3 ;;
+          "stop pbo-agent-report.timer") echo inactive >"${state}/timer" ;;
+          "start pbo-agent-report.timer" | "enable pbo-agent-report.timer")
+            if [[ "${verb}" == start || " $* " == *" --now "* ]]; then echo active >"${state}/timer"; fi ;;
+          "stop pbo-agent-report.service") command rm -f "${state}/running" ;;
+          "start pbo-agent-report.service")
+            if [[ -e "${state}/running" ]]; then return 1; fi  # joined: the old one fails
+            fresh_report || return 1 ;;
+          "restart pbo-agent-report.service") fresh_report || return 1 ;;
+        esac
+      done
+    }
+    main --code ABCD-EFGH 2>&1
+  )" || status=$?
+
+  local expected_timer=active expected_status=0 expected_reports="https://new"
+  if [[ "${register}" == fail ]]; then
+    expected_status=1 expected_reports="" expected_timer="${timer}"
+  fi
+  expect_eq "${label}: exit code" "${expected_status}" "${status}"
+  expect_eq "${label}: faults" "" "$(cat "${state}/faults" 2>/dev/null)"
+  expect_eq "${label}: reports sent" "${expected_reports}" "$(cat "${state}/reports")"
+  expect_eq "${label}: timer" "${expected_timer}" "$(cat "${state}/timer")"
+  if [[ "${register}" == ok && "${app}" == up && "${out}" != *"First heartbeat and disk report sent"* ]]; then
+    echo "FAIL  ${label}: the first report is not announced"
+    failures=$((failures + 1))
+  fi
+  if [[ "${app}" == down ]] &&
+    ! [[ "${out}" == *"Report not sent to PBO at https://new: refused"* && "${out}" == *"every 5 minutes"* ]]; then
+    echo "FAIL  ${label}: the reason or the next try is missing: ${out}"
+    failures=$((failures + 1))
+  fi
+  command rm -rf "${tmp}"
+  echo "ok    first report (${label})"
+}
+first_report_case "new host" inactive ok up
+first_report_case "paired with another PBO" active ok up
+first_report_case "new PBO unreachable" active ok down
+first_report_case "registration refused" active fail up
+first_report_case "registration refused, new host" inactive fail up
+
 if ((failures)); then
   echo "${failures} failure(s)"
   exit 1

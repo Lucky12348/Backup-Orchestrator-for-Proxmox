@@ -6,7 +6,7 @@ import { useAuth } from "../AuthContext";
 import { Card } from "../components/ui/card";
 import { cn } from "../components/ui/utils";
 import { wizardApi, type PbsSummary, type PveSummary, type SetupProgress } from "./api";
-import { WIZARD_TEXT } from "./i18n";
+import { wizardText } from "./i18n";
 import {
   nextThemePreference,
   nextStep,
@@ -75,8 +75,7 @@ export function SetupWizard({
   reconfigure?: ReconfigurableStep | null;
 }) {
   // English by default; the selector below is on every screen, the first one included.
-  const { status: authStatus, language, setLanguage } = useAuth();
-  const text = WIZARD_TEXT[language];
+  const { status: authStatus, backupMode, language, setLanguage } = useAuth();
   const { preference, theme, cycle } = useTheme();
   const [progress, setProgress] = useState<SetupProgress | null>(null);
   const [error, setError] = useState<unknown>(null);
@@ -95,7 +94,15 @@ export function SetupWizard({
     if (authStatus === "authenticated") void load();
   }, [authStatus, load]);
 
-  const direct = progress?.backup_mode === "direct";
+  // Known before the account exists: the first screen already lists the steps.
+  const direct = (progress?.backup_mode ?? backupMode) === "direct";
+  const text = wizardText(language, direct);
+  // An old link to "Reconfigure PBS": there is no such step here.
+  const noSuchStep = direct && reconfigure === "pbs";
+  useEffect(() => {
+    if (noSuchStep) onFinished("/integrations");
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [noSuchStep]);
   const steps = visibleSteps(NOTIFICATIONS_STEP_ENABLED, direct);
   const step: WizardStep = reconfigure ?? (authStatus === "needs-setup" ? "admin" : normalizeStep(progress?.current_step, NOTIFICATIONS_STEP_ENABLED, direct));
 
@@ -130,6 +137,7 @@ export function SetupWizard({
   const ThemeIcon = preference === "system" ? Monitor : preference === "light" ? Sun : Moon;
   const loading = authStatus === "authenticated" && !progress && !error;
 
+  if (noSuchStep) return null;
   return (
     <TextContext.Provider value={text}>
       <div id="pbo-wizard" className="pbo-ui" data-theme={theme}>
@@ -229,7 +237,7 @@ function LanguageSwitch({ value, onChange, label }: { value: UiLanguage; onChang
   );
 }
 
-function Stepper({ steps, current, labels, ariaLabel }: { steps: readonly WizardStep[]; current: WizardStep; labels: Record<WizardStep, string>; ariaLabel: string }) {
+export function Stepper({ steps, current, labels, ariaLabel }: { steps: readonly WizardStep[]; current: WizardStep; labels: Record<WizardStep, string>; ariaLabel: string }) {
   const currentIndex = steps.indexOf(current);
   return (
     <ol className="flex items-center gap-2" aria-label={ariaLabel}>

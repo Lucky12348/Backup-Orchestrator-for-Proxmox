@@ -155,6 +155,7 @@ const fr = {
     token_check_failed: "Le jeton a été créé mais ne fonctionne pas encore. Réessayez dans quelques secondes.",
     unknown_datastore: "Ce datastore n'existe pas sur PBS.",
     too_many_attempts: "Trop d'essais échoués. Patientez 15 minutes avant de réessayer.",
+    server_error: "PBO a rencontré une erreur interne. Réessayez ; si elle revient, sa cause est dans le journal du conteneur PBO : journalctl -u pbo.service -n 50",
     generic: "Une erreur est survenue.",
     invalid_timezone: "Fuseau horaire inconnu : choisissez-en un dans la liste (ex. Europe/Paris).",
     admin_exists: "Un compte existe déjà : connectez-vous pour continuer.",
@@ -333,6 +334,7 @@ const en: WizardText = {
     token_check_failed: "The token was created but does not work yet. Retry in a few seconds.",
     unknown_datastore: "This datastore does not exist on PBS.",
     too_many_attempts: "Too many failed attempts. Wait 15 minutes before retrying.",
+    server_error: "PBO met an internal error. Try again; if it comes back, its cause is in the journal of the PBO container: journalctl -u pbo.service -n 50",
     generic: "Something went wrong.",
     invalid_timezone: "Unknown time zone: pick one from the list (e.g. Europe/London).",
     admin_exists: "An account already exists: log in to continue.",
@@ -355,3 +357,27 @@ const en: WizardText = {
 };
 
 export const WIZARD_TEXT: Record<WizardLanguage, WizardText> = { fr, en };
+
+/** BACKUP_MODE=direct: the texts of the shared steps that are about PBS otherwise. */
+const DIRECT_TEXT: Record<WizardLanguage, { agent: string; unreachable: string }> = {
+  fr: {
+    agent:
+      "L'agent tourne sur l'hôte Proxmox VE : il y prépare, monte et éjecte le disque USB, et crée les accès à l'API à votre place.",
+    unreachable: "Le serveur est injoignable à cette adresse. Vérifiez l'adresse et le port (8006 pour Proxmox VE).",
+  },
+  en: {
+    agent: "The agent runs on the Proxmox VE host: it prepares, mounts and ejects the USB disk there, and creates the API access for you.",
+    unreachable: "The server is unreachable at this address. Check the address and port (8006 for Proxmox VE).",
+  },
+};
+
+export function wizardText(language: WizardLanguage, direct: boolean): WizardText {
+  const text = WIZARD_TEXT[language];
+  if (!direct) return text;
+  const own = DIRECT_TEXT[language];
+  return {
+    ...text,
+    agent: { ...text.agent, description: own.agent },
+    errors: { ...text.errors, unreachable: own.unreachable },
+  };
+}
