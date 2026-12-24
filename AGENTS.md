@@ -956,6 +956,11 @@ Backups come in 8.4, restores in 8.5, the choice in the wizard in 8.6.
   has `PrivateTmp=yes`, a mount made by the agent is invisible to Proxmox. Never
   call `mount`/`umount` directly, never relax the unit. `umount --lazy` only when
   the device is gone.
+- **A failed mount says why**: no `--quiet` nor `--collect` on `systemd-mount`
+  (both hide the reason). `_why_not_mounted` walks the units the mount needs
+  (parents such as a separate `/mnt`, device, fsck) and the journal: a culprit →
+  `mount_dependency_failed` with `units`, else `mount_failed`. `params.detail` =
+  bounded raw text, shown folded by `TechnicalDetail.tsx`.
 - **Operations** (one at a time per disk, 409 `disk_busy`): each step looks at the
   disk before acting, so the same request again resumes. The app stores the UUIDs
   and its key BEFORE any write (`direct_disks`, Alembic `0017`), follows the
@@ -980,7 +985,9 @@ Backups come in 8.4, restores in 8.5, the choice in the wizard in 8.6.
   `useBackupMode()`.
 - `tests/test_direct_disk_root.py` (agent) runs the real commands on a loop
   device: root + systemd, skipped otherwise, CI job `direct-disk`
-  (`PBO_REQUIRE_DIRECT_DISK=1` makes a skip fail).
+  (`PBO_REQUIRE_DIRECT_DISK=1` makes a skip fail). That job first makes `/mnt` a
+  plain folder, as on Proxmox: Azure runners declare it in fstab. A separate
+  `/mnt`, healthy and broken, has its own tests.
 
 ## Disk ↔ USB port (Phase 4.4, read before touching the USB passthrough)
 

@@ -8,6 +8,7 @@ import { useErrorToast } from "../../ui/toast";
 import { useBackupMode } from "../../backupMode";
 import { useCommands } from "../commands";
 import { fill } from "../format";
+import { TechnicalDetail } from "./TechnicalDetail";
 import { DIRECT_TONE, directActions, directMessage, directView, issueOf, shownOperation, type DirectAction } from "./directModel";
 import { STATUS_TONE, type DiskUiStatus, type Tone } from "./diskModel";
 
@@ -95,6 +96,7 @@ export function DirectPanel({ disk, status, language, t, className }: { disk: Ex
         <div role="alert" className="flex flex-col gap-1 rounded-md bg-danger/15 p-3 text-danger-text" data-failed={failed.code}>
           <b>{(text.failedTitle as Record<string, string>)[failed.kind]}</b>
           <span>{directMessage({ code: failed.code ?? "unexpected", message: failed.message ?? "", params: failed.params }, errors, language)}</span>
+          <TechnicalDetail params={failed.params} t={t} />
           {failed.kind === "prepare" && info?.resumable ? <span>{text.resumeHint}</span> : null}
         </div>
       ) : null}

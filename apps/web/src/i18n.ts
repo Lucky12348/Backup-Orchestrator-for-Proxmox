@@ -1559,6 +1559,7 @@ export const translations = {
     // GET /external-backups/readiness/{disk_id}: why the button is disabled.
     // Backup mode "direct" (Phase 8.3): the disk stays on the Proxmox host.
     direct: {
+      technicalDetail: "Technical detail",
       state: { unprepared: "To prepare", ready: "Ready", locked: "Locked", mounted: "Mounted" },
       summary: {
         new: "Never seen before. Prepare it to use it for backups, or ignore it.",
@@ -1703,6 +1704,7 @@ export const translations = {
         mountpoint_unsafe: "The mount folder on the Proxmox host is not a plain folder ({path}).",
         mountpoint_not_empty: "The mount folder {path} holds files on the Proxmox host: move them away first.",
         mount_failed: "The Proxmox host could not mount the disk.",
+        mount_dependency_failed: "The disk was not mounted: on the Proxmox host, it depends on {units}, which failed. Repair it on the host, then try again.",
         mount_not_visible: "The disk is not visible as mounted on the Proxmox host.",
         mountpoint_taken: "Something else is mounted on the folder of this disk.",
         mount_options: "The disk is mounted without the expected options.",
@@ -3386,6 +3388,7 @@ export const translations = {
     diskModel: "Modele",
     // Mode de sauvegarde « direct » (phase 8.3) : le disque reste sur l'hôte Proxmox.
     direct: {
+      technicalDetail: "Détail technique",
       state: { unprepared: "À préparer", ready: "Prêt", locked: "Verrouillé", mounted: "Monté" },
       summary: {
         new: "Jamais vu. Préparez-le pour l’utiliser en sauvegarde, ou ignorez-le.",
@@ -3530,6 +3533,7 @@ export const translations = {
         mountpoint_unsafe: "Le dossier de montage sur l’hôte Proxmox n’est pas un simple dossier ({path}).",
         mountpoint_not_empty: "Le dossier de montage {path} contient des fichiers sur l’hôte Proxmox : déplacez-les d’abord.",
         mount_failed: "L’hôte Proxmox n’a pas pu monter le disque.",
+        mount_dependency_failed: "Le disque n’a pas été monté : sur l’hôte Proxmox, il dépend de {units}, qui est en échec. Réparez-le sur l’hôte, puis réessayez.",
         mount_not_visible: "Le disque n’est pas visible comme monté sur l’hôte Proxmox.",
         mountpoint_taken: "Autre chose est monté sur le dossier de ce disque.",
         mount_options: "Le disque est monté sans les options attendues.",

@@ -143,6 +143,54 @@ def give_reason(host, reason):
         (host.root / "etc/pve/lxc").rmdir()
 
 
+PART = {"fstype": "ext4", "uuid": "0a1b-2C3D", "label": "My Backup", "partlabel": "data"}
+LINKS = {"/dev/disk/by-id/usb-WD_1058-part1": "/dev/sdb1", "/dev/disk/by-path/pci-usb-0:3-part1": "/dev/sdb1", "/dev/disk/by-id/ata-SYS-part1": "/dev/sda1"}
+
+
+@pytest.mark.parametrize(
+    ("source", "named"),
+    [
+        ("UUID=0a1b-2c3d", True),
+        ('UUID="0a1b-2C3D"', True),
+        ("PARTUUID=99999999-9999-4999-8999-999999999999", True),
+        ("LABEL=My\\040Backup", True),
+        ("PARTLABEL=data", True),
+        ("/dev/sdb1", True),
+        ("/dev/sdb", True),
+        ("/dev/disk/by-id/usb-WD_1058-part1", True),
+        ("/dev/disk/by-path/pci-usb-0:3-part1", True),
+        ("/dev/disk/by-label/My\\x20Backup", True),
+        ("/dev/disk/by-uuid/0a1b-2C3D", True),
+        # Whole values: parts, longer names, another case, another disk.
+        ("UUID=0a1b", False),
+        ("LABEL=My", False),
+        ("LABEL=data", False),
+        ("PARTLABEL=data2", False),
+        ("PARTLABEL=DATA", False),
+        ("/dev/sdb10", False),
+        ("/dev/disk/by-id/ata-SYS-part1", False),
+        ("/dev/disk/by-label/data", False),
+        ("nas:/data", False),
+        ("tmpfs", False),
+    ],
+)
+def test_a_disk_declared_on_the_host_is_recognised_by_every_name(host, disks, monkeypatch, source, named):
+    host.add_part(**PART)
+    monkeypatch.setattr(direct_disk.os.path, "realpath", lambda path, **_: LINKS.get(str(path), str(path)))
+
+    def codes():
+        return [item["code"] for item in disks.state(SERIAL, describe=True)["refusals"]]
+
+    assert "configured_mount" not in codes()
+    # The other fields hold values of the disk: only the first one counts.
+    host.write("etc/fstab", f"# {source} /old ext4\n{source} /srv/data ext4 defaults,comment=/dev/sdb1 0 2\n")
+    assert ("configured_mount" in codes()) is named
+    host.write("etc/fstab", "")
+    plain = source.replace("\\040", " ")
+    host.write("etc/systemd/system/srv-data.mount", f"[Unit]\nDescription=data /dev/sdb1\n[Mount]\nWhat={plain}\nWhere=/srv/data\n")
+    assert ("configured_mount" in codes()) is named
+
+
 @pytest.mark.parametrize(
     ("reason", "code"),
     [
@@ -455,6 +503,79 @@ def test_mount_after_a_restart_between_unlock_and_mount(host, disks):
     host.open()
     assert operation(disks.mount(SERIAL, ENCRYPTED, key=KEY))["status"] == "done"
     assert len(host.layers()) == 1
+
+
+def units(host, journal="", **states):
+    """What systemd answers about a failed mount: unit name -> its properties."""
+
+    def show(argv, _input):
+        blocks = []
+        for name in argv[argv.index("--") + 1 :]:
+            known = states.get(name, {"LoadState": "not-found", "ActiveState": "inactive", "Result": "success"})
+            blocks.append("\n".join(f"{key}={value}" for key, value in {"Id": name, **known}.items()))
+        return 0, "\n\n".join(blocks) + "\n"
+
+    host.cmd_systemctl_show = show
+    host.cmd_journalctl = lambda _argv, _input: (0, journal)
+    host.fail["systemd-mount"] = (1, f"A dependency job for {UNIT} failed.")
+
+
+UNIT = f"mnt-pbo-{disk_key(SERIAL)}.mount"
+LOADED = {"LoadState": "loaded", "ActiveState": "inactive", "Result": "success"}
+
+
+def test_a_failed_mount_names_the_unit_to_blame_two_levels_up(host, disks):
+    """/mnt on a filesystem of its own, waiting for a service that fails."""
+    prepared(disks, CLEAR)
+    units(host, "cloud-init.service: Failed with result 'exit-code'.", **{
+        "mnt.mount": {**LOADED, "Requires": 'system.slice cloud-init.service'},
+        "cloud-init.service": {**LOADED, "ActiveState": "failed", "Result": "exit-code", "Requires": "sysinit.target"},
+    })  # fmt: skip
+    failed = operation(disks.mount(SERIAL, CLEAR))
+    assert failed["error_code"] == "mount_dependency_failed" and failed["params"]["units"] == ["cloud-init.service"]
+    detail = failed["params"]["detail"]
+    assert "cloud-init.service: ActiveState=failed Result=exit-code" in detail and f"{UNIT}: ActiveState=" in detail
+    assert "Failed with result 'exit-code'" in detail and f"A dependency job for {UNIT} failed." in detail
+    assert not [argv for argv in ran(host, "systemctl", "show") if "sysinit.target" in argv or "system.slice" in argv]
+    command = ran(host, "systemd-mount")[0]
+    assert "--quiet" not in command and "--collect" not in command  # both would hide the reason
+    assert ran(host, "systemctl", "reset-failed")[-1][-1] == UNIT
+
+
+def test_a_device_that_never_comes_is_named(host, disks):
+    """The device has no state that says it failed: only the journal does."""
+    prepared(disks, CLEAR)
+    device = r"dev-disk-cloud-azure_resource\x2dpart1.device"
+    journal = f"Job {device}/start failed with result 'timeout'.\nJob mnt.mount/start failed with result 'dependency'."
+    units(host, journal, **{"mnt.mount": {**LOADED, "BindsTo": '"' + device.replace("\\", "\\\\") + '"'}, device: LOADED})
+    failed = operation(disks.mount(SERIAL, CLEAR))
+    assert failed["params"]["units"] == [device] and f"{device}: ActiveState=inactive Result=timeout" in failed["params"]["detail"]
+
+
+@pytest.mark.parametrize("unit", ["mnt.mount", "systemd-fsck@dev-sdb1.service"])
+def test_a_failing_neighbour_is_named(host, disks, unit):
+    prepared(disks, CLEAR)
+    units(host, **{unit: {**LOADED, "ActiveState": "failed", "Result": "exit-code"}})
+    assert operation(disks.mount(SERIAL, CLEAR))["params"]["units"] == [unit]
+
+
+def test_a_mount_that_fails_by_itself_blames_nobody(host, disks):
+    prepared(disks, CLEAR)
+    units(host, "mount: wrong fs type\n" * 100, **{UNIT: {**LOADED, "ActiveState": "failed", "Result": "exit-code"}})
+    failed = operation(disks.mount(SERIAL, CLEAR))
+    assert failed["error_code"] == "mount_failed" and "units" not in failed["params"]
+    assert "Result=exit-code" in failed["params"]["detail"] and "wrong fs type" in failed["params"]["detail"]
+    assert len(failed["params"]["detail"]) <= direct_disk.MAX_DETAIL
+
+
+def test_the_detail_is_bounded_holds_no_key_and_is_never_the_cause_of_another_error(host, disks):
+    prepared(disks)
+    units(host, f"oops {KEY}\n" + "x" * 9000)
+    failed = operation(disks.mount(SERIAL, ENCRYPTED, key=KEY))
+    assert KEY not in str(failed) and "oops ***" in failed["params"]["detail"]
+    assert len(failed["params"]["detail"]) <= direct_disk.MAX_DETAIL
+    host.missing.add("journalctl")
+    assert operation(disks.mount(SERIAL, ENCRYPTED, key=KEY))["error_code"] == "mount_failed"
 
 
 def test_files_in_the_mount_point_stop_the_mount(host, disks):

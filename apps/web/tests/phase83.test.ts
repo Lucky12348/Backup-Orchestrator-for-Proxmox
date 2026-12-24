@@ -170,6 +170,9 @@ before(async () => {
         'export { ToastProvider } from "./src/ui/toast";',
         'export { ConfirmProvider } from "./src/ui/confirm";',
         'export { MemoryRouter, Routes, Route } from "react-router-dom";',
+        'export { RunView } from "./src/runs/LiveRunModal";',
+        'export { RunMonitorProvider } from "./src/runs/RunMonitor";',
+        'export { Dialog } from "./src/components/ui/dialog";',
       ].join("\n"),
       resolveDir: web,
       loader: "tsx",
@@ -351,4 +354,31 @@ test("progress: one line per step with its state for a screen reader; a failure 
   const failed = progress(operation({ status: "failed", step: "format", code: "disk_changed" }));
   assert.ok(failed.includes("débranché ou remplacé") && failed.includes("Réessayer") && failed.includes("PBO reprend à cet endroit"));
   assert.ok(progress(operation({ status: "done", step: "storage" })).includes("prêt et monté"));
+  assert.ok(!failed.includes("data-technical"), "nothing to unfold");
+});
+
+test("a mount that fails because of another unit names it; what systemd said is there, folded", () => {
+  const params = { units: ["mnt.mount", "cloud-init.service"], detail: "mnt.mount: ActiveState=failed Result=exit-code\n<b>x</b>" };
+  const op = operation({ kind: "mount", status: "failed", step: "mount", code: "mount_dependency_failed", message: "m", params });
+  const dialog = render(createElement(ui.OperationProgress, { operation: op, encrypted: true, doneText: "", onRetry: noop, onClose: noop, language: "fr", t: fr }));
+  for (const markup of [dialog, detail(info({ state: "locked", operation: op }))]) {
+    assert.ok(markup.includes("il dépend de mnt.mount, cloud-init.service, qui est en échec"));
+    assert.match(markup, /<details[^>]*data-technical[^>]*><summary[^>]*>Détail technique<\/summary><pre[^>]*>mnt\.mount: ActiveState=failed/);
+    assert.ok(markup.includes("&lt;b&gt;x") && !/<details[^>]* open/.test(markup));
+  }
+});
+
+// --- Run modal (both modes) -----------------------------------------------------------
+test("run modal: the step shown on the left never has a green check when it failed", () => {
+  const icon = (overrides: object) => {
+    const run = { id: 1, disk_id: 1, status: "failed", current_step: "eject_not_finished", started_at: "2026-12-24T10:00:00Z", finished_at: "2026-12-24T10:01:00Z", ...overrides };
+    const view = createElement(ui.RunMonitorProvider, { diskNames: { 1: "Rotation A" }, groupNames: {} }, createElement(ui.RunView, { run, t: fr, language: "fr" }));
+    const markup = render(createElement(ui.Dialog, { open: true }, view));
+    return /data-activity-panel="(\w*)".*?data-status-icon="(\w+)"/s.exec(markup)?.slice(1).join(":");
+  };
+  assert.equal(icon({}), "eject:failed");
+  assert.equal(icon({ source_datastore: "main", current_step: "mount_datastore" }), "mount:failed", "a backup, PBS mode");
+  assert.equal(icon({ verify_only: true, source_datastore: "main", current_step: "verify_failed" }), "verify:failed");
+  assert.equal(icon({ status: "success", current_step: "ejected" }), "eject:success");
+  assert.equal(icon({ status: "running", current_step: "eject", finished_at: null }), "eject:running");
 });

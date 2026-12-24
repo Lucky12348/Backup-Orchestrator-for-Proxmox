@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { Fragment, useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { AlertTriangle, Copy, Download, Loader2, RefreshCw } from "lucide-react";
 
 import { inspectDirectDisk, prepareDirectDisk, replaceRecoveryKey } from "../../api";
@@ -12,6 +12,7 @@ import { StatusIcon } from "../../ui/StatusIcon";
 import { useToast } from "../../ui/toast";
 import { formatBytes } from "../../units";
 import { DiskAvatar } from "./DiskBits";
+import { TechnicalDetail } from "./TechnicalDetail";
 import {
   contentName,
   directMessage,
@@ -271,7 +272,10 @@ function IssueBox({ issues, title, t, language }: { issues: DirectIssue[]; title
     <div role="alert" className="flex flex-col gap-1.5 rounded-md bg-danger/15 p-3 text-danger-text" data-issues={issues.map((issue) => issue.code).join(",")}>
       {title ? <b>{title}</b> : null}
       {issues.map((issue) => (
-        <span key={issue.code}>{issueText(issue, t, language)}</span>
+        <Fragment key={issue.code}>
+          <span>{issueText(issue, t, language)}</span>
+          <TechnicalDetail params={issue.params} t={t} />
+        </Fragment>
       ))}
     </div>
   );

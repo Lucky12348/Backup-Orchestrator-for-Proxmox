@@ -108,13 +108,21 @@ def new_volume(encrypted: bool) -> Volume:
     return Volume(str(uuid.uuid4()), str(uuid.uuid4()), str(uuid.uuid4()) if encrypted else None)
 
 
+def told(operation: dict) -> str:
+    """What the operation says, the detail of systemd on its own lines."""
+    params = operation.get("params") or {}
+    others = {key: value for key, value in params.items() if key != "detail"}
+    return f"{operation.get('error_code')} at step {operation.get('step')}: {operation.get('message')} {others}\n{params.get('detail', '')}"
+
+
 def done(result: dict) -> dict:
-    assert result["operation"]["status"] == "done", result["operation"]
+    assert result["operation"]["status"] == "done", told(result["operation"])
     return result["operation"]["result"]
 
 
 def failed(result: dict) -> str:
     assert result["operation"]["status"] == "failed", result["operation"]
+    print(told(result["operation"]))  # shown by pytest when it is not the expected failure
     return result["operation"]["error_code"]
 
 
@@ -390,10 +398,72 @@ def test_a_mount_from_a_private_tmp_service_is_visible_to_the_host(disk, tmp_pat
     report = json.loads(output.splitlines()[-1])
     assert report["private"] is True
     assert report["control"] == [True, False]
-    assert report["operation"]["status"] == "done", report
+    assert report["operation"]["status"] == "done", told(report["operation"])
 
     assert os.readlink("/proc/self/ns/mnt") == os.readlink("/proc/1/ns/mnt")
     assert os.path.ismount(path)
     assert f" {path} " in host_mounts()
     done(disk.unmount(disk.serial))
     assert not os.path.ismount(path)
+
+
+@pytest.fixture
+def separate_mnt(tmp_path):
+    """/mnt on a filesystem of its own, declared to systemd as fstab does; `start`
+    says which units it needs. The host of the tests must have a plain /mnt."""
+    units = Path("/run/systemd/system")
+    if os.path.ismount("/mnt") or sh("systemctl", "show", "--property=LoadState", "--value", "mnt.mount") != "not-found":
+        message = "this machine already has a separate /mnt"
+        if os.environ.get("PBO_REQUIRE_DIRECT_DISK") == "1":
+            pytest.fail(message)
+        pytest.skip(message)
+    image = tmp_path / "mnt.img"
+    with open(image, "wb") as handle:
+        handle.truncate(64 * 1024**2)
+    sh("mkfs.ext4", "-q", "-F", str(image))
+    device = attach(image)
+    broken = units / "pbo-test-broken.service"
+
+    def declare(*needs: str) -> None:
+        broken.write_text("[Service]\nType=oneshot\nExecStart=/bin/false\n", encoding="utf-8")
+        lines = "".join(f"Requires={name}\nAfter={name}\n" for name in needs)
+        (units / "mnt.mount").write_text(f"[Unit]\n{lines}[Mount]\nWhat={device}\nWhere=/mnt\nType=ext4\n", encoding="utf-8")
+        sh("systemctl", "daemon-reload")
+
+    yield declare
+    subprocess.run(["umount", "-l", "/mnt"], capture_output=True, check=False)
+    (units / "mnt.mount").unlink(missing_ok=True)
+    broken.unlink(missing_ok=True)
+    subprocess.run(["systemctl", "reset-failed", broken.name, "mnt.mount"], capture_output=True, check=False)
+    sh("systemctl", "daemon-reload")
+    subprocess.run(["losetup", "-d", device], capture_output=True, check=False)
+
+
+@pytest.mark.parametrize("needs", [(), ("pbo-test-broken.service",)], ids=["healthy", "mounted although something it needs failed"])
+def test_a_separate_mnt_that_is_mounted_works(separate_mnt, disk, needs):
+    separate_mnt()
+    sh("systemctl", "start", "mnt.mount")
+    separate_mnt(*needs)
+    volume = new_volume(False)
+    done(disk.prepare(disk.serial, volume))
+    done(disk.mount(disk.serial, volume))
+    path = f"/mnt/pbo/{disk_key(disk.serial)}"
+    assert os.path.ismount("/mnt") and os.path.ismount(path) and f" {path} " in host_mounts()
+    done(disk.unmount(disk.serial))
+    assert not os.path.ismount(path)
+
+
+def test_a_separate_mnt_that_cannot_be_mounted_is_named(separate_mnt, disk):
+    """What systemd-mount only calls "a dependency job failed", and nothing at all with --quiet."""
+    separate_mnt("pbo-test-broken.service")
+    volume = new_volume(False)
+    done(disk.prepare(disk.serial, volume))
+    result = disk.mount(disk.serial, volume)
+    assert failed(result) == "mount_dependency_failed"
+    params = result["operation"]["params"]
+    assert params["units"] == ["pbo-test-broken.service"]
+    assert "pbo-test-broken.service: ActiveState=failed Result=exit-code" in params["detail"]
+    # Repaired: the same request works.
+    separate_mnt()
+    done(disk.mount(disk.serial, volume))
+    done(disk.unmount(disk.serial))

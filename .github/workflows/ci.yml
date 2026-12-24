@@ -67,6 +67,30 @@ jobs:
           python3 -m venv "$RUNNER_TEMP/venv"
           "$RUNNER_TEMP/venv/bin/pip" install -e apps/agent pytest httpx
 
+      # Azure declares /mnt in fstab (temporary disk, waits for cloud-init): every
+      # unit below it, ours included, then depends on mnt.mount.
+      - name: What the runner does with /mnt
+        run: |
+          findmnt /mnt || echo "/mnt is not a mount point"
+          grep -v '^#' /etc/fstab || true
+          systemctl cat mnt.mount || true
+          systemctl show mnt.mount --property=LoadState,ActiveState,Result,Requires,BindsTo,After
+          systemctl list-dependencies --all --plain mnt.mount || true
+          systemctl list-units --failed --no-pager || true
+          sudo journalctl --no-pager --boot --lines=40 --unit=mnt.mount --unit=cloud-init.service || true
+
+      # A standard Proxmox host: /mnt is a plain folder. The separate /mnt has its
+      # own tests, healthy and broken.
+      - name: Make /mnt a plain folder, as on a Proxmox host
+        run: |
+          sudo swapoff --all
+          if findmnt /mnt; then sudo umount /mnt; fi
+          sudo sed -i -E '/^[^#[:space:]]+[[:space:]]+\/mnt[[:space:]]/d' /etc/fstab
+          sudo systemctl daemon-reload
+          sudo systemctl reset-failed
+          if findmnt /mnt; then echo "/mnt is still a mount point"; exit 1; fi
+          test "$(systemctl show --property=LoadState --value mnt.mount)" = not-found
+
       - name: Tests
         run: sudo PBO_REQUIRE_DIRECT_DISK=1 "$RUNNER_TEMP/venv/bin/python" -m pytest -q -rs -p no:cacheprovider apps/agent/tests/test_direct_disk_root.py
 

@@ -65,7 +65,8 @@ No confirmation lifts these:
 - a disk that is not on USB, is write-protected or is too small;
 - a disk of the system, or a boot partition kept by `proxmox-boot-tool`;
 - a disk that is mounted, on the host or inside a service or a container, or
-  declared in `/etc/fstab` or a `.mount` unit;
+  declared in `/etc/fstab` or a `.mount` unit (by UUID, label, partition UUID or
+  label, or any `/dev/...` path);
 - a member of LVM, ZFS, RAID, bcache, Ceph or DRBD; swap;
 - a disk used by another volume or open in a program;
 - a disk passed to a VM or a container, by device, USB port, USB id or resource
@@ -88,6 +89,11 @@ isolation of the service is unchanged.
 Options: `nodev,nosuid,noexec`. The mount point is empty and immutable
 (`chattr +i`) while nothing is mounted, so nothing can be written there by
 mistake.
+
+If `/mnt` is a filesystem of its own, systemd mounts the disk only once `/mnt` is
+mounted. A healthy `/mnt` works. If it cannot be mounted, the disk is not either:
+PBO names the unit that failed, and "Technical detail" holds what systemd says
+about it. Repair that unit on the host, then click **Mount** again.
 
 ### Ejecting
 

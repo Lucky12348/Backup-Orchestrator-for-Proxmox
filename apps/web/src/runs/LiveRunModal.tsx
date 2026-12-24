@@ -257,7 +257,10 @@ export function RunView({ run, t, language }: { run: RunLike; t: TranslationDict
         {resources.rows.length ? (
           <ResourceList rows={resources.rows} pending={resources.pending} t={t} lang={lang} groupName={monitor.groupName} />
         ) : (
-          <ActivityPanel activity={activity} running={running} t={t} lang={lang} summary={summary ? copySummary(summary, text, lang) : null} />
+          <ActivityPanel
+            activity={activity}
+            kind={running ? "running" : activity.step && states[steps.indexOf(activity.step)] === "failed" ? (cancelled ? "skipped" : "failed") : "success"}
+            running={running} t={t} lang={lang} summary={summary ? copySummary(summary, text, lang) : null} />
         )}
         <div className="flex min-w-0 flex-[1.6_1_420px] flex-col bg-console">
           <div className="flex flex-wrap items-center gap-1.5 border-0 border-b border-solid border-border px-3.5 py-2">
@@ -549,12 +552,15 @@ export function LogLines({
  *  copy): the step in progress and what it is doing. */
 function ActivityPanel({
   activity,
+  kind,
   running,
   t,
   lang,
   summary,
 }: {
   activity: ReturnType<typeof currentActivity>;
+  /** Outcome of the step shown: a failed one never gets the green check. */
+  kind: StatusKind;
   running: boolean;
   t: TranslationDictionary;
   lang: "fr" | "en";
@@ -570,7 +576,7 @@ function ActivityPanel({
       <div className="flex flex-col gap-2 px-4 pb-4">
         {step ? (
           <span className="flex items-center gap-2 text-[13px] font-medium text-fg">
-            <StatusIcon kind={running ? "running" : "success"} />
+            <StatusIcon kind={kind} />
             {(text.steps as Record<string, string>)[step] ?? step}
             <span className="font-normal text-faint">· {(text.stepSub as Record<string, string>)[step] ?? ""}</span>
           </span>

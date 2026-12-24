@@ -37,7 +37,7 @@ import time
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any
 
 logger = logging.getLogger("agent.direct_disk")
@@ -63,6 +63,13 @@ PACKAGES = {
     "systemd-mount": "systemd",
 }
 LSBLK_COLUMNS = "NAME,KNAME,PATH,TYPE,SIZE,MODEL,SERIAL,RO,MAJ:MIN,FSTYPE,LABEL,UUID,PARTUUID,PARTLABEL,PKNAME"
+# fstab and .mount units: how a device is named -> its lsblk column.
+TAG_COLUMNS = {"UUID": "uuid", "PARTUUID": "partuuid", "LABEL": "label", "PARTLABEL": "partlabel"}
+_BY_TAG = re.compile(r"^/dev/disk/by-(uuid|partuuid|label|partlabel)/(.+)$")
+# A failed job in the journal of PID 1: "Job mnt.mount/start failed with result 'timeout'."
+_FAILED_JOB = re.compile(r"Job (\S+)/start failed with result '(?!dependency)([\w-]+)'")
+MAX_UNITS = 24
+MAX_DETAIL = 1800
 _SAFE_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$")
 _GUEST_KEYS = re.compile(r"^(?:usb|scsi|sata|ide|virtio|efidisk|tpmstate|unused|mp|dev|rootfs|lxc\.)", re.IGNORECASE)
 
@@ -543,17 +550,15 @@ class DirectDisks:
 
     def _configured_on_host(self, disk: Disk) -> str | None:
         """fstab or a .mount unit (Proxmox "Directory" disks) names this disk, mounted or not."""
-        names = {str(node.get(column) or "").lower() for node in disk.nodes for column in ("uuid", "partuuid")} - {""}
-        if not names:
-            return None
         files = [self.paths.etc / "fstab"]
         try:
             files += sorted((self.paths.etc / "systemd" / "system").glob("*.mount"))
         except OSError:
             pass
         for path in files:
-            lines = [line for line in (_read(path) or "").lower().splitlines() if not line.lstrip().startswith("#")]
-            if any(name in line for line in lines for name in names):
+            text = _read(path) or ""
+            sources = _unit_sources(text) if path.suffix == ".mount" else _fstab_sources(text)
+            if any(_names_disk(source, disk) for source in sources):
                 return f"/etc/{path.relative_to(self.paths.etc).as_posix()}"
         return None
 
@@ -1139,16 +1144,71 @@ class DirectDisks:
         self._command(["chattr", "+i", str(self._on_host(path))])
 
     def _mount_by_pid1(self, path: str, device: str) -> None:
-        self._command(["systemctl", "reset-failed", self._unit(path)])
+        unit = self._unit(path)
+        self._command(["systemctl", "reset-failed", unit])
+        since = int(time.time())
         result = self._command(
             [
-                "systemd-mount", "--quiet", "--no-ask-password", "--collect", "--fsck=yes", "--type=ext4",
+                "systemd-mount", "--no-ask-password", "--fsck=yes", "--type=ext4",
                 f"--options={','.join(MOUNT_OPTIONS)}", "--description=Proxmox Backup Orchestrator disk", device, path,
             ],
             timeout=7200,
         )  # fmt: skip
         if result.returncode != 0:
-            raise DirectDiskError("mount_failed", f"systemd could not mount the disk: {result.stderr[:300]}", detail=result.stderr[:300])
+            culprits, detail = self._why_not_mounted(path, device, since)
+            detail = "\n".join(part for part in (result.stderr[:300], detail) if part)[:MAX_DETAIL]
+            self._command(["systemctl", "reset-failed", unit])  # read: not left among the failed units
+            if culprits:
+                names = ", ".join(culprits)
+                raise DirectDiskError("mount_dependency_failed", f"The disk was not mounted because of {names}, on the host.", units=culprits, detail=detail)
+            raise DirectDiskError("mount_failed", f"systemd could not mount the disk: {result.stderr[:300]}", detail=detail)
+
+    def _why_not_mounted(self, path: str, device: str, since: int) -> tuple[list[str], str]:
+        """The units to blame, and what systemd knows about the failure. The mount
+        depends on the folders above it (/mnt may be a filesystem of its own), on
+        the device and on its fsck, and each of them on others."""
+        try:
+            return self._read_failure(path, device, since)
+        except DirectDiskError as exc:  # never hides the failure itself
+            return [], str(exc)
+
+    def _read_failure(self, path: str, device: str, since: int) -> tuple[list[str], str]:
+        unit = self._unit(path)
+        parents = [self._unit(str(parent)) for parent in PurePosixPath(path).parents if str(parent) != "/"]
+        devices = [_escape_unit(name) for name in dict.fromkeys((device, os.path.realpath(device)))]
+        seeds = [unit, *parents, *(f"{name}.device" for name in devices), *(f"systemd-fsck@{name}.service" for name in devices)]
+        units: dict[str, dict[str, str]] = {}
+        wanted = seeds
+        while wanted and len(units) < MAX_UNITS:
+            found = self._show_units(wanted[: MAX_UNITS - len(units)])
+            units.update(found)
+            required = {name for item in found.values() for key in ("Requires", "Requisite", "BindsTo") for name in item.get(key, "").replace('"', "").replace("\\\\", "\\").split()}
+            wanted = sorted(name for name in required if name not in units and not name.endswith((".slice", ".target", ".socket")) and name != "-.mount")
+
+        self._command(["journalctl", "--sync"], timeout=20)
+        selection = [part for name in units for part in ("--unit", name)]
+        journal = self._command(["journalctl", "--quiet", "--no-pager", "--output=cat", f"--since=@{since}", "--lines=40", *selection], timeout=20).stdout
+
+        # The states that say why; a unit nobody has ever heard of only counts when another one requires it.
+        jobs = dict(_FAILED_JOB.findall(journal))
+        bad = {}
+        for name, item in units.items():
+            broken = item.get("LoadState") in {"error", "bad-setting"} or item.get("LoadState") in {"not-found", "masked"} and name not in seeds
+            if name == unit or name in jobs or broken or item.get("ActiveState") == "failed" or item.get("Result", "success") != "success":
+                bad[name] = item
+        lines = [
+            f"{name}: ActiveState={item.get('ActiveState', '?')} Result={jobs.get(name) or item.get('Result') or '?'}"
+            + (f" LoadState={item['LoadState']}" if item.get("LoadState") not in {None, "loaded"} else "")
+            for name, item in bad.items()
+        ]
+        useful = [line.strip()[:220] for line in journal.splitlines() if line.strip() and "dmesg(1)" not in line and not line.startswith("Reloading")]
+        return [name for name in bad if name != unit], "\n".join([*lines, *useful[-10:]])
+
+    def _show_units(self, names: list[str]) -> dict[str, dict[str, str]]:
+        wanted = "--property=Id,LoadState,ActiveState,Result,Requires,Requisite,BindsTo"
+        text = self._command(["systemctl", "show", wanted, "--", *names], timeout=20).stdout
+        blocks = [dict(line.partition("=")[::2] for line in block.splitlines()) for block in text.split("\n\n")]
+        return {block["Id"]: block for block in blocks if block.get("Id")}
 
     @staticmethod
     def _unit(path: str) -> str:
@@ -1242,11 +1302,56 @@ class DirectDisks:
                 break
             # In a transient service of PID 1: the namespace of the host, not ours.
             self._must("lazy_unmount_failed", ["systemd-run", "--quiet", "--wait", "--collect", "umount", "--lazy", path], timeout=120)
+        self._command(["systemctl", "reset-failed", self._unit(path)])  # not left among the failed units
         mapping = self._mapping(NAME_PREFIX + key)
         if mapping is not None and all(self._gone(number) for number in mapping["under"]):
             self._close(key, dead=True)
         if needed and self._dead(key):
             raise DirectDiskError("stale_volume_in_use", "A program still has files open from before the disk was pulled out: stop it, then try again.")
+
+
+def _fstab_sources(text: str) -> list[str]:
+    """First field of each line of an fstab."""
+    lines = (line.split() for line in text.splitlines())
+    return [_unescape(fields[0]) for fields in lines if fields and not fields[0].startswith("#")]
+
+
+def _unit_sources(text: str) -> list[str]:
+    """`What=` of a .mount unit."""
+    pairs = (line.partition("=") for line in text.splitlines())
+    return [value.strip() for name, _, value in pairs if name.strip() == "What" and value.strip()]
+
+
+def _names_disk(source: str, disk: Disk) -> bool:
+    """Is this mount source (TAG=value or /dev/...) one of the devices of the disk?
+    Whole values only: a label may be part of another one."""
+    tag, equals, value = source.partition("=")
+    if equals and tag.upper() in TAG_COLUMNS:
+        return _has_tag(disk, tag.upper(), value.strip("\"'"))
+    if not source.startswith("/dev/"):
+        return False
+    link = _BY_TAG.match(source)
+    if link:  # also true when udev has not made this link
+        value = re.sub(r"\\x([0-9a-fA-F]{2})", lambda code: chr(int(code[1], 16)), link[2])
+        if _has_tag(disk, link[1].upper(), value):
+            return True
+    devices = {str(node.get("path")) for node in disk.nodes}
+    return source in devices or os.path.realpath(source) in devices | {os.path.realpath(path) for path in devices}
+
+
+def _has_tag(disk: Disk, tag: str, value: str) -> bool:
+    values = {str(node[TAG_COLUMNS[tag]]) for node in disk.nodes if node.get(TAG_COLUMNS[tag])}
+    if tag.endswith("UUID"):  # written in either case
+        return value.lower() in {item.lower() for item in values}
+    return value in values
+
+
+def _escape_unit(path: str) -> str:
+    """systemd-escape --path"""
+    return "".join(
+        "-" if char == "/" else char if char.isascii() and (char.isalnum() or char in ":_.") else "".join(f"\\x{byte:02x}" for byte in char.encode())
+        for char in path.strip("/")
+    )
 
 
 def _flatten(node: dict[str, Any]) -> Iterator[dict[str, Any]]:
