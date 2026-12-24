@@ -535,9 +535,14 @@ class DiskInventoryTests(TestCase):
             ],
         )
 
+        def create(*_args, on_created, **_kwargs):
+            created = SimpleNamespace(id=123)
+            on_created(created)  # in the transaction that creates the backup
+            return created
+
         with (
             patch("app.services.disks.notifications.disk_new"),
-            patch("app.services.planning_scheduler.run_external_backup", return_value=SimpleNamespace(id=123)),
+            patch("app.services.planning_scheduler.run_external_backup", side_effect=create),
             patch("app.services.planning_scheduler.threading.Thread", return_value=SimpleNamespace(start=lambda: None)),
         ):
             ingest_agent_disk_report(self.session, report)

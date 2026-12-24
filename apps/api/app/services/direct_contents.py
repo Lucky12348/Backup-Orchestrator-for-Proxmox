@@ -13,6 +13,7 @@ from datetime import datetime, timezone
 from typing import Any
 from zoneinfo import ZoneInfo
 
+import httpx
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -44,7 +45,7 @@ def select_guests(db: Session, group_filter: list[str] | None = None) -> list[Vi
     node = get_settings().pve_node_name
     guests = [
         vm
-        for vm in db.scalars(select(VirtualMachine).where(VirtualMachine.source == "proxmox", VirtualMachine.enabled.is_(True)))
+        for vm in db.scalars(select(VirtualMachine).where(VirtualMachine.source == "proxmox", VirtualMachine.enabled.is_(True), VirtualMachine.removed_at.is_(None)))
         if (vm.external_id or "").isdigit() and vm.node_name in (None, "", node)
     ]
     if group_filter:
@@ -110,19 +111,33 @@ def estimate(db: Session, disk: ExternalDisk, group_filter: list[str] | None = N
     }
 
 
-def start_reasons(db: Session, disk: ExternalDisk, group_filter: list[str] | None = None) -> tuple[list[dict[str, Any]], list[dict[str, Any]], dict[str, Any] | None]:
-    """(refusals, warnings, estimate) of a backup on a prepared disk."""
+def _reason(code: str, message: str, **params: Any) -> dict[str, Any]:
+    return {"code": code, "message": message, **params}
+
+
+def _busy_reasons(disk: ExternalDisk) -> list[dict[str, Any]]:
     from app.services import direct_backup
 
-    def reason(code: str, message: str, **params: Any) -> dict[str, Any]:
-        return {"code": code, "message": message, **params}
-
-    storage_id = disk.direct.storage_id
     try:
-        busy = direct_backup.tasks_using(storage_id) if storage_id else []
+        busy = direct_backup.tasks_using(str(disk.direct.storage_id))
     except Exception as exc:  # noqa: BLE001 - silent or refusing: nothing could be copied
         logger.info("Proxmox tasks not read (%s)", type(exc).__name__)
-        return [reason("pve_unreachable", "Proxmox does not answer.")], [], None
+        return [_reason("pve_unreachable", "Proxmox does not answer.")]
+    return [_reason("storage_busy", "A Proxmox backup is writing on this disk.")] if busy else []
+
+
+def verify_reasons(db: Session, disk: ExternalDisk) -> list[dict[str, Any]]:
+    """Refusals of "Verify the disk"."""
+    if not own_copies(db, disk):
+        return [_reason("nothing_to_verify", "There is no backup made by PBO on this disk.")]
+    return _busy_reasons(disk)
+
+
+def start_reasons(db: Session, disk: ExternalDisk, group_filter: list[str] | None = None) -> tuple[list[dict[str, Any]], list[dict[str, Any]], dict[str, Any] | None]:
+    """(refusals, warnings, estimate) of a backup on a prepared disk."""
+    reasons = _busy_reasons(disk)
+    if any(item["code"] == "pve_unreachable" for item in reasons):
+        return reasons, [], None
     free = None  # asked now when the disk is mounted, else the last known value
     try:
         usage = direct_disks.host_state(disk).get("usage")
@@ -130,16 +145,14 @@ def start_reasons(db: Session, disk: ExternalDisk, group_filter: list[str] | Non
     except direct_disks.DirectFailure:
         pass
     result = estimate(db, disk, group_filter, free=free)
-    reasons, warnings = [], []
-    if busy:
-        reasons.append(reason("storage_busy", "A Proxmox backup is writing on this disk."))
+    warnings = []
     if not result["machines"]:
-        reasons.append(reason("no_guest_to_copy", "There is no VM nor container to copy."))
+        reasons.append(_reason("no_guest_to_copy", "There is no VM nor container to copy."))
     if short := capacity.space_reason({**result, "needed_bytes": result["copied_before_bytes"]}):
         reasons.append(short)
     elif result["needed_bytes"] > result["free_bytes"]:
         warnings.append(
-            reason(
+            _reason(
                 "space_may_be_short",
                 "The disk may be too small: a machine never copied counts for the whole size of its disks.",
                 needed_gib=round(result["needed_bytes"] / GIB, 1),
@@ -169,6 +182,26 @@ def backup_time(item: dict[str, Any], copy: DirectCopy | None, zone: str) -> int
     return when
 
 
+def own_copies(db: Session, disk: ExternalDisk) -> list[DirectCopy]:
+    """The finished backups PBO made on the volume this disk holds now, still
+    there the last time it was read. Oldest first."""
+    if disk.direct is None or disk.direct.partuuid is None:
+        return []
+    return list(
+        db.scalars(
+            select(DirectCopy)
+            .where(
+                DirectCopy.disk_id == disk.id,
+                DirectCopy.partuuid == disk.direct.partuuid,
+                DirectCopy.status == "done",
+                DirectCopy.file_name.is_not(None),
+                DirectCopy.removed_at.is_(None),
+            )
+            .order_by(DirectCopy.id)
+        )
+    )
+
+
 def _name(item: dict[str, Any]) -> str:
     return str(item.get("volid") or "").rsplit("/", 1)[-1]
 
@@ -180,7 +213,9 @@ def read_contents(db: Session, disk: ExternalDisk) -> None:
 
     storage_id = str(disk.direct.storage_id)
     items = ProxmoxClient().list_backups(get_settings().pve_node_name, storage_id)
-    own = {copy.file_name: copy for copy in db.scalars(select(DirectCopy).where(DirectCopy.disk_id == disk.id, DirectCopy.status == "done"))}
+    done = select(DirectCopy).where(DirectCopy.disk_id == disk.id, DirectCopy.partuuid == disk.direct.partuuid, DirectCopy.status == "done")
+    own = {copy.file_name: copy for copy in db.scalars(done)}
+    _follow_files(own, {_name(item): item for item in items})
     zone = effective_settings(db).timezone
     snapshots = []
     for item in items:
@@ -190,22 +225,63 @@ def read_contents(db: Session, disk: ExternalDisk) -> None:
         if guest is None or when is None or not item.get("size"):
             continue
         kind, vmid = guest.split("/", 1)
-        snapshots.append({"backup-type": kind, "backup-id": vmid, "backup-time": when, "size": int(item["size"]), "foreign": copy is None})
+        snapshots.append({"backup-type": kind, "backup-id": vmid, "backup-time": when, "size": int(item["size"]), "foreign": copy is None, "damaged": bool(copy and copy.is_damaged)})
     disk_contents.store_contents(db, disk, snapshots)
+    mark_damaged(db, disk)
     record_backups(db)
+
+
+def _follow_files(own: dict[str | None, DirectCopy], files: dict[str, dict[str, Any]]) -> None:
+    """Deleted by hand in Proxmox, protected there, or back."""
+    for name, copy in own.items():
+        item = files.get(str(name))
+        if item is None:
+            copy.removed_at = copy.removed_at or datetime.utcnow()
+        else:
+            copy.removed_at, copy.protected = None, bool(item.get("protected"))
+
+
+def mark_damaged(db: Session, disk: ExternalDisk) -> None:
+    """The list the disk sheet, the alerts and the run history read."""
+    db.flush()
+    items = [
+        {
+            "copy_id": copy.id,
+            "group": copy.guest,
+            "time": copy.started_at.isoformat(timespec="seconds") + "Z" if copy.started_at else "",
+            "file": copy.file_name,
+            "kind": copy.verify_result,
+        }
+        for copy in own_copies(db, disk)
+        if copy.is_damaged
+    ]
+    if (disk.damaged_snapshots or []) != items:
+        disk.damaged_snapshots = items or None
 
 
 def record_backups(db: Session) -> None:
     """There is no PBS here: the last backup of a machine is its newest copy on a
-    disk. The coverage, the dashboard and the Resources page read that date."""
+    disk, damaged ones left out. The coverage, the dashboard and the Resources page read that date."""
     db.flush()
     newest: dict[str, str] = {}
     for disk in db.scalars(select(ExternalDisk).where(ExternalDisk.contents_cache.is_not(None))):
         for item in (disk.contents_cache or {}).get("items") or []:
-            newest[item["group"]] = max(newest.get(item["group"], ""), str(item["newest"]))
+            if valid := item.get("newest_valid", item["newest"]):
+                newest[item["group"]] = max(newest.get(item["group"], ""), str(valid))
     for vm in db.scalars(select(VirtualMachine)):
         at = newest.get(vm_group(vm) or "")
         vm.last_backup_at = datetime.fromisoformat(at.removesuffix("Z")) if at else None
+
+
+def read_again(db: Session, disk: ExternalDisk) -> None:
+    """After a verification or a deletion. Without an answer of Proxmox, what is
+    known of the damaged backups is still recorded."""
+    try:
+        read_contents(db, disk)
+    except (RuntimeError, httpx.HTTPError) as exc:
+        logger.info("Direct disk %s: contents not read again (%s)", disk.id, type(exc).__name__)
+        mark_damaged(db, disk)
+    db.commit()
 
 
 def after_mount(db: Session, disk: ExternalDisk) -> None:

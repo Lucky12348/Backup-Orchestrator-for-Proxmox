@@ -8,7 +8,6 @@ import asyncio
 import inspect
 from contextlib import ExitStack
 from dataclasses import replace
-from datetime import datetime, timedelta
 from unittest.mock import patch
 
 import pytest
@@ -19,13 +18,6 @@ from test_disk_states import ADMIN
 from app.core.config import BACKUP_MODE_DIRECT, Settings
 from app.models import BackupRunStatus, ExternalBackupRun, ExternalDisk
 from app.models.app_setting import AppSetting
-from app.models.scheduled_backup import (
-    ScheduledBackupEvent,
-    ScheduledBackupRecurrenceType,
-    ScheduledBackupRun,
-    ScheduledBackupRunStatus,
-    ScheduledBackupStartMode,
-)
 from app.services import engines, run_control, settings_service
 from app.services.engines.base import BackupEngine
 from app.services.engines.pbs import PbsEngine
@@ -50,7 +42,7 @@ def test_every_operation_of_the_interface_is_used_by_the_common_code():
 
     app = Path(engines.__file__).parents[2]
     common = "\n".join(path.read_text(encoding="utf-8") for path in app.rglob("*.py") if path.parent.name != "engines")
-    assert [name for name in OPERATIONS if f"engine.{name}(" not in common and f"get_engine().{name}(" not in common] == []
+    assert [name for name in OPERATIONS if f"engine.{name}" not in common and f"get_engine().{name}(" not in common] == []
 
 
 def _calls(db, session_factory, cancel_on: str | None = None, **run_values) -> tuple[list[str], ExternalBackupRun]:
@@ -180,13 +172,10 @@ ENTRY_POINTS = [
     ("post", "/external-backups/legacy-objects/cleanup", None),
     ("get", "/external-backups/temporary-objects/status", None),
     ("post", "/external-backups/temporary-objects/cleanup", None),
-    ("post", "/disks/1/verify", {"confirmation": True}),
     ("post", "/disks/1/repair", {"confirmation": True}),
     ("post", "/disks/1/handoff-to-pbs", {"confirmation": True}),
     ("delete", "/disks/1/handoff-to-pbs", None),
     ("get", "/disks/1/pbs-visibility", None),
-    ("post", "/planning/events/1/run-now", None),
-    ("post", "/planning/runs/1/confirm", None),
     ("get", "/datastores", None),
     ("put", "/datastores/source", {"name": "main"}),
     ("post", "/integrations/pbs/sync", None),
@@ -206,32 +195,6 @@ def test_direct_mode_refuses_every_entry_point(client, session_factory, direct, 
         assert {k: v for k, v in after.items() if k[0] != "_"} == {k: v for k, v in before.items() if k[0] != "_"}
         assert db.query(ExternalBackupRun).count() == 0
     assert direct == []
-
-
-def test_direct_mode_planned_backup_starts_nothing(db, direct):
-    from app.services.planning_scheduler import process_runs
-
-    disk = _disk(db, presence_state="present")
-    now = datetime.utcnow()
-    event = ScheduledBackupEvent(
-        title="Rotation", enabled=True, disk_serial=disk.serial_number, datastore="main", timezone="Europe/Paris",
-        recurrence_type=ScheduledBackupRecurrenceType.ONCE, recurrence_config={}, window_starts_at=now - timedelta(minutes=5),
-        window_duration_minutes=60, notify_before_minutes=0, start_mode=ScheduledBackupStartMode.AUTO_ON_DISK_DETECTED,
-        created_at=now, updated_at=now,
-    )
-    db.add(event)
-    db.commit()
-    db.add(ScheduledBackupRun(
-        event_id=event.id, scheduled_for=event.window_starts_at, window_starts_at=event.window_starts_at,
-        window_ends_at=now + timedelta(minutes=55), status=ScheduledBackupRunStatus.PENDING, disk_serial=disk.serial_number,
-        created_at=now, updated_at=now,
-    ))
-    db.commit()
-    process_runs(db, now)
-    planned = db.query(ScheduledBackupRun).one()
-    # Phase 8.3: closed silently, neither a failure nor a missed rotation.
-    assert planned.status == ScheduledBackupRunStatus.CANCELLED and planned.error == CODE
-    assert db.query(ExternalBackupRun).count() == 0 and direct == []
 
 
 def test_direct_mode_ends_a_leftover_run_without_touching_the_disk(db, session_factory, direct):

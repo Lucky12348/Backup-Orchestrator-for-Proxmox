@@ -48,9 +48,13 @@ async function probe() {
 }
 
 /** The real-time stream broke: says so only when PBO does not answer. The end
- * of a stream (one hour) or an expired session is not a lost connection. */
-export async function checkConnection(): Promise<void> {
-  if (online && !pending && !(await answers())) connectionLost();
+ * of a stream (one hour) or an expired session is not a lost connection.
+ * True when this check found PBO answering. */
+export async function checkConnection(): Promise<boolean> {
+  if (!online || pending) return false; // already being checked
+  if (await answers()) return true;
+  connectionLost();
+  return false;
 }
 
 /** One request at a time, whoever asks. Any answer of PBO counts, even an error. */

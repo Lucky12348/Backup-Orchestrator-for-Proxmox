@@ -49,6 +49,9 @@ const machine = (group: string, overrides: Partial<MachineCopy> = {}): MachineCo
   speed: null,
   code: null,
   reason: null,
+  verify_result: null,
+  verify_code: null,
+  verified_at: null,
   excluded: [],
   ...overrides,
 });
@@ -90,8 +93,8 @@ test("the texts of the mode replace existing ones, in both languages, with the s
 
 test("no text of the direct mode names PBS, a datastore nor a synchronization", () => {
   // Codes and steps that only a PBS run gives.
-  const never = /^(runModal\.stepSub\.(passthrough|verify|release|repair)|launch\.(estimate\w*|nothingNew|guestAgent\w+|verifyHelp|warning\.(verify_\w+|pbs_\w+))|readiness\.(source_|pbs_|verify_)\w+|direct\.prepare\.(pbsDatastore|contentKind\.pbs_datastore))$/;
-  const codes = /^runLog\.(copy_|direct_|run_|cleanup_none|contents_|disk_pulled_(during|after)_copy|space_|smart_|usb2_|spin_down|auto_eject(ed|_failed)|cancel_)/;
+  const never = /^(runModal\.stepSub\.(passthrough|release|repair)|launch\.(estimate\w*|nothingNew|guestAgent\w+|warning\.(verify_required_first|pbs_\w+))|readiness\.(source_|pbs_|verify_failed|verify_api|verify_needs)\w*|direct\.prepare\.(pbsDatastore|contentKind\.pbs_datastore))$/;
+  const codes = /^runLog\.(copy_|direct_|run_|read_back_|retention_|verify_requested|cleanup_failed|contents_|disk_pulled_(during_copy|after_copy|during_verify)|space_|smart_|usb2_|spin_down|auto_eject(ed|_failed)|cancel_)/;
   for (const lang of LANGS) {
     const shown = texts(dictionary(lang, "direct")).filter(
       ([path]) => (/^(runModal|launch|readiness|direct)\./.test(path) && !never.test(path)) || codes.test(path),
@@ -103,21 +106,21 @@ test("no text of the direct mode names PBS, a datastore nor a synchronization", 
 });
 
 // --- Steps, machines, percentage ------------------------------------------------------
-test("steps of a direct run: no passthrough nor verification; the PBS mode keeps its own", () => {
+test("steps of a direct run: no passthrough, the retention last; the PBS mode keeps its own", () => {
   assert.ok(isDirectRun(run()) && isDirectRun(run({ machines: null })) && !isDirectRun(run({ machines: null, target_path: "/mnt/datastore/x" })));
-  assert.deepEqual(states(run()), ["detect:done", "mount:done", "sync:active", "cleanup:upcoming", "eject:upcoming"]);
-  assert.deepEqual(states(run({ current_step: "direct_mount" })), ["detect:done", "mount:active", "sync:upcoming", "cleanup:upcoming", "eject:upcoming"]);
-  assert.deepEqual(states(run({ current_step: "contents" })).slice(2, 4), ["sync:done", "cleanup:active"]);
-  assert.deepEqual(states(run({ status: "failed", current_step: "direct_mount_failed", machines: [] })), ["detect:done", "mount:failed", "sync:not_run", "cleanup:not_run", "eject:not_run"]);
-  assert.deepEqual(states(run({ status: "failed", current_step: "copy_partial" })).slice(1, 4), ["mount:done", "sync:failed", "cleanup:not_run"]);
-  assert.deepEqual(states(run({ status: "success", current_step: "success" }), [entry("contents")]), ["detect:done", "mount:done", "sync:done", "cleanup:done", "eject:upcoming"]);
+  assert.deepEqual(states(run()), ["detect:done", "mount:done", "sync:active", "contents:upcoming", "verify:upcoming", "cleanup:upcoming", "eject:upcoming"]);
+  assert.deepEqual(states(run({ current_step: "direct_mount" })), ["detect:done", "mount:active", "sync:upcoming", "contents:upcoming", "verify:upcoming", "cleanup:upcoming", "eject:upcoming"]);
+  assert.deepEqual(states(run({ current_step: "contents" })).slice(2, 4), ["sync:done", "contents:active"]);
+  assert.deepEqual(states(run({ status: "failed", current_step: "direct_mount_failed", machines: [] })), ["detect:done", "mount:failed", "sync:not_run", "contents:not_run", "verify:not_run", "cleanup:not_run", "eject:not_run"]);
+  assert.deepEqual(states(run({ status: "failed", current_step: "copy_partial" })).slice(1, 4), ["mount:done", "sync:failed", "contents:not_run"]);
+  assert.deepEqual(states(run({ status: "success", current_step: "success" }), [entry("contents")]), ["detect:done", "mount:done", "sync:done", "contents:done", "verify:done", "cleanup:skipped", "eject:upcoming"]);
   assert.equal(states(run({ status: "success", current_step: "ejected" }), [entry("contents"), entry("ejected")]).at(-1), "eject:done");
   assert.equal(runSteps(run({ machines: null, target_path: "/mnt/datastore/x" })).length, 7);
 });
 
 test("a cancelled run that leaves the disk mounted did not reach the eject", () => {
   const cancelled = run({ status: "failed", current_step: "cancelled" });
-  assert.deepEqual(states(cancelled, [entry("copy"), entry("release")]).slice(2), ["sync:failed", "cleanup:not_run", "eject:not_run"]);
+  assert.deepEqual(states(cancelled, [entry("copy"), entry("release")]).slice(2), ["sync:failed", "contents:not_run", "verify:not_run", "cleanup:not_run", "eject:not_run"]);
 });
 
 test("an eject keeps one step in this mode; a backup is never taken for an eject", () => {
@@ -138,11 +141,11 @@ test("one row per machine; a container has no percentage; no time left is announ
   assert.deepEqual(stopped.rows.map((row) => row.state), ["skipped", "skipped", "failed"]);
 });
 
-test("the end says how many machines, the size, the duration and what was left out", () => {
+test("the end says the size, the duration and what was left out", () => {
   const excluded = [{ volume: "mp0", path: "/srv", reason: "bind_mount" as const }];
   const over = run({ status: "success", machines: [done("vm/100", 2 * GIB), done("ct/101", GIB, { excluded })] });
-  assert.equal(machinesSummary(over, translations.fr.direct.run, 840, "fr"), "2 machine(s) copiée(s) sur 2 · 3 Gio · 14 min · 1 volume non sauvegardé");
-  assert.equal(machinesSummary(over, translations.en.direct.run, 840, "en"), "2 of 2 machine(s) copied · 3 GiB · 14 min · 1 volume not saved");
+  assert.equal(machinesSummary(over, translations.fr.direct.run, 840, "fr"), "3 Gio · 14 min · 1 volume non sauvegardé");
+  assert.equal(machinesSummary(over, translations.en.direct.run, 840, "en"), "3 GiB · 14 min · 1 volume not saved");
   assert.equal(machinesSummary(run({ machines: [] }), translations.en.direct.run, 1, "en"), null);
 });
 
@@ -257,19 +260,19 @@ const launch = (readiness = {}, lang: "en" | "fr" = "fr", mode: "pbs" | "direct"
     mode,
   );
 
-test("launch: the estimate is a maximum, what is left out is named, no verification, retention not applied yet", () => {
+test("launch: the estimate is a maximum, what is left out is named, the verification says what it proves", () => {
   for (const lang of LANGS) {
     const markup = launch({}, lang);
     assert.ok(!PBS_WORDS.test(visible(markup)), visible(markup));
-    assert.ok(markup.includes('data-estimate="upper"') && markup.includes('data-excluded="3"') && markup.includes("data-no-retention"));
-    assert.equal((markup.match(/type="checkbox"/g) ?? []).length, 1, "eject at the end only");
+    assert.ok(markup.includes('data-estimate="upper"') && markup.includes('data-excluded="3"'));
+    assert.equal((markup.match(/type="checkbox"/g) ?? []).length, 2, "eject at the end, verification");
   }
   const text = visible(launch());
   assert.match(text, /Au plus 30 Gio à copier \(2 machine\(s\)\) · 400 Gio libres/);
   assert.match(text, /web \(vm\/100\) scsi1 : son option « Sauvegarde » est désactivée/);
   assert.match(text, /mp0 : un dossier de l’hôte \(\/srv\/data\)/);
   assert.match(text, /dev0 : un périphérique de l’hôte \(\/dev\/ttyUSB0\)/);
-  assert.match(text, /La rétention n’est pas encore appliquée/);
+  assert.match(text, /prouve que l’archive est complète et lisible\. Les vérifications suivantes prouvent en plus qu’elle n’a pas changé depuis/);
 });
 
 test("launch: an allocated size only warns, real copies refuse, the button follows", () => {
@@ -285,7 +288,7 @@ test("launch: an allocated size only warns, real copies refuse, the button follo
 test("launch: the PBS mode keeps its options", () => {
   const markup = launch({ pbs_mode: "api", estimate: { needed_bytes: GIB, free_bytes: 9 * GIB, new_snapshots: 1, new_groups: 1, known: true, contents_known: true, sufficient: true } }, "fr", "pbs");
   assert.equal((markup.match(/type="checkbox"/g) ?? []).length, 2);
-  assert.ok(!markup.includes("data-no-retention") && visible(markup).includes("nouveau(x) snapshot(s)"));
+  assert.ok(visible(markup).includes("nouveau(x) snapshot(s)"));
 });
 
 const modal = (value: RunLike, lang: "en" | "fr" = "fr") =>
@@ -296,7 +299,7 @@ test("run modal: machine 2 of 3, its name, what is written; a container without 
   assert.match(text, /Machine 2 sur 3 : dns/);
   assert.match(text, /dns 1 Gio écrits · /);
   assert.match(text, /web 2 Gio · 2 min/);
-  assert.match(text, /Étape 3 sur 5 · Copie · copie des VM et CT/);
+  assert.match(text, /Étape 3 sur 7 · Copie · copie des VM et CT/);
   assert.ok(!PBS_WORDS.test(text), text);
   const vm = modal(run({ machines: [machine("vm/100", { status: "running", started_at: "2026-12-24T10:00:00", percent: 42.6, written_bytes: GIB, speed: "120 MiB/s" })] }));
   assert.match(vm, /web 42 % · 1 Gio écrits · 120 Mio\/s/);
@@ -307,7 +310,7 @@ test("run modal: a partial failure names the machine and why; what was left out 
   const partial = run({ status: "failed", current_step: "copy_partial", finished_at: "2026-12-24T10:14:00", machines: [done("vm/100", 2 * GIB, { excluded }), machine("ct/101", { status: "failed", code: "guest_locked", reason: "VM is locked" }), done("vm/102", GIB)] });
   const text = modal(partial);
   assert.match(text, /Sauvegarde terminée avec des échecs/);
-  assert.match(text, /2 machine\(s\) copiée\(s\) sur 3 · 3 Gio · 14 min · 1 volume non sauvegardé/);
+  assert.match(text, /2 machines copiées sur 3 3 Gio · 14 min · 1 volume non sauvegardé/);
   assert.match(text, /dns une autre tâche la verrouille dans Proxmox échec/);
   assert.match(text, /Proxmox ne sauvegarde pas : vm\/100 mp0 : un dossier de l’hôte \(\/srv\)/);
   assert.ok(!text.includes("Réparer"));

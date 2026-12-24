@@ -1,5 +1,4 @@
 from fastapi import APIRouter, HTTPException, status
-from sqlalchemy import exists, select
 
 from app.api.dependencies import DbSession
 from app.models import VirtualMachine
@@ -8,6 +7,7 @@ from app.services.asset_ignores import get_asset_ignore_map, vm_read_payload
 from app.services.disk_contents import copies_by_group
 from app.services.external_copies import last_external_copies
 from app.services.infrastructure import ensure_infrastructure_ignored
+from app.services.proxmox_sync import list_preferred_inventory
 
 
 router = APIRouter(prefix="/vms", tags=["virtual-machines"])
@@ -15,14 +15,7 @@ router = APIRouter(prefix="/vms", tags=["virtual-machines"])
 
 @router.get("", response_model=list[VirtualMachineRead])
 def list_vms(db: DbSession) -> list[dict]:
-    proxmox_exists = bool(
-        db.scalar(select(exists().where(VirtualMachine.source == "proxmox")))
-    )
-    statement = select(VirtualMachine)
-    if proxmox_exists:
-        statement = statement.where(VirtualMachine.source == "proxmox")
-
-    vms = list(db.scalars(statement.order_by(VirtualMachine.name.asc())))
+    vms = list_preferred_inventory(db)
     ensure_infrastructure_ignored(db, vms)
     ignore_map = get_asset_ignore_map(db, vms)
     copies = last_external_copies(db, vms)

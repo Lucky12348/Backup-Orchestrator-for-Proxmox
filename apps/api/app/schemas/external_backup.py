@@ -1,4 +1,5 @@
 from datetime import datetime
+from typing import Annotated
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -14,6 +15,8 @@ class ExternalBackupRunRequest(BaseModel):
     # reports as failing (explicit confirmation).
     verify_after_backup: bool = False
     smart_override: bool = False
+    # Only these machines ("vm/100", "ct/101"); none = all of them.
+    vm_groups: list[Annotated[str, Field(pattern=r"^(vm|ct)/\d{1,9}$")]] | None = Field(default=None, max_length=500)
 
 
 class DirectCopyRead(UTCDateTimeModel):
@@ -31,6 +34,10 @@ class DirectCopyRead(UTCDateTimeModel):
     speed: str | None
     code: str | None
     reason: str | None
+    # ok | damaged | read_error | unverified, None = not read back.
+    verify_result: str | None
+    verify_code: str | None
+    verified_at: datetime | None
     excluded: list[dict[str, str]]
 
 

@@ -56,7 +56,7 @@ jobs:
       - name: Tools
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq cryptsetup-bin dmsetup e2fsprogs fdisk python3-venv
+          sudo apt-get install -y -qq cryptsetup-bin dmsetup e2fsprogs fdisk python3-venv zstd tar
           # The simulated SCSI disk of the "pulled out" test; that test is
           # skipped when the runner's kernel has no such modules.
           sudo apt-get install -y -qq "linux-modules-extra-$(uname -r)" || true

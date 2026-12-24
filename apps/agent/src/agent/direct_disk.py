@@ -30,17 +30,19 @@ import logging
 import os
 import re
 import shutil
+import signal
 import stat
 import subprocess
 import threading
 import time
 from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
 from typing import Any
 
-from agent import dump_files
+from agent import dump_files, verify_dump
 
 logger = logging.getLogger("agent.direct_disk")
 
@@ -238,6 +240,8 @@ class DirectDisks:
         self._lock = threading.Lock()
         self._running: dict[str, dict[str, Any]] = {}
         self._keys = threading.local()  # keys of the operation this thread runs
+        self._check: dict[str, Any] | None = None  # the verification in progress, or the last one
+        self._checker: subprocess.Popen[str] | None = None
 
     # --- commands -----------------------------------------------------------------
 
@@ -1247,13 +1251,14 @@ class DirectDisks:
     # --- unfinished backups -------------------------------------------------------
 
     def clean_dump(self, serial: str, volume: Volume, *, upid: str, names: list[str]) -> dict[str, Any]:
-        """Removes what one vzdump task left unfinished (agent/dump_files.py):
-        exact names only, once the task is over, on the volume PBO prepared."""
+        """Removes what one vzdump task left unfinished, or the small files of a
+        backup that is no longer there (agent/dump_files.py): exact names only,
+        once the task is over, on the volume PBO prepared."""
         task = dump_files.parse_task(upid)
         if task is None:
             raise DirectDiskError("task_invalid", "This is not the identifier of a vzdump task for one machine.")
         for name in names:
-            if not dump_files.is_unfinished_name(name, task):
+            if not (dump_files.is_unfinished_name(name, task) or dump_files.is_companion_name(name, task)):
                 raise DirectDiskError("file_refused", "Only an unfinished file of this very task can be removed.")
         key = disk_key(serial)
         with self._lock:
@@ -1270,6 +1275,15 @@ class DirectDisks:
                 self._running.pop(key, None)
 
     def _clean_dump(self, serial: str, volume: Volume, key: str, names: list[str]) -> list[str]:
+        path = f"{MOUNT_ROOT}/{key}/dump"
+        with self._opened_dump(serial, volume) as folder:
+            return [name for name in names if self._remove_unfinished(folder, path, name)]
+
+    @contextmanager
+    def _opened_dump(self, serial: str, volume: Volume) -> Iterator[int]:
+        """The folder `dump` of the volume PBO prepared, checked on the way. Not
+        kept open: it would prevent the unmount."""
+        key = disk_key(serial)
         part = self._present(serial).partition(volume.partuuid)
         if part is None:
             raise DirectDiskError("volume_missing", "The partition PBO prepared is not on this disk any more.")
@@ -1284,7 +1298,7 @@ class DirectDisks:
         try:
             if self._devno_of(folder) != self._layers(key)[0]["devno"]:
                 raise DirectDiskError("mountpoint_unsafe", f"{path} is not on the disk.", path=path)
-            return [name for name in names if self._remove_unfinished(folder, path, name)]
+            yield folder
         finally:
             os.close(folder)
 
@@ -1299,6 +1313,8 @@ class DirectDisks:
             return False  # vzdump removed it itself
         if not dump_files.is_expected_kind(info, name):
             raise DirectDiskError("file_refused", f"{name} is not what vzdump creates under this name.")
+        if name.endswith((".log", ".sha256")) and dump_files.has_backup(folder, name):
+            raise DirectDiskError("file_refused", f"The backup of {name} is still on the disk.")
         files = dump_files.files_of(folder, name)
         users = self._processes_on(lambda opened: (opened.st_dev, opened.st_ino) in files)
         users += [{"pid": None, "name": mount["path"]} for mount in self._mountinfo() if mount["path"].startswith(f"{path}/{name}")]
@@ -1310,6 +1326,131 @@ class DirectDisks:
             raise DirectDiskError("file_not_removed", f"{name} could not be removed: {exc.strerror}.") from None
         logger.info("Direct disk: unfinished backup removed: %s", name)
         return True
+
+    # --- verification -------------------------------------------------------------
+
+    def verify(self, serial: str, volume: Volume, *, job: str, name: str, sha256: str | None = None) -> dict[str, Any]:
+        """Reads one finished backup back from the disk (agent/verify_dump.py): a
+        full test, or a comparison with `sha256` when it is known. Asked again
+        with the same `job`, it answers where it is: the app follows it that
+        way, and after a restart of the agent the reading simply starts over."""
+        kind = verify_dump.ARCHIVE.fullmatch(name)
+        if kind is None:
+            raise DirectDiskError("file_refused", "Only a backup made by PBO can be verified.")
+        with self._lock:
+            current = self._check
+            if current is not None and current["job"] == job:
+                return dict(current)
+            if current is not None and current["status"] == "running":
+                raise DirectDiskError("verify_busy", "Another backup is being verified.")
+            check: dict[str, Any] = {"ok": True, "job": job, "started": time.time_ns(), "status": "running", "bytes": 0, "total": 0}
+            self._check = check
+        try:
+            self.require_verify_tools(kind["kind"] if sha256 is None else None)
+            with self._opened_dump(serial, volume) as folder:
+                try:
+                    descriptor = verify_dump.open_backup(folder, name)
+                except OSError as exc:
+                    raise DirectDiskError("file_missing", f"{name} cannot be opened: {exc.strerror or 'not a plain file'}.") from None
+                try:
+                    before = os.fstat(descriptor)
+                    check["total"] = before.st_size
+                    environment = {**os.environ, "LC_ALL": "C"}
+                    self._checker = subprocess.Popen(
+                        verify_dump.command(kind["kind"], sha256 is None),
+                        stdin=descriptor, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, env=environment, start_new_session=True,
+                    )  # fmt: skip
+                finally:
+                    os.close(descriptor)
+        except BaseException:
+            with self._lock:
+                self._check = None
+            raise
+        child = self._checker
+        if check["status"] == "cancelled":  # asked while the program was starting
+            self._stop_check(child)
+        work = threading.Thread(target=self._follow_check, args=(serial, volume, name, sha256, before, check, child), name="verify", daemon=True)
+        work.start()
+        if not self._background:
+            work.join()
+        with self._lock:
+            return dict(check)
+
+    def require_verify_tools(self, kind: str | None) -> None:
+        for tool in ("zstd", kind) if kind else ():
+            if self._which(tool) is None:
+                package = verify_dump.PACKAGES[tool]
+                raise DirectDiskError(
+                    "tool_missing", f"The command `{tool}` is missing on the Proxmox host: apt-get install {package}", tool=tool, package=package
+                )
+
+    def _follow_check(
+        self, serial: str, volume: Volume, name: str, sha256: str | None, before: os.stat_result, check: dict[str, Any], child: subprocess.Popen[str]
+    ) -> None:
+        answer: dict[str, Any] = {}
+        assert child.stdout is not None
+        for line in child.stdout:
+            try:
+                answer = json.loads(line)
+            except ValueError:
+                continue
+            with self._lock:
+                check["bytes"] = int(answer.get("bytes") or 0)
+        child.wait()
+        try:
+            outcome = self._outcome(serial, volume, name, sha256, before, answer)
+        except Exception as exc:  # noqa: BLE001 - nothing is known about the backup
+            logger.warning("Verification of %s without a result (%s)", name, type(exc).__name__)
+            outcome = {"result": "unverified", "code": "test_interrupted", "sha256": None}
+        with self._lock:
+            if check["status"] == "running":
+                check.update(outcome, status="done")
+            if self._checker is child:
+                self._checker = None
+        logger.info("Verification of %s: %s (%s)", name, check.get("result", check["status"]), check.get("code"))
+
+    def _outcome(
+        self, serial: str, volume: Volume, name: str, sha256: str | None, before: os.stat_result, answer: dict[str, Any]
+    ) -> dict[str, Any]:
+        result, code, found = answer.get("result"), answer.get("code"), answer.get("sha256")
+        if result is None:  # killed: the agent or the host stops, or the operator cancelled
+            return {"result": "unverified", "code": "test_interrupted", "sha256": None}
+        if result == "ok" and sha256 is not None and found != sha256:
+            result, code = "damaged", "checksum_mismatch"
+        try:
+            with self._opened_dump(serial, volume) as folder:
+                if not verify_dump.same_file(folder, name, before):
+                    result, code = "unverified", "file_changed"
+                if result != "unverified":
+                    try:
+                        verify_dump.write_note(folder, name, sha256 or (found if result == "ok" else None), str(result))
+                    except OSError as exc:  # full or failing disk: PBO keeps the result anyway
+                        logger.warning("The checksum of %s was not written on the disk (%s)", name, exc.strerror)
+        except DirectDiskError:  # pulled out: what was read says nothing about the backup
+            return {"result": "unverified", "code": "disk_gone", "sha256": None}
+        return {"result": result, "code": code, "sha256": found if result == "ok" else None}
+
+    def cancel_verify(self, job: str) -> dict[str, Any]:
+        with self._lock:
+            check, child = self._check, self._checker
+            if check is None or check["job"] != job or check["status"] != "running":
+                return {"ok": True, "cancelled": False}
+            check["status"] = "cancelled"
+        if child is not None:
+            self._stop_check(child)
+        return {"ok": True, "cancelled": True}
+
+    @staticmethod
+    def _stop_check(child: subprocess.Popen[str]) -> None:
+        for number in (signal.SIGTERM, signal.SIGKILL):
+            try:
+                os.killpg(child.pid, number)
+                child.wait(timeout=10)
+                return
+            except ProcessLookupError:
+                return
+            except subprocess.TimeoutExpired:
+                continue
 
     # --- unmount ------------------------------------------------------------------
 

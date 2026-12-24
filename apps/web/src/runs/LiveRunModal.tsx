@@ -6,6 +6,7 @@ import { CloseButton } from "../ui/CloseButton";
 import { StatusIcon, type StatusKind } from "../ui/StatusIcon";
 import { useBackupMode } from "../backupMode";
 import { ExcludedList } from "../views/disks/ExcludedList";
+import { formatDay, formatTime } from "../views/format";
 
 import { CancelRunButton, canCancel, cancelKind, isStopping, useCancelRun } from "./CancelRun";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "../components/ui/dialog";
@@ -15,12 +16,14 @@ import { useRunMonitor } from "./RunMonitor";
 import { isCancelledRun } from "./runState";
 import {
   clockTime,
+  copiedCount,
   copySummary,
   currentActivity,
   currentMachine,
   currentStep,
   excludedVolumes,
   isAtBottom,
+  readPercent,
   runPercent,
   entryText,
   filterEntries,
@@ -28,6 +31,7 @@ import {
   formatBytes,
   formatDuration,
   formatRate,
+  isDamaged,
   isDirectRun,
   isEjectRun,
   isRunning,
@@ -136,10 +140,14 @@ export function RunView({ run: loaded, t, language }: { run: RunLike; t: Transla
         : run.repair
           ? text.title.repairFailed
           : run.verify_only
-            ? text.title.verifyFailed
+            ? run.current_step === "copy_damaged"
+              ? t.direct.run.verifyDamaged
+              : text.title.verifyFailed
             : run.current_step === "copy_partial"
               ? t.direct.run.partial
-              : text.title.failed
+              : run.current_step === "copy_damaged"
+                ? t.direct.run.damaged
+                : text.title.failed
       : run.repair
         ? run.status === "success"
           ? text.title.repairOk
@@ -158,14 +166,18 @@ export function RunView({ run: loaded, t, language }: { run: RunLike; t: Transla
               ? text.title.verify
               : phase === "cleanup"
                 ? text.title.cleanup
-                : text.title.running;
+                : phase === "contents"
+                  ? text.title.contents
+                  : text.title.running;
 
   const headerKind: StatusKind = running ? "running" : run.status === "success" ? "success" : cancelled ? "skipped" : "failed";
 
-  // Direct mode: how many machines, the size, how long, what was left out.
-  const outcome = run.machines?.length ? (running ? null : machinesSummary(run, t.direct.run, stats.elapsedSeconds, lang)) : summary ? copySummary(summary, text, lang) : null;
+  // Direct mode: how many machines (a percentage would mislead once the run is
+  // over), then the size, how long, what was left out.
+  const copied = copiedCount(run);
+  const outcome = run.machines?.length ? (running || run.verify_only ? null : machinesSummary(run, t.direct.run, stats.elapsedSeconds, lang)) : summary ? copySummary(summary, text, lang) : null;
   const statsLine = [
-    machine ? fill(t.direct.run.machine, { n: machine.n, total: machine.total, guest: machine.machine.name ?? machine.machine.group }) : null,
+    machine ? fill(machine.reading ? t.direct.run.reading : t.direct.run.machine, { n: machine.n, total: machine.total, guest: machine.machine.name ?? machine.machine.group }) : null,
     outcome
       ? outcome
       : stats.transferredBytes !== null
@@ -246,7 +258,13 @@ export function RunView({ run: loaded, t, language }: { run: RunLike; t: Transla
 
       <div className="flex flex-col gap-2.5 px-6 pb-4">
         <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-          <span className="text-[36px] font-semibold leading-none tracking-[-0.03em]" data-percent={Math.floor(percent)}>{Math.floor(percent)} %</span>
+          {copied ? (
+            <span className="text-[26px] font-semibold leading-none tracking-[-0.03em]" data-copied={`${copied.done}/${copied.total}`}>
+              {fill(copied.done > 1 ? t.direct.run.copiedMany : t.direct.run.copiedOne, copied)}
+            </span>
+          ) : direct && run.status === "failed" ? null : (
+            <span className="text-[36px] font-semibold leading-none tracking-[-0.03em]" data-percent={Math.floor(percent)}>{Math.floor(percent)} %</span>
+          )}
           {statsLine ? <span className="text-[13px] text-muted" data-stats>{statsLine}</span> : null}
         </div>
         <StepBar run={run} steps={steps} states={states} timings={timings} t={t} lang={lang} />
@@ -397,7 +415,7 @@ export function StepBar({
   t,
   lang = "en",
 }: {
-  run?: Pick<RunLike, "status" | "progress_percent">;
+  run?: Partial<RunLike>;
   steps?: readonly RunStepKey[];
   states: StepState[];
   timings?: (number | null)[];
@@ -414,7 +432,8 @@ export function StepBar({
         const word =
           state === "skipped" ? text.stepSub.skipped : state === "not_run" ? text.stepSub.notRun : state === "upcoming" ? text.waiting : state === "failed" ? text.stepFailed : null;
         const label = [text.steps[key], seconds !== null ? formatDuration(seconds, lang) : null, word].filter(Boolean).join(" · ");
-        const copy = key === "sync" && typeof run?.progress_percent === "number" ? Math.max(2, Math.min(100, run.progress_percent)) : null;
+        const measured = key === "sync" ? run?.progress_percent : key === "verify" && run?.machines ? readPercent(run as RunLike) : null;
+        const copy = typeof measured === "number" ? Math.max(2, Math.min(100, measured)) : null;
         return (
           <li key={key} className="group relative min-w-0 flex-1 py-1.5" data-state={state} data-step={key}>
             <span className={cn("relative block h-1.5 overflow-hidden rounded-full", segmentClass(state, succeeded))}>
@@ -450,18 +469,18 @@ function machineFacts(row: ResourceRow, t: TranslationDictionary, lang: "fr" | "
   const duration = formatDuration(machineSeconds(machine, now), lang);
   switch (row.state) {
     case "done":
-      return [formatBytes(machine.size_bytes, lang), duration].filter(Boolean).join(" · ");
+      return [formatBytes(machine.size_bytes, lang), machine.verify_result ? t.direct.verify.result[machine.verify_result] : null, duration].filter(Boolean).join(" · ");
     case "running":
       return [
         machine.percent !== null ? `${Math.floor(machine.percent)} %` : null,
-        machine.written_bytes ? fill(text.written, { size: formatBytes(machine.written_bytes, lang) }) : null,
+        machine.written_bytes ? fill(machine.status === "done" ? text.read : text.written, { size: formatBytes(machine.written_bytes, lang) }) : null,
         formatRate(machine.speed, lang),
-        duration,
+        machine.status === "done" ? null : duration,
       ]
         .filter(Boolean)
         .join(" · ");
     case "failed":
-      return text.failed;
+      return isDamaged(machine) && machine.verify_result ? t.direct.verify.result[machine.verify_result] : text.failed;
     case "skipped":
       return machine.status === "cancelled" ? t.runModal.stepCancelled : text.skipped;
     default:
@@ -489,6 +508,8 @@ function ResourceList({
   const text = t.runModal;
   const reasons = t.direct.machine as Record<string, string>;
   const done = rows.filter((row) => row.state === "done").length;
+  // A verification reads several backups of the same machine: their date tells them apart.
+  const dated = rows.some((row, index) => rows.findIndex((other) => other.group === row.group) !== index);
   return (
     <div className="flex min-w-0 flex-[1_1_320px] flex-col border-r border-border">
       <div className="flex items-center px-4 py-3 text-[13px] font-semibold">
@@ -498,13 +519,14 @@ function ResourceList({
       <div className="flex max-h-[360px] flex-col overflow-auto">
         {rows.length === 0 ? <p className="px-4 pb-4 text-[13px] text-faint">{text.noResources}</p> : null}
         {rows.map((row) => (
-          <div key={row.group} className={cn("flex items-center gap-2.5 px-4 py-2", row.state === "running" && "bg-hover")} data-resource={row.state}>
+          <div key={row.machine ? `${row.group}@${row.machine.started_at}` : row.group} className={cn("flex items-center gap-2.5 px-4 py-2", row.state === "running" && "bg-hover")} data-resource={row.state}>
             <StatusIcon kind={ROW_KIND[row.state]} />
             <span className="w-11 font-mono text-[11px] text-faint">{row.group}</span>
             <span className="flex min-w-0 flex-1 flex-col">
               <span className={cn("truncate text-[13px]", row.state === "pending" ? "text-faint" : "text-fg")}>{groupName(row.group) ?? row.machine?.name ?? row.group}</span>
-              {row.machine?.code && row.state === "failed" ? (
-                <span className="text-xs leading-snug text-danger-text" title={row.machine.reason ?? undefined} data-machine-failure={row.machine.code}>
+              {dated && row.machine?.started_at ? <span className="text-xs text-faint">{`${formatDay(row.machine.started_at, lang)} ${formatTime(row.machine.started_at, lang)}`}</span> : null}
+              {row.machine?.code && (row.state === "failed" || row.machine.code === "guest_gone") ? (
+                <span className={cn("text-xs leading-snug", row.state === "failed" ? "text-danger-text" : "text-muted")} title={row.machine.reason ?? undefined} data-machine-failure={row.machine.code}>
                   {reasons[row.machine.code] ?? row.machine.reason}
                 </span>
               ) : null}

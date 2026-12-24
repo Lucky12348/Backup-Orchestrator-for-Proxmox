@@ -88,6 +88,8 @@ AGENT_CAPABILITIES = {
     "direct-disk",
     # Mode "direct": unfinished vzdump files (agent/dump_files.py).
     "direct-disk-clean-dump",
+    # Mode "direct": reading a backup back (agent/verify_dump.py).
+    "direct-disk-verify",
 }
 
 

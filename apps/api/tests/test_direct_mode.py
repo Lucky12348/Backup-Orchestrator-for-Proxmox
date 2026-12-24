@@ -8,11 +8,11 @@ import hashlib
 import json
 import logging
 import time
-from contextlib import ExitStack
 from dataclasses import replace
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from unittest.mock import patch
 from urllib.parse import parse_qs, unquote
+from zoneinfo import ZoneInfo
 
 import pytest
 from sqlalchemy import text
@@ -27,11 +27,6 @@ from app.models import (
     DirectDisk,
     ExternalBackupRun,
     ExternalDisk,
-    ScheduledBackupEvent,
-    ScheduledBackupRecurrenceType,
-    ScheduledBackupRun,
-    ScheduledBackupRunStatus,
-    ScheduledBackupStartMode,
 )
 from app.models.app_setting import AppSetting
 from app.services import direct_disks, engines, events, settings_service, setup_wizard
@@ -60,8 +55,13 @@ class Host:
         self.fail: dict[str, dict] = {}  # kind -> {"error_code", "message", "params"}
         self.error: HostAgentError | None = None
         self.hold = False
-        self.capabilities = ["direct-disk", "direct-disk-clean-dump"]
+        self.capabilities = ["direct-disk", "direct-disk-clean-dump", "direct-disk-verify"]
         self.files: dict[str, int] = {}  # folder "dump" of the disk
+        self.checks: dict[str, dict] = {}  # job -> verification
+        self.verdict: dict[str, tuple] = {}  # name, or number of a machine -> (result, code)
+        self.before_check = lambda name: None
+        self.steps = 0  # how many times a verification answers "running"
+        self.started = 1  # changes when the agent restarts
         self.used, self.total = 1024**3, 2000 * 1024**3
 
     @property
@@ -125,9 +125,43 @@ class Host:
             self.refuse("task_running")
         if not self.mounted or payload["volume"] != self.volume:
             self.refuse("volume_missing")
-        assert payload["names"] and all(name.endswith((".vma.dat", ".tar.dat", ".tmp")) for name in payload["names"])
+        assert payload["names"] and all(name.endswith((".vma.dat", ".tar.dat", ".tmp", ".log", ".zst.sha256")) for name in payload["names"])
+        for name in payload["names"]:
+            if name.endswith((".log", ".sha256")) and any(f"{name.split('.')[0]}.{ext}.zst" in self.files for ext in ("vma", "tar")):
+                self.refuse("file_refused")
         removed = [name for name in payload["names"] if self.files.pop(name, None) is not None]
         return {"ok": True, "removed": removed}
+
+    def verify(self, payload):
+        """The reading itself is tested with the agent (test_verify_dump.py)."""
+        job, name = payload["job"], payload["name"]
+        if job not in self.checks:
+            self.before_check(name)
+            if not self.mounted or payload["volume"] != self.volume:
+                self.refuse("volume_missing" if self.present else "disk_absent")
+            if name not in self.files:
+                self.refuse("file_missing")
+            self.checks[job] = {"left": self.steps, "name": name, "cancelled": False}
+        check = self.checks[job]
+        size = self.files.get(name, 0)
+        answer = {"ok": True, "job": job, "started": self.started, "total": size}
+        if check["cancelled"]:
+            return {**answer, "status": "cancelled", "bytes": 0}
+        if check["left"] > 0:
+            check["left"] -= 1
+            return {**answer, "status": "running", "bytes": size // 2}
+        result, code = self.verdict.get(name) or self.verdict.get(name.split("-")[2]) or ("ok", None)
+        found = hashlib.sha256(name.encode()).hexdigest()
+        if result == "ok" and payload["sha256"] not in (None, found):
+            result, code = "damaged", "checksum_mismatch"
+        if result != "unverified":
+            self.files[f"{name}.sha256"] = 1
+        return {**answer, "status": "done", "bytes": size, "result": result, "code": code, "sha256": found if result == "ok" else None}
+
+    def verify_cancel(self, payload):
+        if check := self.checks.get(payload["job"]):
+            check["cancelled"] = True
+        return {"ok": True, "cancelled": check is not None}
 
     def prepare(self, payload):
         if self.refusals:
@@ -178,6 +212,9 @@ class Proxmox:
         self.advance = lambda task: None
         self.uptime = 10**6
         self.storage_down = False
+        self.protected: set[str] = set()  # names of files
+        self.zone = "Europe/Paris"
+        self.inventory_down = False
         self.storages: dict[str, dict] = {"local": {"storage": "local", "type": "dir", "path": "/var/lib/vz"}}
         self.calls: list[tuple] = []
         self.down = False
@@ -190,6 +227,8 @@ class Proxmox:
         if path.endswith("/vzdump"):
             self.calls.append((method, path, dict(data)))
             return self.launch(data)
+        if method == "DELETE" and "/content/" in path:
+            return self._delete(unquote(path.rsplit("/", 1)[-1]))
         if method == "DELETE":
             self.calls.append((method, "task", unquote(path.rsplit("/", 1)[-1])))
             self.tasks[unquote(path.rsplit("/", 1)[-1])]["stop"] = True
@@ -202,6 +241,21 @@ class Proxmox:
             self.storages[path.removeprefix("storage/")].update(data)
         return None
 
+    def _delete(self, volume):
+        """free_image of the "dir" storages, then its small files."""
+        self.calls.append(("DELETE", "volume", volume))
+        name = volume.rsplit("/", 1)[-1]
+        if name in self.protected:
+            raise RuntimeError(f"HTTP 500: can't remove protected volume '{volume}'")
+        del self.host.files[name]
+        self.host.files.pop(f"{name.split('.')[0]}.log", None)
+        upid = f"UPID:pve1:0000{len(self.tasks):04X}:0000ABCD:{int(time.time()):08X}:imgdel:{name.split('-')[2]}@pbo:pbo@pve!pbo:"
+        self.tasks[upid] = {"vmid": "", "kind": "imgdel", "storage": "", "status": "stopped", "exitstatus": "OK", "frame": 0, "log": []}
+        return upid
+
+    def deleted(self):
+        return [call[2].rsplit("/", 1)[-1] for call in self.calls if call[:2] == ("DELETE", "volume")]
+
     def _read(self, path):
         path, _, query = path.partition("?")
         asked = {key: values[0] for key, values in parse_qs(query).items()}
@@ -211,9 +265,16 @@ class Proxmox:
         assert parts[:2] == ["nodes", "pve1"], path
         if parts[2] == "status":
             return {"uptime": self.uptime}
+        if parts[2] == "time":
+            return {"timezone": self.zone}
+        if parts[2] in {"qemu", "lxc"} and len(parts) == 3:
+            if self.inventory_down:
+                raise RuntimeError("HTTP 500: got timeout")
+            known = [(name.split("/")[1], config) for name, config in self.guests.items() if name.startswith(parts[2])]
+            return [{"vmid": int(vmid), "name": f"machine-{vmid}", "status": "running", "maxdisk": 10 * 1024**3} for vmid, _config in known]
         if parts[2] in {"qemu", "lxc"}:
             if f"{parts[2]}/{parts[3]}" not in self.guests:
-                raise RuntimeError("HTTP 500: Configuration file does not exist")
+                raise RuntimeError(f"HTTP 500: Configuration file 'nodes/pve1/{parts[2]}/{parts[3]}.conf' does not exist")
             return dict(self.guests[f"{parts[2]}/{parts[3]}"])
         if parts[2] == "storage":
             storage = self.storages[parts[3]]
@@ -225,7 +286,7 @@ class Proxmox:
             return [
                 {"upid": upid, "status": "running"} if task["status"] == "running" else {"upid": upid, "endtime": 1, "status": "OK"}
                 for upid, task in self.tasks.items()
-                if (asked["source"] == "all" or task["status"] == "running") and asked.get("vmid") in (None, task["vmid"])
+                if task["kind"] != "imgdel" and (asked["source"] == "all" or task["status"] == "running") and asked.get("vmid") in (None, task["vmid"])
             ]
         task = self.tasks[parts[3]]
         if parts[4] == "log":
@@ -237,8 +298,8 @@ class Proxmox:
 
     def _backup(self, storage, name, size):
         kind, vmid = name.split("-")[1:3]
-        when = time.mktime(time.strptime(name.split(".")[0].split("-", 3)[3], "%Y_%m_%d-%H_%M_%S"))
-        return {"volid": f"{storage}:backup/{name}", "vmid": int(vmid), "subtype": kind, "size": size, "ctime": int(when), "content": "backup", "notes": "secret note"}
+        when = datetime.strptime(name.split(".")[0].split("-", 3)[3], "%Y_%m_%d-%H_%M_%S").replace(tzinfo=ZoneInfo(self.zone)).timestamp()
+        return {"volid": f"{storage}:backup/{name}", "vmid": int(vmid), "subtype": kind, "size": size, "ctime": int(when), "content": "backup", "notes": "secret note", **({"protected": 1} if name in self.protected else {})}
 
 
 @pytest.fixture
@@ -250,7 +311,7 @@ def host(session_factory, secret_key, monkeypatch):
         Settings(), backup_mode=BACKUP_MODE_DIRECT, host_agent_base_url="https://host:8090", pve_api_url="https://pve:8006",
         pve_api_token_id="pbo@pve!pbo", pve_api_token_secret="pve-secret", pve_node_name="pve1",
     )
-    for module in ("engines", "engines.direct", "host_agent", "proxmox_client", "direct_storage", "direct_backup", "direct_contents"):
+    for module in ("engines", "engines.direct", "host_agent", "proxmox_client", "direct_storage", "direct_backup", "direct_contents", "direct_retention", "proxmox_sync"):
         monkeypatch.setattr(f"app.services.{module}.get_settings", lambda: settings)
     monkeypatch.setattr("app.services.host_agent.HostAgentClient._request", lambda self, *args, **kwargs: machine.request(*args, **kwargs))
     monkeypatch.setattr("app.services.proxmox_client.ProxmoxClient._request", lambda self, *args, **kwargs: pve.request(*args, **kwargs))
@@ -259,6 +320,7 @@ def host(session_factory, secret_key, monkeypatch):
     monkeypatch.setattr("app.services.backup_readiness.effective_settings", lambda db: settings)
     monkeypatch.setattr("app.services.backup_readiness.stored_secret", lambda db, key: "pve-secret")
     monkeypatch.setattr("app.services.direct_disks.POLL_SECONDS", 0)
+    monkeypatch.setattr("app.services.proxmox_sync.EMPTY_PAUSE_SECONDS", 0)
     monkeypatch.setattr("app.services.direct_disks._spawn", lambda target, disk_id, resumed: target(disk_id, resumed))
     direct_disks._running.clear()
     reset_version_cache()
@@ -826,38 +888,14 @@ def test_the_watch_survives_an_agent_that_does_not_answer(web, session_factory, 
 
 
 # --- what is not available yet --------------------------------------------------------------------------------------------
-@pytest.mark.parametrize("path", ["verify", "repair"])
-def test_verification_and_repair_are_politely_refused(web, session_factory, host, path):
+def test_a_repair_is_politely_refused(web, session_factory, host):
     _prepare(web)
-    answer = web.post(f"/api/v1/disks/1/{path}", json={"confirmation": True})
+    answer = web.post("/api/v1/disks/1/repair", json={"confirmation": True})
     assert (answer.status_code, answer.json()["detail"]["code"]) == (409, "backup_mode_not_available")
+    nothing = web.post("/api/v1/disks/1/verify", json={"confirmation": True})
+    assert (nothing.status_code, nothing.json()["detail"]["code"]) == (409, "nothing_to_verify")
     with session_factory() as db:
         assert db.query(ExternalBackupRun).count() == 0
-
-
-@pytest.mark.parametrize("present", [True, False])
-def test_a_due_planning_neither_fails_nor_notifies(db, session_factory, host, present):
-    from app.services.planning_scheduler import create_due_runs, process_runs
-
-    disk = _new_disk(db, connected=present, presence_state="present" if present else "absent")
-    now = datetime.utcnow().replace(microsecond=0)
-    event = ScheduledBackupEvent(
-        title="Rotation", enabled=True, disk_serial=disk.serial_number, datastore="main", timezone="UTC",
-        recurrence_type=ScheduledBackupRecurrenceType.DAILY, recurrence_config={"interval": 1}, window_starts_at=now + timedelta(minutes=5),
-        window_duration_minutes=60, notify_before_minutes=30, start_mode=ScheduledBackupStartMode.AUTO_ON_DISK_DETECTED,
-        created_at=now, updated_at=now,
-    )
-    db.add(event)
-    db.commit()
-    with ExitStack() as stack:
-        emitted = stack.enter_context(patch("app.services.notifications.emit"))
-        for minutes in (0, 6, 120, 24 * 60 + 6):
-            create_due_runs(db, now + timedelta(minutes=minutes))
-            process_runs(db, now + timedelta(minutes=minutes))
-        assert emitted.call_count == 0
-    past = [run for run in db.query(ScheduledBackupRun) if run.scheduled_for <= now + timedelta(minutes=24 * 60 + 6)]
-    assert len(past) == 2 and {(run.status, run.error) for run in past} == {(ScheduledBackupRunStatus.CANCELLED, "backup_mode_not_available")}
-    assert event.last_status is None and db.query(ExternalBackupRun).count() == 0 and host.calls == []
 
 
 def test_the_integrations_page_has_no_pbs_card(web, host):

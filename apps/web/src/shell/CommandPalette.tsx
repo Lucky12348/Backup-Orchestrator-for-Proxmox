@@ -210,7 +210,7 @@ export function CommandPalette({
       if (actions.includes("eject") && status !== "running") {
         result.push({ id: `action:eject:${disk.id}`, group: "actions", label: fill(text.eject, { disk: name }), keywords, target: { kind: "eject", diskId: disk.id }, diskId: disk.id });
       }
-      if (status === "approved" && disk.prepared_as_pbs_datastore) {
+      if (status === "approved" && (mode === "direct" ? actions.includes("backup") : disk.prepared_as_pbs_datastore)) {
         result.push({ id: `action:verify:${disk.id}`, group: "actions", label: fill(text.verify, { disk: name }), keywords, target: { kind: "verify", diskId: disk.id }, diskId: disk.id });
       }
     }
@@ -293,7 +293,7 @@ export function CommandPalette({
           break;
       }
     } catch (error) {
-      toastError(error, undefined, { inbox: false });
+      toastError(error, { ...t.readiness, ...t.diskSheet.errors }, { inbox: false });
     }
   }
 

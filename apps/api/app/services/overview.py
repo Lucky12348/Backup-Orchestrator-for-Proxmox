@@ -36,6 +36,7 @@ def get_overview_metrics(db: Session) -> OverviewMetrics:
             select(VirtualMachine).where(
                 *vm_scope,
                 VirtualMachine.enabled.is_(True),
+                VirtualMachine.removed_at.is_(None),
             )
         )
     )

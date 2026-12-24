@@ -930,10 +930,9 @@ should reach them — and every call is additionally protected with an
   `ctx.log`, raises on failure and never finishes the run.
 - `PbsEngine` looks its collaborators up in `external_backups` (`core.…`): that
   is where the tests replace them. Keep the `noqa: F401` imports there.
-- In `direct`, a verification, a repair or a planning started now answers 409
-  `backup_mode_not_available`. A route carries the dependency that fits
-  (`api/dependencies.py`): `PbsOnly` (it acts on PBS), `DirectOnly`,
-  `PlanningsAvailable`; add new refused routes to `ENTRY_POINTS` in
+- In `direct`, a repair answers 409 `backup_mode_not_available`. A route carries
+  the dependency that fits (`api/dependencies.py`): `PbsOnly` (it acts on PBS) or
+  `DirectOnly`; add new refused routes to `ENTRY_POINTS` in
   `tests/test_engines.py`. The passthrough watch and the PBS sync do not start in
   this mode.
 - `tests/test_run_traces.py` replays 15 runs (backup, verification, repair,
@@ -944,8 +943,8 @@ should reach them — and every call is additionally protected with an
 ## Direct mode: the disk stays on the Proxmox host (Phase 8.3, read before touching it)
 
 User documentation and checks on a real host: `docs/DIRECT_MODE.md`.
-Backups: Phase 8.4 below. Verification, retention and plannings come in 8.4.1,
-restores in 8.5, the choice in the wizard in 8.6.
+Backups: Phases 8.4 and 8.4.1 below. Restores come in 8.5, the choice in the
+wizard in 8.6.
 
 - **Agent** (`apps/agent/src/agent/direct_disk.py`, host role, capability
   `direct-disk`): `/direct-disk/{state,prepare,mount,unmount,recovery-key}`. It
@@ -977,8 +976,7 @@ restores in 8.5, the choice in the wizard in 8.6.
   `is_mountpoint=yes`, `create-base-path=0`, `create-subdirs=0`, this node only;
   disabled before the unmount, enabled once mounted. Only a storage PBO recorded
   AND whose type and path are still ours is changed.
-- A due planning is closed as cancelled, silently (`backup_mode_not_available`).
-  Removal without eject reuses the `unsafe_removal` notification.
+- Removal without eject reuses the `unsafe_removal` notification.
 - **Web**: `src/backupMode.ts` (`useBackupMode`, from `/system/version`),
   `views/disks/directModel.ts` (pure), `DirectPanel.tsx`, `DirectDialogs.tsx`,
   texts in `t.direct`. A new agent or app code needs its text there
@@ -997,9 +995,9 @@ restores in 8.5, the choice in the wizard in 8.6.
   contents), `vzdump.py` (pure: UPID, file names, log lines), `guest_volumes.py`
   (what Proxmox leaves out). `DirectCopy` (`direct_copies`, Alembic `0018`) = one
   machine of a run. `DirectEngine` only calls them; the order of the steps stays in
-  the common code. Engine flags: `uses_pbs`, `plannings_available`,
-  `verification_available`.
-- **Nothing finished is ever deleted.** `prune-backups=keep-all=1` goes with every
+  the common code. Engine flags: `uses_pbs`, `cleanup_last`
+  (retention after the verification).
+- **A copy never deletes anything.** `prune-backups=keep-all=1` goes with every
   task (`VZDUMP_OPTIONS`). Never send `tmpdir`, `dumpdir`, `script`, `job-id`.
 - **Never twice**: `launching_at` is committed before the request and the UPID right
   after; `_find_task` looks for a task whose answer was lost. Keep that order.
@@ -1011,13 +1009,49 @@ restores in 8.5, the choice in the wizard in 8.6.
 - PBO never unlocks a machine: it shows `qm|pct unlock <vmid>`.
 - `last_backup_at` of a machine = its newest copy on a disk
   (`direct_contents.record_backups`): coverage, dashboard and Resources read it.
-- After a cancel the disk stays mounted; a removal never recommends a verification.
+- After a cancel the disk stays mounted; a removal recommends a verification
+  (`verify_recommended`).
 - **Web**: words of the direct mode = `src/i18nDirect.ts`, laid over `i18n.ts` by
   `dictionary(language, mode)`; find the language of a dictionary with
   `languageOf(t)`, never `t === …`. `runModel.isDirectRun` / `DIRECT_STEPS` for
   the run window. `tests/phase84.test.ts` refuses "PBS", "sync" and "datastore".
 - Tests: `test_direct_backup.py` on `vzdump_fake.py` (Proxmox and agent at the
   network level), `test_dump_files.py`, and `test_direct_disk_root.py` as root.
+
+## Direct mode: verification, retention, plannings (Phase 8.4.1)
+
+- **Session**: `POST /auth/session/extend` (same cookie, never a token in JS) is
+  called by `src/session.ts` on real input only (`isTrusted`), at most once a minute;
+  `MAX_SESSION_DAYS` = 7 after the sign-in. When the stream closes while PBO answers,
+  `connection.ts` calls `checkSession()`; the login page is shown over the same
+  address. Never extend a session from a GET, the stream or a refresh.
+- **Removed machines** (both modes): `virtual_machines.removed_at` is set only after
+  a complete read of VMs AND containers (`proxmox_sync._read_guests`; an empty list
+  is read twice). Any query that lists or counts machines filters on it.
+- **Reading back**: agent `verify_dump.py` (`python -m agent.verify_dump`, a process
+  of its own, one at a time, capability `direct-disk-verify`), app
+  `direct_verify.py`. Results `ok | damaged | read_error | unverified`: in doubt,
+  `unverified`, never `damaged`; an interruption never clears a damaged copy. Never
+  `drop_caches`. `<backup>.sha256` on the disk: atomic, no name, no secret.
+- **Damaged copies** (`DirectCopy.is_damaged`, `disk.damaged_snapshots`): not a valid
+  backup anywhere (`newest_valid`), deleted only by the operator
+  (`DELETE /disks/{id}/copies/{copy_id}`). No repair: `POST /external-backups/run`
+  takes `vm_groups` to copy one machine again.
+- **Retention** (`direct_retention.py`): the module docstring lists the conditions; all
+  are read again just before each deletion. `mark()` follows `prune_mark_backup_group`
+  of pve-storage and must match `fixtures/pve_prune.json`, made with the Perl code.
+  Never `prunebackups`. The property test must keep passing: one good copy per machine
+  is always left.
+- **Order**: copy, contents, verification, retention, eject. After a partial failure
+  the steps left still run (`ctx.failure`), then the run ends FAILED (`copy_partial`,
+  `copy_damaged`). No eject after a cancel nor while a copy may be running.
+- **Plannings**: same scheduler as PBS. `open_direct_plannings` closes once what was
+  due before this version (marker). A run waiting for another backup stays
+  `WAITING_FOR_EXTERNAL_BACKUP`, then is missed at the end of the window.
+- **Web**: a finished run shows `copiedCount` ("4 of 6 machines copied"), never a
+  percentage; `readPercent` for the verification; `DamagedCopies.tsx`;
+  `RetentionCard` asks `POST /disks/{id}/retention/preview` before saving.
+- CI has no real `vma` (Proxmox repository): `tests/vma_standin.py` replaces it there.
 
 ## Concurrent first load, agent re-pairing, wizard texts, 500 (Phase 8.3.2)
 

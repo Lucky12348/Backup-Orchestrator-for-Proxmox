@@ -36,7 +36,7 @@ _SYNCED_VERSION_RE = re.compile(r"\]: sync snapshot \S+")
 FAILURE_STEPS = {
     "failure", "verify_failed", "disk_pulled", "eject_not_finished", "usb_device_not_found", "usb_location_not_in_proxmox", "disk_not_plugged", "usb_device_ambiguous",
     "direct_mount_failed", "copy_partial", "copy_failed", "copy_disk_full", "copy_disk_unavailable", "copy_storage_unavailable",
-    "copy_proxmox_unreachable", "copy_agent_unreachable", "copy_host_restarted",
+    "copy_proxmox_unreachable", "copy_agent_unreachable", "copy_host_restarted", "copy_damaged",
 }
 
 # Step of the lines copied from the log of a vzdump task, "INFO: text".
@@ -177,7 +177,7 @@ PBO_MESSAGES: tuple[tuple[str, re.Pattern[str]], ...] = tuple(
         ("copy_summary", r"^Copied (?P<done>\d+) of (?P<total>\d+) machine\(s\): (?P<size_bytes>\d+) bytes in (?P<seconds>\d+) s\.$"),
         ("copy_partial", r"^(?P<failed>\d+) of (?P<total>\d+) machine\(s\) could not be copied: (?P<guests>.+)\.$"),
         ("copy_none", r"^No machine could be copied: (?P<guests>.+)\.$"),
-        ("copy_no_space", r"^Not enough space left to copy (?P<guest>\S+): about (?P<needed_bytes>\d+) bytes needed, (?P<free_bytes>\d+) bytes free\. Nothing was deleted\.$"),
+        ("copy_no_space", r"^Not enough space left to copy (?P<guest>\S+): about (?P<needed_bytes>\d+) bytes needed, (?P<free_bytes>\d+) bytes free\. Nothing was deleted: remove backups you no longer need from the Proxmox storage `(?P<storage>[^`]+)`, or use a larger disk\.$"),
         ("copy_disk_full", r"^The disk is full: (?P<guest>\S+) could not be copied\. The backups already on the disk are intact\.$"),
         ("copy_disk_unavailable", r"^The disk is no longer mounted on the Proxmox host: the copy stopped\.$"),
         ("copy_storage_unavailable", r"^The Proxmox storage `(?P<storage>[^`]+)` is not active: nothing more is copied\.$"),
@@ -187,11 +187,39 @@ PBO_MESSAGES: tuple[tuple[str, re.Pattern[str]], ...] = tuple(
         ("copy_file_removed", r"^Unfinished file removed from the disk: (?P<file>\S+)$"),
         ("copy_file_kept", r"^The unfinished file of (?P<guest>\S+) is still on the disk: PBO removes it as soon as it can\.$"),
         ("copy_guest_locked", r"^(?P<guest>\S+) is still locked by this backup\. On the Proxmox host, run: (?P<command>.+)$"),
-        ("cleanup_none", r"^Retention is not applied yet to a disk kept on the Proxmox host: every version stays on it\.$"),
+        ("copy_log_removed", r"^Log of an earlier copy removed from the disk: (?P<file>\S+)$"),
+        ("copy_guest_gone", r"^Warning: (?P<guest>\S+) no longer exists on this Proxmox host: skipped\.$"),
+        ("copy_inventory_known", r"^Warning: the list of machines could not be read again in Proxmox: the last known one is used\.$"),
+        # Direct mode: verification (direct_verify.py) and retention (direct_retention.py).
+        ("read_back_start", r"^Reading (?P<guest>\S+) back from the disk \((?P<n>\d+)/(?P<total>\d+)\): (?P<file>\S+)$"),
+        ("read_back_ok", r"^Backup of (?P<guest>\S+) read back, good: (?P<size_bytes>\d+) bytes in (?P<seconds>\d+) s\.$"),
+        *(
+            (f"read_back_{code}", rf"^Damaged backup: (?P<file>\S+) \((?P<guest>\S+)\), {code}\.$")
+            for code in ("archive_unreadable", "archive_invalid", "checksum_mismatch")
+        ),
+        ("read_back_error", r"^The disk could not read (?P<file>\S+) \((?P<guest>\S+)\) back: input/output error\.$"),
+        *(
+            (f"read_back_unknown_{code}", rf"^Warning: (?P<file>\S+) \((?P<guest>\S+)\) was not verified \({code}\), nothing is known about it\.$")
+            for code in ("file_changed", "test_interrupted", "tool_failed", "tool_missing", "file_missing", "disk_gone", "host_agent_unreachable", "verify_busy")
+        ),
+        ("read_back_tool_missing", r"^Warning: the VMs or containers cannot be verified: `(?P<tool>[^`]+)` is missing\. On the Proxmox host, run: (?P<command>.+)$"),
+        ("read_back_foreign", r"^(?P<count>\d+) backup\(s\) not made by PBO are on the disk: they are not verified\.$"),
+        ("read_back_nothing", r"^There is no backup made by PBO to verify on this disk\.$"),
+        ("read_back_result", r"^Verification completed: (?P<ok>\d+) good backup\(s\) out of (?P<total>\d+)\.$"),
+        ("read_back_bad", r"^The verification found (?P<count>\d+) backup\(s\) that cannot be used: (?P<guests>.+)\.$"),
+        ("retention_applying", r"^Applying the retention of the disk: (?P<options>.+)\.$"),
+        *((f"retention_kept_{rule}", rf"^Kept (?P<file>\S+): rule keep-{rule}\.$") for rule in ("last", "weekly", "monthly")),
+        ("retention_protected", r"^Kept (?P<file>\S+): protected in Proxmox\.$"),
+        ("retention_deleted", r"^Deleted (?P<file>\S+): no retention rule keeps it\.$"),
+        ("retention_untouched_not_copied", r"^Every backup of (?P<guest>\S+) is kept: not copied by this backup\.$"),
+        ("retention_untouched_damaged", r"^Every backup of (?P<guest>\S+) is kept: its new copy is damaged\.$"),
+        ("retention_untouched_unverified", r"^Every backup of (?P<guest>\S+) is kept: its new copy was not verified\.$"),
+        ("retention_result", r"^Retention done: (?P<removed>\d+) backup\(s\) deleted, (?P<kept>\d+) kept\.$"),
+        ("disk_pulled_during_verify", r"^Interrupted: the disk was pulled out during the verification\. Nothing is concluded about the backup being read\.$"),
         ("contents_failed", r"^Warning: the contents of the disk could not be read: (?P<reason>.+)$"),
         ("direct_kept_mounted", r"^The disk stays mounted on the Proxmox host, ready for another backup\.$"),
         ("disk_pulled_during_copy", r"^Interrupted: the disk was pulled out during the copy\. The machine being copied is not saved; its unfinished file is removed the next time the disk is mounted\.$"),
-        ("disk_pulled_after_copy", r"^Interrupted: the disk was pulled out before it was ejected\. The last copies are not guaranteed: start another backup\.$"),
+        ("disk_pulled_after_copy", r"^Interrupted: the disk was pulled out before it was ejected\. The last copies are not guaranteed: verify the disk once it is plugged back in\.$"),
     )
 )
 

@@ -382,7 +382,8 @@ export function DiskCopies({ copies, language, now, t }: { copies: ExternalCopy[
             className="flex items-center gap-1.5 whitespace-nowrap text-xs text-muted no-underline hover:text-fg"
           >
             <DiskTag id={copy.disk_id} fallback={copy.disk_name} color={copy.color} t={t} nameClassName="font-medium text-fg" />
-            <span>{formatWhen(copy.newest, language, now, t.dashboardV2)}</span>
+            {copy.newest ? <span>{formatWhen(copy.newest, language, now, t.dashboardV2)}</span> : null}
+            {copy.damaged ? <span className="text-danger-text" data-damaged-versions={copy.damaged}>{fill(t.direct.verify.count, { n: copy.damaged })}</span> : null}
           </Link>
         );
       })}
@@ -400,7 +401,8 @@ function AllCopies({ copies, language, now, t }: { copies: ExternalCopy[]; langu
           <Link to={`/disks/${copy.disk_id}`} className="min-w-0 text-fg no-underline hover:underline">
             <DiskTag id={copy.disk_id} fallback={copy.disk_name} t={t} size="sm" secondary nameClassName="font-medium" />
           </Link>
-          <span className="text-muted">{fill(t.menu.resource.newest, { when: formatWhen(copy.newest, language, now, t.dashboardV2) })}</span>
+          {copy.newest ? <span className="text-muted">{fill(t.menu.resource.newest, { when: formatWhen(copy.newest, language, now, t.dashboardV2) })}</span> : null}
+          {copy.damaged ? <span className="text-danger-text">{fill(t.direct.verify.count, { n: copy.damaged })}</span> : null}
           {copy.versions != null ? <span className="text-faint">{fill(t.menu.resource.versions, { n: copy.versions })}</span> : null}
         </li>
       ))}

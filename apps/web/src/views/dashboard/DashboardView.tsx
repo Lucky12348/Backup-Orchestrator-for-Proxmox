@@ -320,7 +320,7 @@ export function DashboardView(props: DashboardViewProps) {
                       {t.datastoresV2.chooseAction}
                     </button>
                   </div>
-                ) : item.kind === "disk_alert" && item.alert?.code === "damaged_versions" ? (
+                ) : item.kind === "disk_alert" && item.alert?.code === "damaged_versions" && mode === "pbs" ? (
                   <div key={`alert-${item.alert.disk_id}-damaged`} className="flex flex-wrap items-center gap-3 px-5 py-3" data-todo="alert:damaged_versions">
                     <span className="h-2 w-2 flex-none rounded-full bg-danger" />
                     <DiskMark id={item.alert.disk_id} t={t} />

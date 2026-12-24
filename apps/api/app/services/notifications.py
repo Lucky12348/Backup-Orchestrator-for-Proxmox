@@ -55,7 +55,9 @@ def _stage_of(step: str) -> str | None:
 def failure_stage(run: Any) -> str:
     """Where a failed run stopped: its coded step, else the last journal step."""
     step = str(getattr(run, "current_step", "") or "")
-    if step == "verify_failed":
+    if step == "copy_partial":
+        return "partial"
+    if step in {"verify_failed", "copy_damaged"}:
         return "verify"
     stage = _stage_of(step)
     if stage:
@@ -103,10 +105,13 @@ def run_finished(run: Any, disk: Any) -> None:
     if status != "failed":
         return
     stage = failure_stage(run)
-    if getattr(run, "verify_only", False) or stage == "verify":
-        emit("verify_failed", disk=disk, dedup=dedup)
+    pbs = get_engine().uses_pbs
+    # Direct mode: a run that failed for one machine still ejects the disk.
+    ejected = {} if pbs or getattr(disk, "handoff_status", None) != "ejected" else {"ejected": catalog.EJECTED}
+    if stage == "verify" or (pbs and getattr(run, "verify_only", False)):
+        emit("verify_failed", disk=disk, dedup=dedup, params={"detail": catalog.DAMAGED["pbs" if pbs else "direct"], **ejected})
     else:
-        emit("run_failed", disk=disk, dedup=dedup, params={"kind": kind, "detail": catalog.FAILED_STAGES[stage]})
+        emit("run_failed", disk=disk, dedup=dedup, params={"kind": kind, "detail": catalog.FAILED_STAGES[stage], **ejected})
 
 
 def unsafe_removal(disk: Any) -> None:

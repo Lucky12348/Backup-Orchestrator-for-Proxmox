@@ -112,6 +112,8 @@ ROUTE_ROLES: dict[str, frozenset[str]] = {
     "/direct-disk/unmount": _HOST,
     "/direct-disk/recovery-key": _HOST,
     "/direct-disk/clean-dump": _HOST,
+    "/direct-disk/verify": _HOST,
+    "/direct-disk/verify-cancel": _HOST,
     "/self-update": _BOTH,
     "/self-update/status": _BOTH,
 }
@@ -654,6 +656,19 @@ class DirectCleanDumpRequest(BaseModel):
     names: list[Annotated[str, Field(max_length=100)]] = Field(min_length=1, max_length=12)
 
 
+class DirectVerifyRequest(BaseModel):
+    serial: str = Field(min_length=1, max_length=255)
+    volume: DirectVolume
+    # Chosen by the app: the same request again gives the progress.
+    job: str = Field(min_length=1, max_length=64)
+    name: str = Field(min_length=1, max_length=100)
+    sha256: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
+
+
+class DirectVerifyCancelRequest(BaseModel):
+    job: str = Field(min_length=1, max_length=64)
+
+
 @app.exception_handler(RequestValidationError)
 async def validation_error(request: Request, exc: RequestValidationError) -> Response:
     if not request.url.path.startswith("/direct-disk/"):
@@ -742,6 +757,19 @@ def direct_disk_recovery_key(payload: DirectRecoveryKeyRequest, _: None = Depend
 def direct_disk_clean_dump(payload: DirectCleanDumpRequest, _: None = Depends(require_agent_token)) -> Response:
     volume = _volume(payload.volume)
     return _run_direct("direct-disk-clean-dump", lambda: _direct().clean_dump(payload.serial, volume, upid=payload.upid, names=payload.names))
+
+
+@app.post("/direct-disk/verify", response_model=None)
+def direct_disk_verify(payload: DirectVerifyRequest, _: None = Depends(require_agent_token)) -> Response:
+    volume = _volume(payload.volume)
+    return _run_direct(
+        "direct-disk-verify", lambda: _direct().verify(payload.serial, volume, job=payload.job, name=payload.name, sha256=payload.sha256)
+    )
+
+
+@app.post("/direct-disk/verify-cancel", response_model=None)
+def direct_disk_verify_cancel(payload: DirectVerifyCancelRequest, _: None = Depends(require_agent_token)) -> Response:
+    return _run_direct("direct-disk-verify-cancel", lambda: _direct().cancel_verify(payload.job))
 
 
 def _run_endpoint(command_name: str, action) -> Response:

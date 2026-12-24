@@ -480,7 +480,7 @@ export function DiskDetail({
         ) : null}
       </div>
 
-      {mode === "pbs" && disk.verify_recommended ? (
+      {disk.verify_recommended ? (
         <div className="border-0 border-b border-solid border-border p-4" data-verify-recommended>
           <div className="flex flex-col gap-2.5 rounded-md bg-warning/15 p-3 text-[13px] leading-[1.45] text-warning-text">
             <span className="flex gap-2.5">

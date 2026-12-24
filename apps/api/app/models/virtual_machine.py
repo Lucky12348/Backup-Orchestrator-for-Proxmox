@@ -39,6 +39,9 @@ class VirtualMachine(Base):
     external_id: Mapped[str | None] = mapped_column(String(64))
     node_name: Mapped[str | None] = mapped_column(String(255))
     runtime_status: Mapped[str | None] = mapped_column(String(64))
+    # Not in Proxmox any more: out of the lists, the coverage and the backups. The
+    # row stays (history, settings) and is used again if the machine comes back.
+    removed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=False))
     last_seen_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=False))
     last_backup_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=False))
 

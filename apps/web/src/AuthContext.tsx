@@ -3,6 +3,7 @@ import { createContext, useCallback, useContext, useEffect, useState, type React
 import type { BackupMode } from "./backupMode";
 import { connectionLost, isGatewayError } from "./connection";
 import { initialLanguage, LANGUAGE_STORAGE_KEY, reconcileLanguage, type UiLanguage } from "./language";
+import { AUTH_EXPIRED_EVENT, extensionDone, watchActivity } from "./session";
 import { useReconnect } from "./useConnection";
 
 /**
@@ -26,8 +27,8 @@ interface AuthContextValue {
   login: (username: string, password: string) => Promise<void>;
   createAdmin: (username: string, password: string, options?: { timezone?: string }) => Promise<void>;
   logout: () => Promise<void>;
-  /** Local-only reset after the API answered 401 (cookie expired). */
-  markSessionExpired: () => void;
+  /** The session ended by itself (not a sign-out): the login page says so. */
+  sessionExpired: boolean;
 }
 
 const AuthContext = createContext<AuthContextValue | null>(null);
@@ -51,6 +52,7 @@ async function readError(response: Response, fallback: string): Promise<CodedErr
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [status, setStatus] = useState<AuthStatus>("loading");
   const [username, setUsername] = useState<string | null>(null);
+  const [sessionExpired, setSessionExpired] = useState(false);
   const [setupCompleted, setSetupCompleted] = useState<boolean | null>(null);
   const [backupMode, setBackupMode] = useState<BackupMode>("pbs");
   const [language, setLanguageState] = useState<UiLanguage>(() =>
@@ -180,8 +182,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const logout = useCallback(async () => {
     try {
+      await extensionDone(); // its answer would bring the cookie back
       await fetch("/api/v1/auth/logout", { method: "POST", credentials: "same-origin" });
     } finally {
+      setSessionExpired(false);
       setUsername(null);
       setStatus("anonymous");
     }
@@ -197,10 +201,22 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     [saveLocalLanguage, pushAccountLanguage, status],
   );
 
-  const markSessionExpired = useCallback(() => {
-    setUsername(null);
-    setStatus("anonymous");
-  }, []);
+  // A1 (8.4.1): the address does not change, so signing in again leads back to
+  // the same page. Outside a session a 401 is not news (sign-out in progress).
+  useEffect(() => {
+    if (status !== "authenticated") return;
+    const expired = () => {
+      setSessionExpired(true);
+      setUsername(null);
+      setStatus("anonymous");
+    };
+    window.addEventListener(AUTH_EXPIRED_EVENT, expired);
+    const stopWatching = watchActivity();
+    return () => {
+      window.removeEventListener(AUTH_EXPIRED_EVENT, expired);
+      stopWatching();
+    };
+  }, [status]);
 
   return (
     <AuthContext.Provider
@@ -216,7 +232,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         login,
         createAdmin,
         logout,
-        markSessionExpired,
+        sessionExpired,
       }}
     >
       {children}

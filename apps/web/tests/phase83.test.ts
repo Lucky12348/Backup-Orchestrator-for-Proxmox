@@ -130,7 +130,7 @@ test("errors: values are readable, an unknown code keeps the server's text", () 
 
 test("every code and step of the host agent and of the API is translated", () => {
   const agent = readFileSync(join(REPO, "apps/agent/src/agent/direct_disk.py"), "utf8");
-  const api = ["direct_disks", "direct_storage"].map((name) => readFileSync(join(REPO, `apps/api/app/services/${name}.py`), "utf8")).join("\n");
+  const api = ["direct_disks", "direct_storage", "direct_verify", "direct_retention"].map((name) => readFileSync(join(REPO, `apps/api/app/services/${name}.py`), "utf8")).join("\n");
   const codes = new Set([...`${agent}\n${api}`.matchAll(/(?:DirectDiskError|DirectFailure|StorageError|_must|refuse|add)\(\s*"([a-z_0-9]+)"/g)].map((match) => match[1]));
   const steps = new Set([...agent.matchAll(/step\("(\w+)"\)/g), ...api.matchAll(/_step\(db, disk, "(\w+)"\)/g)].map((match) => match[1]));
   assert.ok(codes.size > 45 && steps.size > 10, `${codes.size} codes, ${steps.size} steps`);
@@ -282,7 +282,7 @@ test("disk card: the direct state replaces « Approved »", () => {
   assert.ok(card(info()).includes("Monté") && !card(info()).includes("Approuvé"));
 });
 
-test("disk sheet: the contents and a backup, no retention nor verification", () => {
+test("disk sheet: the contents, a backup, the retention and the verification, without a word about PBS", () => {
   const sheet = (mode: "pbs" | "direct") =>
     render(
       createElement(ui.Routes, null, createElement(ui.Route, { path: "/disks/:id", element: createElement(ui.DiskSheetView, { disks: [fullDisk], runs: [], alerts: [], language: "fr", t: dictionary("fr", mode), onChanged: () => undefined }) })),
@@ -290,18 +290,19 @@ test("disk sheet: the contents and a backup, no retention nor verification", () 
       "/disks/7",
     );
   const direct = sheet("direct");
-  assert.ok(direct.includes('id="contents-title"') && direct.includes("data-sheet-backup") && !/PBS|datastore|Vérifier la copie|Rétention/.test(direct));
+  assert.ok(direct.includes('id="contents-title"') && direct.includes("data-sheet-backup") && !/PBS|datastore|Vérifier la copie/.test(direct));
+  assert.ok(direct.includes("Vérifier le disque") && direct.includes('id="retention-title"'));
   const pbs = sheet("pbs");
   assert.ok(pbs.includes('id="contents-title"') && pbs.includes("Vérifier la copie") && !pbs.includes("data-direct="));
 });
 
 test("disk menu: the direct actions, the same as the buttons", () => {
   const keys = (direct: DirectDiskInfo | null, mode = "direct") => ui.diskMenuKeys({ ...fullDisk, direct_disk: direct }, [], mode).map((item: { key: string }) => item.key);
-  assert.deepEqual(keys(info({ state: "locked" })), ["backup", "mount", "prepareAgain", "recoveryKey", "eject", "open", "rename", "copySerial", "hide"]);
+  assert.deepEqual(keys(info({ state: "locked" })), ["backup", "verify", "mount", "prepareAgain", "recoveryKey", "eject", "open", "rename", "copySerial", "hide"]);
   assert.ok(!keys(null).includes("backup"), "not prepared yet");
   assert.deepEqual(keys(info(), "pbs").slice(0, 2), ["backup", "verify"]);
   const busy = ui.diskMenuKeys({ ...fullDisk, direct_disk: info({ operation: operation() }) }, [], "direct");
-  assert.ok(busy.filter((item: { key: string }) => ["backup", "eject", "recoveryKey", "hide"].includes(item.key)).every((item: { disabled: boolean }) => item.disabled));
+  assert.ok(busy.filter((item: { key: string }) => ["backup", "verify", "eject", "recoveryKey", "hide"].includes(item.key)).every((item: { disabled: boolean }) => item.disabled));
 });
 
 const noop = () => undefined;

@@ -3,7 +3,7 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel
 from sqlalchemy import select
 
-from app.api.dependencies import DbSession, PbsOnly
+from app.api.dependencies import DbSession, DirectOnly, PbsOnly
 from app.models import ExternalDisk
 from app.schemas import (
     DiskHandoffRequest,
@@ -249,6 +249,35 @@ class DiskRepairRequest(BaseModel):
     # Delete too the damaged versions the source no longer holds (they only
     # exist, damaged, on this disk).
     confirm_lost: bool = False
+
+
+class RetentionPreviewRequest(BaseModel):
+    retention: dict[str, int | None] | None = None
+
+
+@router.post("/{disk_id}/retention/preview", dependencies=[DirectOnly])
+def preview_retention_route(disk_id: int, payload: RetentionPreviewRequest, db: DbSession) -> dict:
+    """How many backups the next run would delete with this setting."""
+    from app.services import direct_retention
+    from app.services.disk_profile import RetentionError, normalize_retention
+
+    disk = _disk_or_404(db, disk_id)
+    try:
+        retention = normalize_retention(payload.retention)
+    except RetentionError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail={"code": "retention_invalid", "message": str(exc)}) from exc
+    return direct_retention.preview(db, disk, retention)
+
+
+@router.delete("/{disk_id}/copies/{copy_id}", response_model=ExternalDiskRead, dependencies=[DirectOnly])
+def delete_damaged_copy_route(disk_id: int, copy_id: int, db: DbSession) -> ExternalDisk:
+    """One damaged backup, that the operator chose to delete. PBO never does it alone."""
+    from app.services.direct_verify import delete_damaged
+
+    disk = _disk_or_404(db, disk_id)
+    delete_damaged(db, disk, copy_id)
+    db.refresh(disk)
+    return disk
 
 
 @router.post("/{disk_id}/repair")

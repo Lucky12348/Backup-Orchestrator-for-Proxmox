@@ -46,14 +46,14 @@ EVENTS: tuple[EventSpec, ...] = (
            ("Backup done", "{disk}: copy finished in {detail}."),
            ("Sauvegarde terminée", "{disk} : copie terminée en {detail}.")),
     _event("run_failed", "runs", "error", 0, "/disks/{disk_id}",
-           ("{kind} failed", "{disk}: {detail}. Details in the run journal."),
-           ("{kind} en échec", "{disk} : {detail}. Détails dans le journal de l’exécution.")),
+           ("{kind} failed", "{disk}: {detail}. {ejected}Details in the run journal."),
+           ("{kind} en échec", "{disk} : {detail}. {ejected}Détails dans le journal de l’exécution.")),
     _event("run_interrupted", "runs", "error", 0, "/disks/{disk_id}",
            ("{kind} interrupted", "{disk}: {detail}"),
            ("{kind} interrompue", "{disk} : {detail}")),
     _event("verify_failed", "runs", "error", 0, "/disks/{disk_id}",
-           ("Verification failed", "{disk}: damaged versions found. Repair them from the disk sheet."),
-           ("Vérification en échec", "{disk} : des versions sont endommagées. Réparez-les depuis la fiche du disque.")),
+           ("Verification failed", "{disk}: {detail}{ejected}"),
+           ("Vérification en échec", "{disk} : {detail}{ejected}")),
     _event("repair_completed", "runs", "info", 0, "/disks/{disk_id}",
            ("Repair finished", "{disk}: the damaged versions were copied again and verified."),
            ("Réparation terminée", "{disk} : les versions endommagées ont été recopiées et vérifiées.")),
@@ -135,13 +135,24 @@ STOP_REASONS = {
                        "débranché avant le démontage de son datastore. Une vérification est nécessaire."),
     "during_copy": term("unplugged during the copy. The machine being copied is not saved: start another backup.",
                         "débranché pendant la copie. La machine en cours de copie n’est pas sauvegardée : relancez une sauvegarde."),
-    "after_copy": term("unplugged before it was ejected. The last copies are not guaranteed: start another backup.",
-                       "débranché avant son éjection. Les dernières copies ne sont pas garanties : relancez une sauvegarde."),
+    "after_copy": term("unplugged before it was ejected. The last copies are not guaranteed: verify the disk once it is plugged back in.",
+                       "débranché avant son éjection. Les dernières copies ne sont pas garanties : vérifiez le disque au prochain branchement."),
+    "during_verify": term("unplugged during the verification. Start it again once the disk is plugged back in.",
+                          "débranché pendant la vérification. Relancez-la au prochain branchement du disque."),
 }
+# `verify_failed`, by backup mode; and what is added when the disk was ejected.
+DAMAGED = {
+    "pbs": term("damaged versions found. Repair them from the disk sheet.",
+                "des versions sont endommagées. Réparez-les depuis la fiche du disque."),
+    "direct": term("backups that cannot be read back were found. Start another backup of these machines, then delete the damaged ones from the disk sheet. ",
+                   "des sauvegardes illisibles ont été trouvées. Relancez une sauvegarde de ces machines, puis supprimez celles qui sont abîmées depuis la fiche du disque. "),
+}
+EJECTED = term("The disk was ejected, you can unplug it. ", "Le disque est éjecté, vous pouvez le débrancher. ")
 FAILED_STAGES = {
     "passthrough": term("failed while handing the disk to the PBS VM", "échec pendant le passage du disque à la VM PBS"),
     "mount": term("failed while preparing or mounting its datastore", "échec pendant la préparation ou le montage de son datastore"),
     "disk_mount": term("failed while mounting the disk", "échec pendant le montage du disque"),
+    "partial": term("some machines could not be copied, the others are saved", "certaines machines n’ont pas pu être copiées, les autres sont sauvegardées"),
     "sync": term("failed during the copy", "échec pendant la copie"),
     "cleanup": term("failed during the cleanup (retention)", "échec pendant le nettoyage (rétention)"),
     "verify": term("damaged versions found by the verification", "la vérification a trouvé des versions endommagées"),
@@ -200,7 +211,7 @@ def message(event: str, language: str, params: dict[str, object]) -> tuple[str, 
     """(title, body, link path) of an event in a language ("en" / "fr")."""
     spec = EVENTS_BY_KEY[event]
     lang = language if language in ("en", "fr") else "en"
-    values = {"kind": RUN_KINDS["backup"], **params}
+    values = {"kind": RUN_KINDS["backup"], "detail": DAMAGED["pbs"], "ejected": "", **params}
     return render(spec.title[lang], values, lang), render(spec.body[lang], values, lang), link_path(event, values)
 
 

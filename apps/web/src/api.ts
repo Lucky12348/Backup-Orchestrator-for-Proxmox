@@ -29,12 +29,10 @@ import type {
 } from "./types";
 
 import { connectionLost, isGatewayError } from "./connection";
+import { AUTH_EXPIRED_EVENT } from "./session";
 import { ApiError, NETWORK_ERROR, SERVER_ERROR, SESSION_EXPIRED } from "./notices";
 
 const API_BASE_PATH = "/api/v1";
-
-// Custom event to signal 401 to the app (triggers logout)
-export const AUTH_EXPIRED_EVENT = "pbo:auth-expired";
 
 /** The account's UI language: also the language of PBO's notifications (B55). */
 export function updateAccountLanguage(language: "en" | "fr") {
@@ -290,6 +288,8 @@ export interface BackupLaunchOptions {
   verifyAfterBackup?: boolean;
   /** Back up on a disk SMART reports as failing (explicit confirmation). */
   smartOverride?: boolean;
+  /** Only these machines ("vm/100", "ct/101"); none = all of them. */
+  vmGroups?: string[];
 }
 
 export function runExternalBackup(diskId: number, autoEjectAfterSuccess = false, options: BackupLaunchOptions = {}) {
@@ -301,6 +301,7 @@ export function runExternalBackup(diskId: number, autoEjectAfterSuccess = false,
       auto_eject_after_success: autoEjectAfterSuccess,
       verify_after_backup: Boolean(options.verifyAfterBackup),
       smart_override: Boolean(options.smartOverride),
+      ...(options.vmGroups ? { vm_groups: options.vmGroups } : {}),
     }),
   });
 }
@@ -674,6 +675,8 @@ export interface DiskContentItem {
   size_bytes: number | null;
   /** Direct mode: how many of the versions PBO did not create. */
   foreign?: number;
+  /** Direct mode: how many cannot be used. */
+  damaged?: number;
 }
 
 export interface DiskContents {
@@ -689,6 +692,21 @@ export function getDiskContents(diskId: number) {
 
 export function refreshDiskContents(diskId: number) {
   return request<DiskContents>(`/disks/${diskId}/contents/refresh`, { method: "POST" });
+}
+
+export interface RetentionPreview {
+  deleted: number;
+  groups: { group: string; kept: number; deleted: number }[];
+}
+
+/** Direct mode: what the next backup would delete with this setting. */
+export function previewDiskRetention(diskId: number, retention: DiskRetention) {
+  return request<RetentionPreview>(`/disks/${diskId}/retention/preview`, { method: "POST", body: JSON.stringify({ retention }) });
+}
+
+/** Direct mode: one damaged backup, chosen by the operator. */
+export function deleteDamagedCopy(diskId: number, copyId: number) {
+  return request<ExternalDisk>(`/disks/${diskId}/copies/${copyId}`, { method: "DELETE" });
 }
 
 export interface DiskProfilePatch {

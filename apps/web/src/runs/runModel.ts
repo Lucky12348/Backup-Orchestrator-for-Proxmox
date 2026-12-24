@@ -55,10 +55,11 @@ export const RUN_STEPS = ["detect", "passthrough", "mount", "sync", "cleanup", "
 export const VERIFY_STEPS = ["detect", "passthrough", "mount", "verify", "release"] as const;
 /** B47: a repair deletes the damaged versions on the disk, copies them again, verifies them. */
 export const REPAIR_STEPS = ["detect", "passthrough", "mount", "repair", "sync", "cleanup", "verify", "release"] as const;
-/** Phase 8.4: the disk stays on the Proxmox host. No passthrough, no verification yet;
- *  "cleanup" reads the contents of the disk (no retention yet). */
-export const DIRECT_STEPS = ["detect", "mount", "sync", "cleanup", "eject"] as const;
-export type RunStepKey = (typeof RUN_STEPS)[number] | "release" | "repair";
+/** Direct mode: the disk stays on the Proxmox host, no passthrough. The retention
+ *  comes last: it only follows copies found good. */
+export const DIRECT_STEPS = ["detect", "mount", "sync", "contents", "verify", "cleanup", "eject"] as const;
+export const DIRECT_VERIFY_STEPS = ["detect", "mount", "verify"] as const;
+export type RunStepKey = (typeof RUN_STEPS)[number] | "release" | "repair" | "contents";
 /** not_run (B44): steps after the one that failed were not executed. */
 export type StepState = "done" | "active" | "upcoming" | "failed" | "skipped" | "not_run";
 
@@ -105,8 +106,15 @@ const STEP_OF: Record<string, RunStepKey> = {
   copy_storage_unavailable: "sync",
   copy_proxmox_unreachable: "sync",
   copy_agent_unreachable: "sync",
-  contents: "cleanup",
+  copy_damaged: "verify",
+  contents: "contents",
 };
+
+/** PBS mode: reading the contents belongs to the cleanup step. */
+function keyOf(step: string | null | undefined, steps: readonly string[]): RunStepKey | undefined {
+  const key = step ? STEP_OF[step] : undefined;
+  return key === "contents" && !steps.includes("contents") ? "cleanup" : key;
+}
 
 /** The run copies to (or ejects) a disk kept on the Proxmox host. */
 export function isDirectRun(run: Pick<RunLike, "machines" | "target_path">): boolean {
@@ -114,17 +122,18 @@ export function isDirectRun(run: Pick<RunLike, "machines" | "target_path">): boo
 }
 
 export function runSteps(run: Pick<RunLike, "verify_only" | "repair" | "machines" | "target_path">): readonly RunStepKey[] {
-  return run.repair ? REPAIR_STEPS : run.verify_only ? VERIFY_STEPS : isDirectRun(run) ? DIRECT_STEPS : RUN_STEPS;
+  if (isDirectRun(run)) return run.verify_only ? DIRECT_VERIFY_STEPS : DIRECT_STEPS;
+  return run.repair ? REPAIR_STEPS : run.verify_only ? VERIFY_STEPS : RUN_STEPS;
 }
 
 /** The step a run is in, whatever its list of steps. */
-export function currentStep(run: Pick<RunLike, "current_step">): RunStepKey | null {
-  return (run.current_step && STEP_OF[run.current_step]) || null;
+export function currentStep(run: Pick<RunLike, "current_step" | "verify_only" | "repair" | "machines" | "target_path">): RunStepKey | null {
+  return keyOf(run.current_step, runSteps(run)) ?? null;
 }
 
 function shortStepIndex(steps: readonly string[], step: string | null | undefined): number {
   if (step === "repair") return steps.indexOf("repair");
-  const key = step ? STEP_OF[step] : undefined;
+  const key = keyOf(step, steps);
   if (!key) return -1;
   return steps.indexOf(key === "eject" ? "release" : key);
 }
@@ -162,7 +171,7 @@ function failedStepIndex(steps: readonly string[], run: RunLike, entries: Journa
 export function stepIndex(step: string | null | undefined, steps: readonly RunStepKey[] = RUN_STEPS): number | null {
   // Direct mode: "release" only says that the disk stays mounted, it is not an eject.
   if (steps === DIRECT_STEPS && step === "release") return null;
-  const key = step ? STEP_OF[step] : undefined;
+  const key = keyOf(step, steps);
   return key ? steps.indexOf(key) : null;
 }
 
@@ -217,6 +226,8 @@ function rawStepStates(run: RunLike, entries: JournalEntry[]): StepState[] {
   const reached = Math.max(0, reachedIndex(run, entries));
   const steps = runSteps(run);
   const eject = steps.indexOf("eject");
+  const ended = endedByOutcome(run, entries);
+  if (ended) return ended;
   if (isEjectRun(run, entries)) {
     return steps.map((_, index) =>
       index < eject ? "skipped" : run.status === "failed" ? "failed" : run.status === "success" ? "done" : "active",
@@ -234,6 +245,18 @@ function rawStepStates(run: RunLike, entries: JournalEntry[]): StepState[] {
     if (index === reached) return run.status === "failed" ? "failed" : "active";
     return run.status === "failed" ? "not_run" : "upcoming";
   });
+}
+
+/** Direct mode: machines failed or are damaged, but the run went on to its end
+ *  (contents, verification, retention, eject). Null: another kind of end. */
+function endedByOutcome(run: RunLike, entries: JournalEntry[]): StepState[] | null {
+  if (run.status !== "failed" || !isDirectRun(run) || !["copy_partial", "copy_disk_full", "copy_damaged"].includes(run.current_step ?? "")) return null;
+  const steps = runSteps(run);
+  const reached = reachedIndex(run, entries);
+  const failed = new Set<RunStepKey | undefined>([keyOf(run.current_step, steps)]);
+  if (run.machines?.some((machine) => machine.status === "failed")) failed.add("sync");
+  if (entries.some((entry) => keyOf(entry.step, steps) === "eject" && entry.level === "err")) failed.add("eject");
+  return steps.map((key, index) => (failed.has(key) ? "failed" : index <= reached ? "done" : key === "eject" && !run.auto_eject_after_success ? "skipped" : "not_run"));
 }
 
 export function isRunning(run: Pick<RunLike, "status"> | null | undefined): boolean {
@@ -290,6 +313,10 @@ const MACHINE_STATE: Record<MachineCopy["status"], ResourceState> = {
   skipped: "skipped",
 };
 
+export function isDamaged(machine: Pick<MachineCopy, "verify_result">): boolean {
+  return machine.verify_result === "damaged" || machine.verify_result === "read_error";
+}
+
 /** Seconds a machine took (or has been taking until `nowMs`). */
 export function machineSeconds(machine: MachineCopy, nowMs: number): number | null {
   const start = stampMs(machine.started_at);
@@ -302,17 +329,35 @@ export function excludedVolumes(machines: readonly { group: string; excluded: Ex
   return (machines ?? []).flatMap((machine) => machine.excluded.map((excluded) => ({ group: machine.group, excluded })));
 }
 
-/** The machine being copied, with its rank: "3 of 8". */
-export function currentMachine(run: RunLike): { n: number; total: number; machine: MachineCopy } | null {
-  const machines = run.machines ?? [];
-  const index = machines.findIndex((machine) => machine.status === "running");
-  return index < 0 ? null : { n: index + 1, total: machines.length, machine: machines[index] };
+/** Being read back from the disk: only then does a finished copy have a percentage. */
+function isRead(run: RunLike, machine: MachineCopy): boolean {
+  return isRunning(run) && currentStep(run) === "verify" && machine.status === "done" && machine.percent !== null;
 }
 
-/** "3 of 3 machine(s) copied · 12,4 Gio · 14 min · 1 volume not saved". */
+/** Read back by this very run (a verification run lists copies of earlier runs). */
+function readByRun(run: RunLike, machine: MachineCopy): boolean {
+  const at = stampMs(machine.verified_at);
+  return at !== null && at >= (stampMs(run.started_at) ?? 0);
+}
+
+/** The machine being copied or read back, with its rank: "3 of 8". */
+export function currentMachine(run: RunLike): { n: number; total: number; machine: MachineCopy; reading: boolean } | null {
+  const machines = run.machines ?? [];
+  const index = machines.findIndex((machine) => machine.status === "running" || isRead(run, machine));
+  return index < 0 ? null : { n: index + 1, total: machines.length, machine: machines[index], reading: machines[index].status === "done" };
+}
+
+/** A finished run shows this instead of a percentage. A machine deleted in
+ *  Proxmox meanwhile is not one that is missing. */
+export function copiedCount(run: RunLike): { done: number; total: number } | null {
+  const machines = (run.machines ?? []).filter((machine) => machine.code !== "guest_gone");
+  return isRunning(run) || run.verify_only || !machines.length ? null : { done: machines.filter((machine) => machine.status === "done").length, total: machines.length };
+}
+
+/** "12,4 Gio · 14 min · 1 volume not saved" (after "3 of 3 machines copied"). */
 export function machinesSummary(
   run: RunLike,
-  texts: { summary: string; excludedOne: string; excludedMany: string },
+  texts: { excludedOne: string; excludedMany: string },
   seconds: number,
   lang: "fr" | "en",
 ): string | null {
@@ -321,7 +366,6 @@ export function machinesSummary(
   const done = machines.filter((machine) => machine.status === "done");
   const excluded = excludedVolumes(machines).length;
   return [
-    texts.summary.replace("{done}", String(done.length)).replace("{total}", String(machines.length)),
     done.length ? formatBytes(done.reduce((sum, machine) => sum + (machine.size_bytes ?? 0), 0), lang) : null,
     formatDuration(seconds, lang),
     excluded ? (excluded === 1 ? texts.excludedOne : texts.excludedMany.replace("{n}", String(excluded))) : null,
@@ -340,7 +384,11 @@ export function resourceRows(run: RunLike, entries: JournalEntry[]): { rows: Res
     const machines = run.machines.map((machine): ResourceRow => {
       const [kind, id] = machine.group.split("/");
       const bytes = machine.status === "done" ? machine.size_bytes : machine.written_bytes;
-      return { group: machine.group, kind, id, state: MACHINE_STATE[machine.status] ?? "pending", bytes, snapshots: 0, noChanges: false, machine };
+      let state = MACHINE_STATE[machine.status] ?? "pending";
+      if (isRead(run, machine)) state = "running";
+      else if (run.verify_only && !readByRun(run, machine)) state = "pending";
+      else if (isDamaged(machine)) state = "failed";
+      return { group: machine.group, kind, id, state, bytes, snapshots: 0, noChanges: false, machine };
     });
     return { rows: machines, pending: 0 };
   }
@@ -592,6 +640,7 @@ export const STEP_WEIGHT: Record<RunStepKey, number> = {
   verify: 12,
   eject: 8,
   release: 6,
+  contents: 2,
 };
 /** An active step without a measure of its own counts as a third done. */
 const ACTIVE_SHARE = 0.3;
@@ -609,12 +658,22 @@ export function overallPercent(run: RunLike, states: readonly StepState[], steps
     total += weight;
     if (state === "done") done += weight;
     else if (state === "active") {
-      const own = key === "sync" && run.progress_percent != null ? Math.max(0, Math.min(100, run.progress_percent)) / 100 : ACTIVE_SHARE;
-      done += weight * own;
+      const measured = key === "sync" ? (run.progress_percent ?? null) : key === "verify" ? readPercent(run) : null;
+      done += weight * (measured !== null ? Math.max(0, Math.min(100, measured)) / 100 : ACTIVE_SHARE);
     }
   });
   if (!total) return 0;
   return Math.min(99, Math.max(0, (done / total) * 100));
+}
+
+/** Direct mode: how much of the copies was read back; null in PBS mode. */
+export function readPercent(run: RunLike): number | null {
+  if (!isDirectRun(run)) return null;
+  if (run.verify_only) return run.progress_percent ?? null;
+  const copied = (run.machines ?? []).filter((machine) => machine.status === "done");
+  const total = copied.reduce((sum, machine) => sum + (machine.size_bytes ?? 0), 0);
+  const read = copied.reduce((sum, machine) => sum + (isRead(run, machine) ? (machine.written_bytes ?? 0) : readByRun(run, machine) ? (machine.size_bytes ?? 0) : 0), 0);
+  return total ? (100 * read) / total : null;
 }
 
 // --- B36: the journal follows the end while the reader is there ---------------------------
@@ -631,7 +690,7 @@ export function currentActivity(steps: readonly RunStepKey[], states: readonly S
   const lastDone = states.reduce((last, state, index) => (state === "done" ? index : last), -1);
   const index = activeIndex >= 0 ? activeIndex : lastDone;
   const step = index >= 0 ? steps[index] : null;
-  const ofStep = step ? entries.filter((entry) => entry.step && (STEP_OF[entry.step] ?? null) === (step === "release" ? "eject" : step)) : [];
+  const ofStep = step ? entries.filter((entry) => entry.step && (keyOf(entry.step, steps) ?? null) === (step === "release" ? "eject" : step)) : [];
   const lines = (ofStep.length ? ofStep : entries).slice(-limit);
   return { step, lines };
 }

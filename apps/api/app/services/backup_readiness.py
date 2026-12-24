@@ -263,13 +263,13 @@ def external_backup_readiness(
 
 
 def direct_backup_checks(
-    db: Session, disk: ExternalDisk, group_filter: list[str] | None = None
+    db: Session, disk: ExternalDisk, group_filter: list[str] | None = None, *, verify_only: bool = False
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]], dict[str, Any] | None]:
     """BACKUP_MODE=direct: (refusals, warnings, estimate) of a backup, besides
     `local_disk_reasons`. A disk that is locked or not mounted is not a refusal:
     the run mounts it."""
     from app.services import direct_contents
-    from app.services.direct_disks import CAPABILITY, CLEAN_CAPABILITY
+    from app.services.direct_disks import CAPABILITY, CLEAN_CAPABILITY, VERIFY_CAPABILITY
 
     settings = effective_settings(db)
     reasons: list[dict[str, Any]] = []
@@ -288,12 +288,14 @@ def direct_backup_checks(
         payload, error = _cached_version(("host", settings.host_agent_base_url), client.get_version)
         if error is not None:
             reasons.append(_reason("host_agent_unreachable", f"The host agent does not answer: {error}"))
-        elif missing := _missing(payload, {CAPABILITY, CLEAN_CAPABILITY}):
+        elif missing := _missing(payload, {CAPABILITY, CLEAN_CAPABILITY, VERIFY_CAPABILITY}):
             reasons.append(_reason("host_agent_outdated", f"The host agent is too old (missing: {', '.join(missing)}).", missing=missing))
     if disk.direct is None or disk.direct.state == "unprepared" or not disk.direct.storage_id:
         reasons.append(_reason("disk_not_prepared", "The disk is not prepared."))
     if reasons:  # nothing to ask Proxmox about yet
         return reasons, [], None
+    if verify_only:
+        return direct_contents.verify_reasons(db, disk), [], None
     return direct_contents.start_reasons(db, disk, group_filter)
 
 
@@ -310,6 +312,8 @@ def direct_disk_readiness(db: Session, disk: ExternalDisk) -> dict[str, Any]:
         warnings.append(_reason("usb2_slow", "USB 2.0 link: the copy will be about 10× slower.", speed_mbps=disk.usb_speed_mbps))
     if disk.smart_status == "warning":
         warnings.append(_reason("smart_warning", "SMART: this disk should be watched (reallocated sectors, errors)."))
+    if disk.verify_recommended:
+        warnings.append(_reason("verify_recommended", "The disk was unplugged without eject: verify the backups it holds."))
     return {
         "disk_id": disk.id,
         "ready": not reasons,

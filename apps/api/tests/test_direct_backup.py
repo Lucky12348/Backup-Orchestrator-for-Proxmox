@@ -85,16 +85,18 @@ def _unfinished(host) -> list[str]:  # noqa: F811
 def test_every_machine_is_copied_one_after_the_other(web, host, vzd, session_factory):  # noqa: F811
     run = _last(web, verify_after_backup=True)
     assert run["status"] == "success" and _state(run) == ["vm/100 done", "ct/101 done", "vm/102 done"]
+    assert {machine["verify_result"] for machine in run["machines"]} == {"ok"}
     assert (run["completed_groups"], run["total_groups"], run["progress_percent"], run["downloaded_bytes"]) == (3, 3, 100, 7 * GIB)
     assert run["target_path"] == "/mnt/pbo/wd123abcd" and run["source_datastore"] == "pve1" and run["kind"] == "backup"
-    assert run["message"].startswith("Copied 3 of 3 machine(s): 7516192768 bytes in ") and not run["verify_after_backup"]
+    assert run["message"].startswith("Copied 3 of 3 machine(s): 7516192768 bytes in ") and run["verify_after_backup"]
     assert _finished(host) == {"100", "101", "102"} and host.mounted
     assert _codes(session_factory) == [
-        "run_created", "space_estimate_max", "run_starting", "direct_mounting", "direct_ready",
+        "run_created", "verify_requested", "space_estimate_max", "run_starting", "direct_mounting", "direct_ready",
         "copy_start", "copy_excluded_no_backup", "copy_task_started", "copy_done",
         "copy_start", "copy_excluded_bind_mount", "copy_excluded_no_backup", "copy_task_started", "copy_done",
         "copy_start", "copy_task_started", "copy_done",
-        "cleanup_none", "contents_updated", "copy_summary",
+        "contents_updated", *["read_back_start", "read_back_ok"] * 3,
+        "retention_applying", *["retention_kept_last"] * 3, "retention_result", "copy_summary",
     ]  # fmt: skip
 
 
@@ -214,8 +216,8 @@ def test_not_enough_room_before_a_machine(web, host, vzd, session_factory):  # n
     vzd.at = {("vm/100", 2): shrinks}
     before = dict(host.files)
     run = _last(web)
-    assert run["current_step"] == "copy_disk_full" and _state(run) == ["vm/100 done", "ct/101 skipped", "vm/102 skipped"]
-    assert before.items() <= host.files.items() and _codes(session_factory)[-1] == "copy_no_space"
+    assert run["current_step"] == "copy_disk_full" and _state(run) == ["vm/100 done", "ct/101 failed", "vm/102 skipped"]
+    assert before.items() <= host.files.items() and "copy_no_space" in _codes(session_factory)
 
 
 @pytest.mark.parametrize("plan", ["empty", "silent"])
@@ -353,12 +355,13 @@ def test_the_disk_is_pulled_out_during_a_copy(web, host, vzd, session_factory): 
         disk.connected, disk.presence_state, disk.handoff_status = True, "present", None
         db.commit()
     assert web.post("/api/v1/disks/1/direct/mount").status_code == 202
-    assert set(host.files) == {"notes.txt"}
+    # Its log explains the interruption: it stays until the next good backup.
+    assert {name.rsplit(".", 1)[-1] for name in host.files} == {"txt", "log"}
     with session_factory() as db:
         assert db.query(DirectCopy).filter_by(clean_pending=True).count() == 0
 
 
-def test_a_removal_never_asks_for_a_verification_this_mode_does_not_have(web, vzd):  # noqa: F811
+def test_the_steps_of_this_mode_never_look_like_a_pbs_datastore(web, vzd):  # noqa: F811
     from app.models import ExternalBackupRun
     from app.services.disk_presence import run_reached_datastore
 
@@ -575,6 +578,9 @@ def test_readiness_when_something_is_missing(web, host, vzd):  # noqa: F811
     assert [item["code"] for item in _readiness(web)["reasons"]] == ["host_agent_outdated"]
     host.capabilities.append("direct-disk-clean-dump")
     reset_version_cache()
+    assert [item["code"] for item in _readiness(web)["reasons"]] == ["host_agent_outdated"]
+    host.capabilities.append("direct-disk-verify")
+    reset_version_cache()
     host.pve.down = True
     assert [item["code"] for item in _readiness(web)["reasons"]] == ["pve_unreachable"]
     host.pve.down = False
@@ -698,3 +704,11 @@ def test_what_the_log_of_a_task_says():
 def test_what_proxmox_leaves_out(is_vm, config, allocated, excluded):
     found = guest_volumes.read(config, is_vm=is_vm)
     assert found.allocated == allocated and [f"{item['volume']} {item['reason']}" for item in found.excluded] == excluded
+
+
+def test_one_machine_can_be_backed_up_alone(web, vzd):  # noqa: F811
+    """What the disk sheet offers for a damaged backup."""
+    run = _last(web, vm_groups=["ct/101"])
+    assert run["status"] == "success"
+    assert [(item["group"], item["verified_at"]) for item in run["machines"]] == [("ct/101", None)]
+    assert _start(web, vm_groups=["ct/101; reboot"]).status_code == 422

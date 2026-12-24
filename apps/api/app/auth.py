@@ -5,6 +5,9 @@
   AUTH_COOKIE_SECURE=false). The browser never sees the token, so it cannot be
   read by injected scripts; SameSite=Lax keeps it off cross-site writes, and
   unsafe methods must come from this origin (`require_same_origin`).
+* A session lasts `auth_token_expire_minutes`. The page asks for more only when
+  the operator really uses it (`POST /auth/session/extend`), up to
+  MAX_SESSION_DAYS after the sign-in: reading data never extends anything.
 * There is no switch to disable authentication.
 """
 
@@ -30,6 +33,7 @@ from app.services.users import authenticate, get_user, set_user_language
 SESSION_COOKIE_NAME = "pbo_session"
 AUTH_ALGORITHM = "HS256"
 MAX_AUTH_TOKEN_EXPIRE_MINUTES = 180
+MAX_SESSION_DAYS = 7
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 
@@ -101,10 +105,15 @@ def _token_lifetime() -> timedelta:
     return timedelta(minutes=max(5, min(int(minutes), MAX_AUTH_TOKEN_EXPIRE_MINUTES)))
 
 
-def _create_access_token(username: str, lifetime: timedelta) -> tuple[str, datetime]:
-    expires_at = datetime.now(timezone.utc) + lifetime
-    token = jwt.encode({"sub": username, "exp": expires_at}, get_secret_key(), algorithm=AUTH_ALGORITHM)
-    return token, expires_at
+def _session_end(auth_time: datetime) -> datetime:
+    return auth_time + timedelta(days=MAX_SESSION_DAYS)
+
+
+def _create_access_token(username: str, auth_time: datetime) -> tuple[str, datetime]:
+    """`auth_time` = the sign-in, kept from one extension to the next."""
+    expires_at = min(datetime.now(timezone.utc) + _token_lifetime(), _session_end(auth_time))
+    claims = {"sub": username, "exp": expires_at, "auth_time": int(auth_time.timestamp())}
+    return jwt.encode(claims, get_secret_key(), algorithm=AUTH_ALGORITHM), expires_at
 
 
 # Lax, not Strict: browsers withhold Strict cookies on navigations they deem
@@ -135,13 +144,15 @@ def require_same_origin(request: Request) -> None:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Request from another site refused.")
 
 
-def start_session(response: Response, username: str, *, language: str | None = None) -> SessionInfo:
-    lifetime = _token_lifetime()
-    token, expires_at = _create_access_token(username, lifetime)
+def start_session(
+    response: Response, username: str, *, language: str | None = None, auth_time: datetime | None = None
+) -> SessionInfo:
+    now = datetime.now(timezone.utc)
+    token, expires_at = _create_access_token(username, auth_time or now)
     response.set_cookie(
         key=SESSION_COOKIE_NAME,
         value=token,
-        max_age=int(lifetime.total_seconds()),
+        max_age=round((expires_at - now).total_seconds()),
         httponly=True,
         secure=get_settings().auth_cookie_secure,
         samesite=SESSION_COOKIE_SAMESITE,
@@ -166,9 +177,8 @@ credentials_exception = HTTPException(
 )
 
 
-def get_current_user(request: Request, db: Annotated[Session, Depends(get_db)]) -> str:
-    """Validate the session cookie and return the username of an existing account."""
-    require_same_origin(request)
+def _read_session(request: Request) -> tuple[object, datetime, datetime]:
+    """(username, sign-in, expiry) of a session cookie that is still valid."""
     token = request.cookies.get(SESSION_COOKIE_NAME)
     if not token:
         raise credentials_exception
@@ -176,7 +186,24 @@ def get_current_user(request: Request, db: Annotated[Session, Depends(get_db)]) 
         payload = jwt.decode(token, get_secret_key(), algorithms=[AUTH_ALGORITHM])
     except JWTError:
         raise credentials_exception from None
-    username = payload.get("sub")
+    expires_at = datetime.fromtimestamp(payload.get("exp") or 0, timezone.utc)
+    if "auth_time" in payload:
+        auth_time = datetime.fromtimestamp(payload["auth_time"], timezone.utc)
+    else:  # opened before the extension existed: it had its full lifetime
+        auth_time = min(expires_at - _token_lifetime(), datetime.now(timezone.utc))
+    if _session_end(auth_time) <= datetime.now(timezone.utc):
+        raise credentials_exception
+    return payload.get("sub"), auth_time, expires_at
+
+
+def session_seconds_left(request: Request) -> float:
+    return (_read_session(request)[2] - datetime.now(timezone.utc)).total_seconds()
+
+
+def get_current_user(request: Request, db: Annotated[Session, Depends(get_db)]) -> str:
+    """Validate the session cookie and return the username of an existing account."""
+    require_same_origin(request)
+    username = _read_session(request)[0]
     if not isinstance(username, str) or get_user(db, username) is None:
         raise credentials_exception
     return username
@@ -212,6 +239,13 @@ def logout(response: Response) -> Response:
     end_session(response)
     response.status_code = status.HTTP_204_NO_CONTENT
     return response
+
+
+@router.post("/session/extend", response_model=SessionInfo)
+def extend_session(request: Request, response: Response, username: CurrentUser) -> SessionInfo:
+    """The operator is using the page (A1, Phase 8.4.1). Only the page calls it,
+    after a click or a key: neither the stream nor the refreshes do."""
+    return start_session(response, username, auth_time=_read_session(request)[1])
 
 
 @router.get("/me", response_model=SessionInfo)

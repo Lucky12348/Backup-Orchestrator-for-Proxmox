@@ -256,7 +256,7 @@ def _job_to_read(job: dict, db: DbSession) -> ProxmoxBackupJobRead:
         }
         if vmid in selected:
             included_assets.append(payload)
-        else:
+        elif vm.removed_at is None:
             available_assets.append(payload)
 
     return ProxmoxBackupJobRead(

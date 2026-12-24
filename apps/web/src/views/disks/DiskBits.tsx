@@ -163,7 +163,7 @@ export function VerifyNowButton({
       openRunModal(result.run_id);
       await onChanged();
     } catch (error) {
-      toastError(error, t.diskSheet.errors);
+      toastError(error, { ...t.readiness, ...t.diskSheet.errors });
     } finally {
       setBusy(false);
     }

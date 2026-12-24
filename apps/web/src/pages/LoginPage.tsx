@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from "react";
-import { AlertTriangle, Loader2, Lock, LogIn, Monitor, Moon, Sun } from "lucide-react";
+import { AlertTriangle, Clock, Loader2, Lock, LogIn, Monitor, Moon, Sun } from "lucide-react";
 
 import { useAuth } from "../AuthContext";
 import { cn } from "../components/ui/utils";
@@ -16,7 +16,7 @@ const LANGUAGES = ["fr", "en"] as const;
 
 /** Sign-in, in the style of the setup wizard (Phase 6b). */
 export function LoginPage({ t }: LoginPageProps) {
-  const { login, language, setLanguage } = useAuth();
+  const { login, language, setLanguage, sessionExpired } = useAuth();
   const { preference, theme, cycle } = useTheme();
   const text = t.login;
   const [username, setUsername] = useState("");
@@ -100,6 +100,15 @@ export function LoginPage({ t }: LoginPageProps) {
         </div>
 
         <form onSubmit={handleSubmit} className="mt-8 flex flex-col gap-4 rounded-lg border border-solid border-border bg-surface p-6" noValidate>
+          {sessionExpired && !error ? (
+            <div role="status" className="flex gap-2.5 rounded-md bg-warning/15 p-3 text-[13px] leading-[1.45] text-warning-text">
+              <Clock className="mt-0.5 h-4 w-4 flex-none" />
+              <span>
+                {text.sessionExpired}
+                <span className="mt-1 block">{text.sessionExpiredRun}</span>
+              </span>
+            </div>
+          ) : null}
           {error ? (
             <div role="alert" className={cn("flex gap-2.5 rounded-md p-3 text-[13px] leading-[1.45]", locked ? "bg-warning/15 text-warning-text" : "bg-danger/15 text-danger-text")}>
               {locked ? <Lock className="mt-0.5 h-4 w-4 flex-none" /> : <AlertTriangle className="mt-0.5 h-4 w-4 flex-none" />}

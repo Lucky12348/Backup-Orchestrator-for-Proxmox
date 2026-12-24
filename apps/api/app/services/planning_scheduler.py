@@ -19,6 +19,7 @@ from app.models import (
     ScheduledBackupStartMode,
 )
 from app.models.scheduled_backup import BACKUPS_NOT_AVAILABLE, WITHDRAWN_RUN
+from app.models.app_setting import AppSetting
 from app.services import recurrence
 from app.services import notifications
 from app.services.disk_identity import (
@@ -48,6 +49,7 @@ NOT_STARTED_STATUSES = (
     ScheduledBackupRunStatus.WAITING_FOR_CONFIRMATION,
     ScheduledBackupRunStatus.WAITING_FOR_EXTERNAL_BACKUP,
 )
+DIRECT_MARKER_KEY = "meta.direct_plannings_since"
 # What decides when a planned run happens and with which disk.
 SCHEDULE_FIELDS = (
     "recurrence_type",
@@ -104,6 +106,25 @@ def scheduler_tick(now: datetime | None = None) -> None:
     with planning_lock, SessionLocal() as db:
         create_due_runs(db, current_time)
         process_runs(db, current_time)
+
+
+def open_direct_plannings(db: Session, now: datetime | None = None) -> None:
+    """Once, at the first start of a version that runs plannings in direct mode:
+    what was due before is closed, so the plannings made with an earlier version
+    start at their next date and not all at once."""
+    if get_engine().uses_pbs or db.get(AppSetting, DIRECT_MARKER_KEY) is not None:
+        return
+    now = now or datetime.utcnow()
+    with planning_lock:
+        for event in db.scalars(select(ScheduledBackupEvent).where(ScheduledBackupEvent.enabled.is_(True), ScheduledBackupEvent.deleted_at.is_(None))):
+            for occurrence in expand_occurrences(event, now - timedelta(hours=24), now):
+                _ensure_run(db, event, occurrence, now)
+        db.flush()
+        due = select(ScheduledBackupRun).where(ScheduledBackupRun.status.in_(NOT_STARTED_STATUSES), ScheduledBackupRun.window_starts_at <= now)
+        for run in db.scalars(due):
+            _withdraw_run(db, db.get(ScheduledBackupEvent, run.event_id), run, now, reason=BACKUPS_NOT_AVAILABLE)
+        db.add(AppSetting(key=DIRECT_MARKER_KEY, value=now.isoformat()))
+        db.commit()
 
 
 def create_due_runs(db: Session, now: datetime) -> None:
@@ -261,8 +282,6 @@ def handle_disk_detected(db: Session, disk: ExternalDisk, now: datetime | None =
 
 
 def _handle_disk_detected(db: Session, disk: ExternalDisk, current_time: datetime) -> None:
-    if not get_engine().plannings_available:
-        return
     events = list(
         db.scalars(
             select(ScheduledBackupEvent).where(
@@ -402,12 +421,6 @@ def _process_run(db: Session, event: ScheduledBackupEvent, run: ScheduledBackupR
     if run.status in {ScheduledBackupRunStatus.SUCCESS, ScheduledBackupRunStatus.FAILURE, ScheduledBackupRunStatus.CANCELLED}:
         return
 
-    if not get_engine().plannings_available:
-        # Nothing to plug in for, nothing missed: closed silently at its time.
-        if now >= run.window_starts_at:
-            _withdraw_run(db, event, run, now, reason=BACKUPS_NOT_AVAILABLE)
-        return
-
     if run.reminder_sent_at is None and now >= run.window_starts_at - timedelta(minutes=event.notify_before_minutes):
         serial = run_disk_serial(event, run)
         notifications.disk_to_plug(
@@ -483,6 +496,18 @@ def _start_run(
         run.updated_at = now
         db.add(run)
         return
+
+    def link(backup_run: ExternalBackupRun) -> None:
+        # In the transaction that creates the backup: if PBO stops right after,
+        # the planned run knows its backup and does not start another one.
+        run.status = ScheduledBackupRunStatus.RUNNING
+        run.backup_run_id = backup_run.id
+        run.started_at = run.updated_at = now
+        run.error = None
+        event.last_status = run.status.value
+        event.last_triggered_at = now
+        db.add_all([event, run])
+
     try:
         backup_run = run_external_backup(
             db,
@@ -493,6 +518,7 @@ def _start_run(
             auto_eject_after_success=bool(event.auto_eject_after_success),
             group_filter=group_filter_for(event.vm_groups),
             verify_after_backup=bool(event.verify_after_backup),
+            on_created=link,
         )
     except Exception as exc:
         detail = getattr(exc, "detail", None)
@@ -503,9 +529,10 @@ def _start_run(
             run.updated_at = now
             db.add(run)
             return
-        if getattr(exc, "status_code", None) == 409 and code in {None, "run_active"}:
+        if getattr(exc, "status_code", None) == 409 and code in {None, "run_active", "storage_busy"}:
             run.status = ScheduledBackupRunStatus.WAITING_FOR_EXTERNAL_BACKUP
-            run.error = "Another external backup is already running."
+            busy = code == "storage_busy"  # direct mode: a vzdump started by Proxmox
+            run.error = "A Proxmox backup is writing on this disk." if busy else "Another external backup is already running."
             run.updated_at = now
             db.add(run)
             return
@@ -518,14 +545,6 @@ def _start_run(
         db.add_all([event, run])
         return
 
-    run.status = ScheduledBackupRunStatus.RUNNING
-    run.backup_run_id = backup_run.id
-    run.started_at = now
-    run.updated_at = now
-    event.last_status = run.status.value
-    event.last_triggered_at = now
-    db.add_all([event, run])
-    db.commit()
     thread = threading.Thread(target=execute_external_backup_run, args=(backup_run.id,), daemon=True)
     thread.start()
 
@@ -640,6 +659,8 @@ def _external_backup_running(db: Session) -> bool:
 
 
 def _can_mark_missed(run: ScheduledBackupRun) -> bool:
+    if not get_engine().uses_pbs and run.status == ScheduledBackupRunStatus.WAITING_FOR_EXTERNAL_BACKUP:
+        return True  # the other backup lasted longer than the window
     return (
         run.disk_seen_at is None
         and run.backup_run_id is None

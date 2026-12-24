@@ -25,7 +25,10 @@ plain `http://` (`AUTH_COOKIE_SECURE=false`), old browsers and scripts never sen
 it, and `SameSite=Lax` still blocks cross-site writes there. So with plain HTTP,
 another app on the same host or domain is not blocked: use HTTPS. A reverse proxy
 needs no setting: page and API share its public address.
-Lifetime: `AUTH_TOKEN_EXPIRE_MINUTES` setting (max 180).
+Lifetime: `AUTH_TOKEN_EXPIRE_MINUTES` setting (max 180). A click or a key in the
+page extends it (`POST /auth/session/extend`, same cookie, same origin check), up
+to 7 days after the sign-in. Reading data, the live stream and an unattended tab
+never extend it.
 
 ```env
 AUTH_SECRET_KEY=<random>     # signs sessions + derives the settings encryption key

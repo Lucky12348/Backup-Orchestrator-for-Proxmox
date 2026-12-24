@@ -58,13 +58,17 @@ class RunContext:
     export: ExternalBackupExecutionStep | None = None
     # Where the copy is on the disk; None = nothing to clean up nor to verify.
     store: str | None = None
+    # Something went wrong but the next steps still make sense (a machine that
+    # failed among others): the run fails with it once they are over.
+    failure: HTTPException | None = None
 
 
 class BackupEngine(ABC):
     # What the common code and the routes ask about a mode, instead of its name.
     uses_pbs = True
-    plannings_available = True
-    verification_available = True
+    # The retention runs after the verification: it deletes nothing for a machine
+    # whose new copy is not good. PBS prunes first and verifies what remains.
+    cleanup_last = False
 
     # --- before a run -----------------------------------------------------------------
     @abstractmethod

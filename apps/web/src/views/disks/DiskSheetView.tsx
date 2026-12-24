@@ -7,6 +7,7 @@ import {
   dismissDiskVerify,
   getDiskContents,
   getRotationStaleDays,
+  previewDiskRetention,
   reactivateDisk,
   refreshDiskContents,
   setRotationStaleDays,
@@ -15,6 +16,7 @@ import {
   uploadDiskPhoto,
   type DiskAlert,
   type DiskContents,
+  type RetentionPreview,
 } from "../../api";
 import { useBackupMode } from "../../backupMode";
 import { cn } from "../../components/ui/utils";
@@ -27,10 +29,12 @@ import { Dialog, DialogContent, DialogDescription, DialogTitle } from "../../com
 import { useNow } from "../../ui/useNow";
 import { useCommands } from "../commands";
 import { CapacityCard, DiskHistoryList } from "./DiskSheetParts";
+import { useConfirm } from "../../ui/confirm";
 import { useErrorToast, useToast } from "../../ui/toast";
 import { formatBytes, usageParts } from "../../units";
 import { fill, formatDay, formatReadAt, formatTime, formatWhen } from "../format";
 import { ActionMenuButton } from "../../ui/ActionMenu";
+import { DamagedCopies } from "./DamagedCopies";
 import { DirectPanel, useDiskState } from "./DirectPanel";
 import { useDiskMenu } from "./diskMenu";
 import { AlertBadges, CONFIG_ALERT_NOTE, DamagedVersions, DiskAvatar, PbsConfigNotice } from "./DiskBits";
@@ -82,7 +86,6 @@ export function DiskSheetView({ disks, runs, alerts, events = [], language, t, o
   // "Rename / colour…": router state; old links: #identity) is consumed once
   // and removed from the history entry, so F5 never reopens it.
   const [editing, setEditing] = useState(false);
-  // Direct mode: no verification nor retention yet.
   const direct = useBackupMode() === "direct";
   const location = useLocation();
   const navigate = useNavigate();
@@ -121,9 +124,13 @@ export function DiskSheetView({ disks, runs, alerts, events = [], language, t, o
           />
         ))}
 
-      {direct ? null : <DamagedVersions disk={disk} t={t} onChanged={onChanged} />}
+      {direct ? (
+        <DamagedCopies disk={disk} busy={row.status === "running"} language={language} t={t} onChanged={onChanged} />
+      ) : (
+        <DamagedVersions disk={disk} t={t} onChanged={onChanged} />
+      )}
 
-      {!direct && (disk.verify_recommended || disk.verify_required) && !disk.damaged_snapshots?.length ? (
+      {(disk.verify_recommended || disk.verify_required) && !disk.damaged_snapshots?.length ? (
         <VerifyBanner disk={disk} t={t} language={language} onChanged={onChanged} failed={diskAlerts.some((alert) => alert.code === "verify_failed")} />
       ) : null}
 
@@ -139,7 +146,7 @@ export function DiskSheetView({ disks, runs, alerts, events = [], language, t, o
         </div>
         <div className="flex min-w-0 flex-col gap-4">
           <HealthCard disk={disk} t={t} language={language} />
-          {direct ? null : <RetentionCard disk={disk} t={t} onChanged={onChanged} />}
+          <RetentionCard disk={disk} t={t} onChanged={onChanged} />
           <ReminderCard t={t} />
         </div>
       </div>
@@ -188,7 +195,7 @@ function SheetHeader({
   const next = nextRotationFor(disk, events);
   const smart = disk.smart_status ?? null;
   const ready = row.status === "approved";
-  const verifiable = ready && Boolean(disk.prepared_as_pbs_datastore && disk.pbs_datastore_name);
+  const verifiable = mode === "direct" ? panel.includes("backup") && !state.busy : ready && Boolean(disk.prepared_as_pbs_datastore && disk.pbs_datastore_name);
   async function verify() {
     try {
       const result = await startDiskVerify(disk.id, false);
@@ -237,8 +244,8 @@ function SheetHeader({
               {t.menu.disk.backup}
             </button>
           ) : null}
-          {mode === "pbs" ? (
-            <button type="button" className={secondary} disabled={!verifiable} onClick={() => void verify()}>
+          {mode === "pbs" || panel.includes("backup") ? (
+            <button type="button" className={secondary} disabled={!verifiable} title={mode === "direct" ? t.direct.verify.help : undefined} onClick={() => void verify()}>
               <ShieldCheck className="h-4 w-4" />
               {t.menu.disk.verify}
             </button>
@@ -311,7 +318,7 @@ function VerifyBanner({
       openRunModal(result.run_id);
       await onChanged();
     } catch (error) {
-      toastError(error, t.diskSheet.errors);
+      toastError(error, { ...t.readiness, ...t.diskSheet.errors });
     } finally {
       setBusy(false);
     }
@@ -322,7 +329,7 @@ function VerifyBanner({
       await dismissDiskVerify(disk.id);
       await onChanged();
     } catch (error) {
-      toastError(error, t.diskSheet.errors);
+      toastError(error, { ...t.readiness, ...t.diskSheet.errors });
     } finally {
       setBusy(false);
     }
@@ -407,6 +414,7 @@ export function ContentsCard({ disk, t, language, initial }: { disk: ExternalDis
                     <span className="font-medium">{item.name ?? item.group}</span>
                     {item.name ? <span className="ml-2 rounded bg-subtle px-1.5 py-px font-mono text-[11px] text-muted">{item.group}</span> : null}
                     {item.foreign ? <span className="block text-xs text-warning-text" data-foreign={item.foreign}>{fill(t.direct.foreign, { n: item.foreign })}</span> : null}
+                    {item.damaged ? <span className="block text-xs text-danger-text" data-damaged-versions={item.damaged}>{fill(t.direct.verify.count, { n: item.damaged })}</span> : null}
                   </td>
                   <td className="py-2 text-right">{item.versions}</td>
                   <td className="py-2 text-muted">{date(item.oldest)}</td>
@@ -466,7 +474,7 @@ function IdentityPanel({
       await onChanged();
       onClose();
     } catch (error) {
-      toastError(error, t.diskSheet.errors);
+      toastError(error, { ...t.readiness, ...t.diskSheet.errors });
     } finally {
       setBusy(false);
     }
@@ -483,7 +491,7 @@ function IdentityPanel({
       toast({ tone: "success", title: text.photoSaved });
       await onChanged();
     } catch (error) {
-      toastError(error, t.diskSheet.errors);
+      toastError(error, { ...t.readiness, ...t.diskSheet.errors });
     } finally {
       setBusy(false);
       if (fileRef.current) fileRef.current.value = "";
@@ -496,7 +504,7 @@ function IdentityPanel({
       toast({ tone: "success", title: text.photoRemoved });
       await onChanged();
     } catch (error) {
-      toastError(error, t.diskSheet.errors);
+      toastError(error, { ...t.readiness, ...t.diskSheet.errors });
     } finally {
       setBusy(false);
     }
@@ -623,6 +631,13 @@ function HealthCard({ disk, t, language }: { disk: ExternalDisk; t: TranslationD
   );
 }
 
+/** "With this setting, the next successful backup will delete 3 backup(s): vm/100 (2), ct/101 (1)." */
+export function retentionPreviewText(preview: RetentionPreview, t: TranslationDictionary): string {
+  const text = t.direct.retention;
+  const groups = preview.groups.filter((item) => item.deleted).map((item) => fill(text.group, { guest: item.group, n: item.deleted }));
+  return preview.deleted ? fill(text.some, { n: preview.deleted, groups: groups.join(", ") }) : text.none;
+}
+
 function RetentionCard({ disk, t, onChanged }: { disk: ExternalDisk; t: TranslationDictionary; onChanged: () => Promise<void> | void }) {
   const text = t.diskSheet;
   const { toast } = useToast();
@@ -630,16 +645,49 @@ function RetentionCard({ disk, t, onChanged }: { disk: ExternalDisk; t: Translat
   const [form, setForm] = useState<RetentionForm>(() => retentionForm(disk.effective_retention));
   const [busy, setBusy] = useState(false);
   const payload = retentionPayload(form);
+  // Direct mode: how many backups the next run would delete, before saving.
+  const direct = useBackupMode() === "direct";
+  const confirm = useConfirm();
+  const [preview, setPreview] = useState<RetentionPreview | null>(null);
+  const wanted = direct && payload ? JSON.stringify(payload) : null;
+  useEffect(() => {
+    setPreview(null);
+    if (!wanted) return;
+    let cancelled = false;
+    const timer = window.setTimeout(() => {
+      previewDiskRetention(disk.id, JSON.parse(wanted)).then(
+        (result) => !cancelled && setPreview(result),
+        () => undefined,
+      );
+    }, 300);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [wanted, disk.id]);
 
   async function save() {
     if (!payload) return;
+    if (direct) {
+      setBusy(true);
+      try {
+        // Read again: the preview shown may be older than the last backup.
+        const next = await previewDiskRetention(disk.id, payload);
+        const asked = !next.deleted || (await confirm({ title: t.direct.retention.confirmTitle, description: retentionPreviewText(next, t), confirmLabel: t.direct.retention.confirm, tone: "danger" }));
+        if (!asked) return;
+      } catch (error) {
+        return toastError(error, { ...t.readiness, ...t.diskSheet.errors });
+      } finally {
+        setBusy(false);
+      }
+    }
     setBusy(true);
     try {
       await updateDiskProfile(disk.id, { retention: payload });
       toast({ tone: "success", title: text.saved });
       await onChanged();
     } catch (error) {
-      toastError(error, t.diskSheet.errors);
+      toastError(error, { ...t.readiness, ...t.diskSheet.errors });
     } finally {
       setBusy(false);
     }
@@ -658,6 +706,7 @@ function RetentionCard({ disk, t, onChanged }: { disk: ExternalDisk; t: Translat
       {field("keepWeekly", text.keepWeekly)}
       {field("keepMonthly", text.keepMonthly)}
       {payload ? null : <span className="text-xs text-danger-text">{text.retentionInvalid}</span>}
+      {preview ? <span className={cn("text-[13px]", preview.deleted ? "text-warning-text" : "text-faint")} role="status" data-retention-preview={preview.deleted}>{retentionPreviewText(preview, t)}</span> : null}
       <button type="button" className={primary} disabled={!payload || busy} onClick={() => void save()}>
         {text.save}
       </button>
@@ -684,7 +733,7 @@ function ReminderCard({ t }: { t: TranslationDictionary }) {
       await setRotationStaleDays(value);
       toast({ tone: "success", title: text.saved });
     } catch (error) {
-      toastError(error, t.diskSheet.errors);
+      toastError(error, { ...t.readiness, ...t.diskSheet.errors });
     } finally {
       setBusy(false);
     }

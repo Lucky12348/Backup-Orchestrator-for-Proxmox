@@ -33,6 +33,8 @@ export interface ExternalCopy {
   cached_at: string | null;
   /** "contents" = read in PBS; "runs" = what its successful backups copied (Phase 5f.1). */
   source?: "contents" | "runs";
+  /** Direct mode: versions that cannot be used. */
+  damaged?: number;
 }
 
 export type DiskColor = "slate" | "blue" | "green" | "amber" | "red" | "violet";
@@ -193,12 +195,16 @@ export interface DirectInspection {
 }
 
 export interface DamagedSnapshot {
-  key: string;
+  key?: string;
   group: string;
   time: string;
   reason?: string | null;
   /** Still in the source datastore (null: unknown). */
-  in_source: boolean | null;
+  in_source?: boolean | null;
+  /** Direct mode: the file, and whether the disk could not read it. */
+  copy_id?: number;
+  file?: string;
+  kind?: "damaged" | "read_error";
 }
 
 export interface SmartDetails {
@@ -399,6 +405,10 @@ export interface MachineCopy {
   /** Why it was not copied (t.direct.machine). */
   code: string | null;
   reason: string | null;
+  /** Read back from the disk (t.direct.verify). Null: never. */
+  verify_result: "ok" | "damaged" | "read_error" | "unverified" | null;
+  verify_code: string | null;
+  verified_at: string | null;
   excluded: ExcludedVolume[];
 }
 

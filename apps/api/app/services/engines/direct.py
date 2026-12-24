@@ -2,10 +2,10 @@
 
 The disk (mount, eject, removal without eject, watch) is in
 services/direct_disks.py, the copy with vzdump in services/direct_backup.py, the
-room and the contents in services/direct_contents.py. This class only says which
-of them does each step. Verification, repair, retention and plannings are not
-written yet: they answer `backup_mode_not_available`, except the retention, whose
-step says that every version is kept.
+room and the contents in services/direct_contents.py, the verification in
+services/direct_verify.py, the retention in services/direct_retention.py. This
+class only says which of them does each step. There is no repair: a damaged
+backup is replaced by another backup of the machine.
 """
 
 from __future__ import annotations
@@ -20,26 +20,24 @@ from sqlalchemy.orm import Session
 
 from app.core.config import BACKUP_MODE_DIRECT, get_settings
 from app.models import BackupRunStatus, ExternalBackupMode, ExternalBackupRun, ExternalDisk
-from app.services import direct_backup, direct_contents, direct_disks
+from app.services import direct_backup, direct_contents, direct_disks, direct_retention, direct_verify
 from app.services.engines.base import BackupEngine, BackupModeNotAvailable, RunContext
 
 logger = logging.getLogger(__name__)
 
 # Journal lines, coded in run_log.PBO_MESSAGES.
-NO_RETENTION = "Retention is not applied yet to a disk kept on the Proxmox host: every version stays on it."
 CONTENTS = "Disk contents updated: {groups} VM/CT, {versions} version(s)."
 CONTENTS_FAILED = "Warning: the contents of the disk could not be read: {reason}"
 KEPT_MOUNTED = "The disk stays mounted on the Proxmox host, ready for another backup."
 
 
-def _not_yet() -> NoReturn:
+def _not_available() -> NoReturn:
     raise BackupModeNotAvailable(BACKUP_MODE_DIRECT)
 
 
 class DirectEngine(BackupEngine):
     uses_pbs = False
-    plannings_available = False
-    verification_available = False
+    cleanup_last = True
 
     # --- before a run -----------------------------------------------------------------
     def readiness(self, db: Session, disk: ExternalDisk) -> dict[str, Any]:
@@ -64,9 +62,9 @@ class DirectEngine(BackupEngine):
     ) -> tuple[list[dict[str, Any]], dict[str, Any] | None]:
         from app.services.backup_readiness import direct_backup_checks
 
-        if verify_only or repair:
-            _not_yet()
-        reasons, _warnings, estimate = direct_backup_checks(db, disk, group_filter)
+        if repair:
+            _not_available()
+        reasons, _warnings, estimate = direct_backup_checks(db, disk, group_filter, verify_only=verify_only)
         return reasons, estimate
 
     def plan(self, disk: ExternalDisk, source: str | None) -> Any:
@@ -83,7 +81,7 @@ class DirectEngine(BackupEngine):
     # --- steps of a run -----------------------------------------------------------------
     def open_run(self, db: Session, run: ExternalBackupRun, disk: ExternalDisk, log: Callable[..., Any]) -> RunContext:
         if disk.direct is None or not disk.direct.storage_id:
-            _not_yet()  # a run left by something else than this mode
+            _not_available()  # a run left by something else than this mode
         return RunContext(db, run, disk, log)
 
     def make_available(self, ctx: RunContext) -> None:
@@ -93,7 +91,8 @@ class DirectEngine(BackupEngine):
         direct_backup.copy_all(ctx)
 
     def cleanup(self, ctx: RunContext) -> None:
-        ctx.log(step="cleanup", message=NO_RETENTION)
+        direct_retention.apply(ctx)
+        self._read_quietly(ctx)
 
     def refresh_contents(self, ctx: RunContext) -> None:
         try:
@@ -104,14 +103,14 @@ class DirectEngine(BackupEngine):
         items = (ctx.disk.contents_cache or {}).get("items") or []
         ctx.log(step="contents", message=CONTENTS.format(groups=len(items), versions=sum(item["versions"] for item in items)))
 
-    def verify_copied(self, ctx: RunContext) -> NoReturn:
-        _not_yet()
+    def verify_copied(self, ctx: RunContext) -> None:
+        direct_verify.verify_copied(ctx)
 
-    def verify_disk(self, ctx: RunContext) -> NoReturn:
-        _not_yet()
+    def verify_disk(self, ctx: RunContext) -> str:
+        return direct_verify.verify_disk(ctx)
 
     def repair(self, ctx: RunContext) -> NoReturn:
-        _not_yet()
+        _not_available()
 
     # --- end of a run -------------------------------------------------------------------
     def release(self, ctx: RunContext) -> None:
@@ -127,13 +126,14 @@ class DirectEngine(BackupEngine):
 
     def end_run(self, ctx: RunContext) -> None:
         """A run that failed or was cancelled may have copied machines before."""
-        run, disk = ctx.run, ctx.disk
-        if run.status != BackupRunStatus.FAILED or run.interrupted or not disk.direct.mounted:
-            return
+        if ctx.run.status == BackupRunStatus.FAILED and not ctx.run.interrupted and ctx.disk.direct.mounted:
+            self._read_quietly(ctx)
+
+    def _read_quietly(self, ctx: RunContext) -> None:
         try:
             _read(ctx)
         except (HTTPException, RuntimeError, httpx.HTTPError) as exc:
-            logger.info("Direct disk %s: contents not read at the end of run %s (%s)", disk.id, run.id, type(exc).__name__)
+            logger.info("Direct disk %s: contents not read by run %s (%s)", ctx.disk.id, ctx.run.id, type(exc).__name__)
 
     def failure_summary(self, run: ExternalBackupRun, text: str) -> str | None:
         return None

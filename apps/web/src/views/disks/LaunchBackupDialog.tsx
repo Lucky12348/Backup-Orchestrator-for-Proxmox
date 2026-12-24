@@ -55,7 +55,7 @@ export function LaunchBackupDialog({
   initialPreview?: ExternalBackupPreview;
 }) {
   const text = t.launch;
-  // Direct mode: no verification yet, no retention, a space estimate per machine.
+  // Direct mode: a space estimate per machine.
   const direct = useBackupMode() === "direct";
   const [readiness, setReadiness] = useState<ExternalBackupReadiness | null>(initialReadiness ?? null);
   const [preview, setPreview] = useState<ExternalBackupPreview | null>(initialPreview ?? null);
@@ -195,17 +195,13 @@ export function LaunchBackupDialog({
               <input type="checkbox" className="m-0" checked={autoEject} onChange={(event) => setAutoEject(event.target.checked)} />
               {text.autoEject}
             </label>
-            {direct ? (
-              <span className="text-xs text-faint" data-no-retention>{t.direct.launch.noRetention}</span>
-            ) : (
-              <label className="flex items-start gap-2.5 text-fg">
-                <input type="checkbox" className="m-0 mt-0.5" checked={verify} onChange={(event) => setVerify(event.target.checked)} />
-                <span className="flex flex-col">
-                  {text.verify}
-                  <span className="text-xs text-faint">{text.verifyHelp}</span>
-                </span>
-              </label>
-            )}
+            <label className="flex items-start gap-2.5 text-fg">
+              <input type="checkbox" className="m-0 mt-0.5" checked={verify} onChange={(event) => setVerify(event.target.checked)} />
+              <span className="flex flex-col">
+                {text.verify}
+                <span className="text-xs text-faint">{text.verifyHelp}</span>
+              </span>
+            </label>
           </div>
         </div>
         <div className="flex justify-end gap-2 border-0 border-t border-solid border-border px-5 py-3.5">
@@ -215,7 +211,7 @@ export function LaunchBackupDialog({
           <button
             type="button"
             disabled={!state.canStart}
-            onClick={() => onStart(disk, { autoEject, verifyAfterBackup: !direct && verify, smartOverride: state.smartFailed && smartOverride })}
+            onClick={() => onStart(disk, { autoEject, verifyAfterBackup: verify, smartOverride: state.smartFailed && smartOverride })}
             className="flex items-center gap-2 rounded-lg border-0 bg-accent px-3.5 py-2 text-sm font-medium text-white hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-50"
           >
             <Play className="h-4 w-4" />

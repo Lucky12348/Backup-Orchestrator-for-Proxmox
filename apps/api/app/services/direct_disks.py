@@ -47,6 +47,7 @@ logger = logging.getLogger(__name__)
 
 CAPABILITY = "direct-disk"
 CLEAN_CAPABILITY = "direct-disk-clean-dump"
+VERIFY_CAPABILITY = "direct-disk-verify"
 MOUNT_ROOT = "/mnt/pbo"
 WATCH_INTERVAL_SECONDS = 30.0
 POLL_SECONDS = 1.0
@@ -127,6 +128,17 @@ def clean_dump(disk: ExternalDisk, upid: str, names: list[str]) -> list[str]:
     """Removes what one vzdump task left unfinished on the disk; the names removed."""
     fields = _active(disk.direct) or {}
     return list(_agent("clean-dump", {"serial": disk.serial_number, "volume": _volume(fields), "upid": upid, "names": names}).get("removed") or [])
+
+
+def verify_backup(disk: ExternalDisk, job: str, name: str, sha256: str | None) -> dict[str, Any]:
+    """Starts reading a backup back, or says where this `job` is."""
+    fields = _active(disk.direct) or {}
+    payload = {"serial": disk.serial_number, "volume": _volume(fields), "job": job, "name": name, "sha256": sha256}
+    return _agent("verify", payload)
+
+
+def cancel_verify(disk: ExternalDisk, job: str) -> None:
+    _agent("verify-cancel", {"job": job})
 
 
 # --- operations -----------------------------------------------------------------------
@@ -676,6 +688,8 @@ def pulled(db: Session, disk: ExternalDisk) -> None:
     disk.connected = False
     disk.presence_state = "absent"
     disk.handoff_status = "pulled"
+    disk.verify_recommended = True
+    disk.unsafe_removal_at = datetime.utcnow()
     db.add(_activity(disk, "unsafe_removal", "warning", f"{disk.display_name} ({disk.serial_number}) unplugged without eject while it was mounted."))
     db.commit()
     db.refresh(disk)

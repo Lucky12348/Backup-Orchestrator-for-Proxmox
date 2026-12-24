@@ -8,6 +8,7 @@
 // Consumers use `subscribe()` (or the useEvents() hook in useEvents.ts).
 
 import { checkConnection, isOnline, onConnectionChange } from "./connection.ts";
+import { checkSession } from "./session.ts";
 
 export type AppEventType =
   | "disk.added"
@@ -126,12 +127,15 @@ function open() {
   };
   next.onerror = () => {
     setConnected(false);
-    if (next.readyState === EventSource.CLOSED) {
+    const refused = next.readyState === EventSource.CLOSED;
+    if (refused) {
       next.close();
       source = null;
       scheduleRetry();
     }
-    void checkConnection();
+    // EventSource hides the HTTP status: a stream refused by a PBO that answers
+    // may be an expired session.
+    void checkConnection().then((answers) => (refused && answers ? checkSession() : undefined));
     // CONNECTING: the browser retries by itself (server `retry:` hint).
   };
   APP_EVENT_TYPES.forEach((type) => next.addEventListener(type, (raw) => dispatch(type, raw as MessageEvent<string>)));

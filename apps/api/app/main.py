@@ -17,7 +17,7 @@ from app.services import daily_tasks, notification_engine
 from app.services import run_events  # registers the run.* SQLAlchemy hooks
 from app.services.engines import BackupModeNotAvailable, get_engine
 from app.services.notification_migration import migrate_legacy_ntfy
-from app.services.planning_scheduler import start_planning_scheduler, stop_planning_scheduler
+from app.services.planning_scheduler import open_direct_plannings, start_planning_scheduler, stop_planning_scheduler
 from app.services.planning_titles import rename_legacy_titles
 from app.services.settings_service import activate_settings_store, ensure_backup_mode, ensure_pbs_mode, import_settings_from_env
 from app.services.users import bootstrap_admin_from_env
@@ -75,6 +75,11 @@ async def lifespan(_: FastAPI):
             clear_mistaken_verify_flags(db)  # B49: flags set by a failure before the passthrough
     except Exception:  # noqa: BLE001 — never blocks the start
         logger.exception("Could not review the verification flags")
+    try:
+        with SessionLocal() as db:
+            open_direct_plannings(db)
+    except BackupModeNotAvailable:
+        pass
     start_planning_scheduler(settings)
     presence_watcher = asyncio.create_task(run_events.watch_agent_presence(SessionLocal))
     engine_watcher = start_engine_watch()

@@ -3,6 +3,8 @@ frame each time PBO reads its status, writes its log and its files on the disk o
 the simulated host (test_direct_mode.py)."""
 
 import time
+from datetime import datetime
+from zoneinfo import ZoneInfo
 
 import httpx
 
@@ -41,10 +43,11 @@ class Tasks:
         self.clock = max(self.clock + 2, int(time.time()))
         kind = "qemu" if f"qemu/{vmid}" in self.pve.guests else "lxc"
         upid = f"UPID:pve1:{len(self.pve.tasks) + 4096:08X}:0000ABCD:{self.clock:08X}:vzdump:{vmid}:{user}:"
+        local = datetime.fromtimestamp(self.clock, ZoneInfo(self.pve.zone))
         self.pve.tasks[upid] = {
             "vmid": vmid, "kind": kind, "storage": storage, "status": "running", "exitstatus": None, "frame": 0, "log": [],
-            "stem": f"vzdump-{kind}-{vmid}-{time.strftime('%Y_%m_%d-%H_%M_%S', time.localtime(self.clock))}",
-            "started": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(self.clock)),
+            "stem": f"vzdump-{kind}-{vmid}-{local:%Y_%m_%d-%H_%M_%S}",
+            "started": f"{local:%Y-%m-%d %H:%M:%S}",
         }  # fmt: skip
         return upid
 
@@ -113,3 +116,5 @@ class Tasks:
 
     def _end(self, task, exitstatus):
         task["status"], task["exitstatus"] = "stopped", exitstatus
+        if exitstatus not in {"OK", "WARNINGS: 1"}:
+            self.host.files[f"{task['stem']}.log"] = 1  # moved away with the backup when it succeeds

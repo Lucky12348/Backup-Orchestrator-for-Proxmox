@@ -76,12 +76,22 @@ def summarize(snapshots: list[dict[str, Any]], names: dict[str, str] | None = No
                 "oldest": _iso(entries[0]["backup-time"]),
                 "newest": _iso(newest["backup-time"]),
                 "size_bytes": newest.get("size") if isinstance(newest.get("size"), int) else None,
-                # Direct mode only: files PBO did not write.
-                **({"foreign": sum(1 for entry in entries if entry["foreign"])} if "foreign" in newest else {}),
+                **(_direct_marks(entries) if "foreign" in newest else {}),
             }
         )
     items.sort(key=lambda item: (item["type"], _numeric(item["id"]), item["id"]))
     return {"items": items, "snapshots": sorted(keys)[:MAX_SNAPSHOT_KEYS]}
+
+
+def _direct_marks(entries: list[dict[str, Any]]) -> dict[str, Any]:
+    """Direct mode only: files PBO did not write, and the damaged ones, which
+    are no backup to count on."""
+    good = [entry["backup-time"] for entry in entries if not entry["damaged"]]
+    return {
+        "foreign": sum(1 for entry in entries if entry["foreign"]),
+        "damaged": len(entries) - len(good),
+        "newest_valid": _iso(max(good)) if good else None,
+    }
 
 
 def _numeric(value: str) -> int:
@@ -89,7 +99,10 @@ def _numeric(value: str) -> int:
 
 
 def store_contents(db: Session, disk: ExternalDisk, snapshots: list[dict[str, Any]], *, now: datetime | None = None) -> None:
-    disk.contents_cache = summarize(snapshots, guest_names(db))
+    # A number may belong to another machine by now: the former names stay known.
+    before = disk.contents_cache if isinstance(disk.contents_cache, dict) else {}
+    names = {item["group"]: item["name"] for item in before.get("items") or [] if item.get("group") and item.get("name")}
+    disk.contents_cache = summarize(snapshots, {**names, **guest_names(db)})
     disk.contents_cached_at = now or datetime.utcnow()
     db.add(disk)
 
@@ -188,8 +201,9 @@ def copies_by_group(db: Session) -> dict[str, list[dict[str, Any]]]:
                     "disk_id": disk.id,
                     "disk_name": disk.display_name,
                     "color": disk.color,
-                    "newest": item.get("newest"),
+                    "newest": item.get("newest_valid", item.get("newest")),
                     "versions": item.get("versions"),
+                    **({"damaged": item["damaged"]} if item.get("damaged") else {}),
                     "cached_at": _iso_dt(disk.contents_cached_at),
                     "source": "contents",
                 }

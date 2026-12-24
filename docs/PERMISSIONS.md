@@ -27,12 +27,13 @@ against the PVE source (`PVE/API2/Backup.pm`, `PVE/API2/Hardware/USB.pm`,
 | `Sys.Modify` | `GET /nodes/{node}/hardware/usb` (find the USB disk before passthrough, `disk_handoff.py`); `POST /cluster/backup`, `PUT/DELETE /cluster/backup/{id}` (create / edit / delete vzdump jobs from the UI) | `perm / Sys.Modify` |
 | `VM.Audit` | `GET /nodes/{node}/qemu`, `GET /nodes/{node}/lxc` (inventory sync; PVE only lists guests with `VM.Audit`), `GET /nodes/{node}/qemu/{vmid}/config`; direct mode: `GET /nodes/{node}/lxc/{vmid}/config` (what Proxmox leaves out of a backup, lock left behind) | `perm /vms/{vmid} VM.Audit` |
 | `Datastore.Allocate` | vzdump jobs: PVE checks it on `/storage/<job storage>` when a job is created or its storage changed. Direct mode (docs/DIRECT_MODE.md): `GET /storage` (find the storage of a disk), `POST /storage` (create it), `PUT /storage/{id}` (enable, disable); only storages PBO created, `services/direct_storage.py`. Direct mode backups: PVE asks for it on the storage as soon as a vzdump carries `prune-backups` (PBO sends `keep-all=1`, so that nothing is deleted); list of the backups of the storage | `Backup.pm: assert_param_permission_create/update`; `Storage/Config.pm: perm /storage Datastore.Allocate` |
-| `VM.Backup` | `POST /nodes/{node}/vzdump` with a job's parameters: "Run now" on a Proxmox backup job (`services/pve_job_runs.py`, same call as PVE's own "Run now" button); followed with `GET /nodes/{node}/tasks/{upid}/status` (the token reads its own tasks). Direct mode: the same call, once per machine, on the storage of the disk (`services/direct_backup.py`); its task is stopped with `DELETE /nodes/{node}/tasks/{upid}` (the token stops its own tasks) | `perm /vms/{vmid} VM.Backup` (checked per guest) |
-| `Datastore.AllocateSpace` | the same vzdump writes its archive to the job's storage, or to the disk in direct mode | `perm /storage/<job storage> Datastore.AllocateSpace` |
+| `VM.Backup` | `POST /nodes/{node}/vzdump` with a job's parameters: "Run now" on a Proxmox backup job (`services/pve_job_runs.py`, same call as PVE's own "Run now" button); followed with `GET /nodes/{node}/tasks/{upid}/status` (the token reads its own tasks). Direct mode: the same call, once per machine, on the storage of the disk (`services/direct_backup.py`); its task is stopped with `DELETE /nodes/{node}/tasks/{upid}` (the token stops its own tasks); with `Datastore.AllocateSpace`, `DELETE /nodes/{node}/storage/{storage}/content/{volid}` deletes one old or damaged backup PBO made (`services/direct_retention.py`) | `perm /vms/{vmid} VM.Backup` (checked per guest) |
+| `Datastore.AllocateSpace` | the same vzdump writes its archive to the job's storage, or to the disk in direct mode, where it also allows deleting a backup (row above) | `perm /storage/<job storage> Datastore.AllocateSpace` |
 
-The direct mode needs no privilege of its own, backups included (Phase 8.4): the
-tasks of other users, read to know whether a backup is writing on the disk, need
-`Sys.Audit`. It uses none of the PBS access below.
+The direct mode needs no privilege of its own, backups and retention included
+(Phases 8.4 and 8.4.1): the tasks of other users, read to know whether a backup is
+writing on the disk, and the time zone of the host (`GET /nodes/{node}/time`, for
+the weeks and months of the retention) need `Sys.Audit`. It uses none of the PBS access below.
 
 A token provisioned before Phase 5h.1 lacks the last two: "Run now" answers
 `pve_permission_missing`, and a backup in direct mode fails for each machine, with the command that adds them without re-creating

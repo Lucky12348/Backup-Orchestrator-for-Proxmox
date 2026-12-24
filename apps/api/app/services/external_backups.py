@@ -1,4 +1,5 @@
 import logging
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import PurePosixPath
@@ -226,9 +227,10 @@ def run_external_backup(
     verify_only: bool = False,
     repair: bool = False,
     confirm_lost: bool = False,
+    on_created: Callable[[ExternalBackupRun], None] | None = None,
 ) -> ExternalBackupRun:
+    """`on_created`: what must be written with the run, in the same transaction."""
     engine = get_engine()  # refused first when the backup mode is not available
-    verify_after_backup = verify_after_backup and engine.verification_available
     if not confirmation:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -288,6 +290,9 @@ def run_external_backup(
             created_at=now,
         )
         db.add(run)
+        if on_created is not None:
+            db.flush()
+            on_created(run)
         db.commit()
         db.refresh(run)
 
@@ -421,12 +426,11 @@ def _execute_external_backup_run(run_id: int) -> None:
                 # Phase 5f: Cleanup (retention + GC), contents, Verification.
                 check_interrupted(db, run)
                 if ctx.store:
-                    engine.cleanup(ctx)
-                    check_interrupted(db, run)
-                    engine.refresh_contents(ctx)
-                    check_interrupted(db, run)
-                    if run.verify_after_backup:
-                        engine.verify_copied(ctx)
+                    steps = [engine.refresh_contents, *([engine.verify_copied] if run.verify_after_backup else [])]
+                    steps.insert(len(steps) if engine.cleanup_last else 0, engine.cleanup)
+                    for step in steps:
+                        check_interrupted(db, run)
+                        step(ctx)
                 elif run.verify_after_backup:
                     ctx.log(step="verify", message="Verification skipped: no new version was copied.")
             run.current_step = "success"
@@ -434,7 +438,8 @@ def _execute_external_backup_run(run_id: int) -> None:
             run.last_log_at = datetime.utcnow()
             backup_message = run.message
             check_interrupted(db, run)
-            append_external_backup_run_log(db, run.id, step="success", message=run.message)
+            if ctx.failure is None:
+                append_external_backup_run_log(db, run.id, step="success", message=run.message)
 
             if run.auto_eject_after_success or run.verify_only or run.repair:
                 if run.auto_eject_after_success:
@@ -443,6 +448,8 @@ def _execute_external_backup_run(run_id: int) -> None:
                     engine.release(ctx)
                 db.refresh(run)
                 db.refresh(disk)
+            if ctx.failure is not None:
+                raise ctx.failure
             run.status = BackupRunStatus.SUCCESS
             run.finished_at = datetime.utcnow()
             run.message = backup_message
@@ -578,7 +585,8 @@ INTERRUPTION_MESSAGES = {
     "after_sync": "Interrupted: the disk was pulled out before its datastore was unmounted. The copy is not guaranteed: a verification is required.",
     # Direct mode: no datastore, a copy is a file.
     "during_copy": "Interrupted: the disk was pulled out during the copy. The machine being copied is not saved; its unfinished file is removed the next time the disk is mounted.",
-    "after_copy": "Interrupted: the disk was pulled out before it was ejected. The last copies are not guaranteed: start another backup.",
+    "after_copy": "Interrupted: the disk was pulled out before it was ejected. The last copies are not guaranteed: verify the disk once it is plugged back in.",
+    "during_verify": "Interrupted: the disk was pulled out during the verification. Nothing is concluded about the backup being read.",
 }
 
 

@@ -5,7 +5,7 @@ from datetime import datetime, timezone
 from fastapi import APIRouter, HTTPException, Query, status
 from sqlalchemy import select
 
-from app.api.dependencies import DbSession, PlanningsAvailable
+from app.api.dependencies import DbSession
 from app.models import (
     ExternalDisk,
     ScheduledBackupEvent,
@@ -23,6 +23,7 @@ from app.schemas import (
     UnplannedAssetRead,
 )
 from app.services.disk_eject import is_disk_auto_eject_eligible
+from app.services.engines import get_engine
 from app.services.disk_identity import (
     disk_matches_serial,
     serial_aliases,
@@ -245,7 +246,7 @@ def list_runs(db: DbSession) -> list[ScheduledBackupRunRead]:
     return [_run_read(db, run) for run in runs]
 
 
-@router.post("/events/{event_id}/run-now", response_model=ScheduledBackupRunRead, dependencies=[PlanningsAvailable])
+@router.post("/events/{event_id}/run-now", response_model=ScheduledBackupRunRead)
 def run_now(event_id: int, db: DbSession) -> ScheduledBackupRunRead:
     try:
         with planning_lock:
@@ -270,7 +271,7 @@ def skip_next(event_id: int, payload: ScheduledOccurrenceSkip, db: DbSession) ->
     return _event_read(db, event)
 
 
-@router.post("/runs/{run_id}/confirm", response_model=ScheduledBackupRunRead, dependencies=[PlanningsAvailable])
+@router.post("/runs/{run_id}/confirm", response_model=ScheduledBackupRunRead)
 def confirm_run(run_id: int, db: DbSession) -> ScheduledBackupRunRead:
     try:
         with planning_lock:
@@ -331,8 +332,8 @@ def _run_read(db, run: ScheduledBackupRun) -> ScheduledBackupRunRead:
 
 
 def _validate_auto_eject_configuration(db, disk_serial: str, auto_eject_after_success: bool) -> None:
-    if not auto_eject_after_success:
-        return
+    if not auto_eject_after_success or not get_engine().uses_pbs:
+        return  # direct mode: the run ejects any disk it has mounted
     disk = _find_disk_by_event_serial(db, disk_serial)
     if disk is None or not is_disk_auto_eject_eligible(disk):
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=AUTO_EJECT_UNSUPPORTED_DETAIL)

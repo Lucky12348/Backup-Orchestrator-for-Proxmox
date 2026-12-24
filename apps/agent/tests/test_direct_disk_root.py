@@ -8,11 +8,13 @@ serial number nor a USB port; every command runs for real."""
 
 from __future__ import annotations
 
+import io
 import json
 import os
 import shutil
 import subprocess
 import sys
+import tarfile
 import textwrap
 import time
 import uuid
@@ -22,9 +24,10 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).parent))
 
+import vma_standin  # noqa: E402
 from agent.direct_disk import DirectDiskError, DirectDisks, Paths, Volume, disk_key  # noqa: E402
 
-TOOLS = ("losetup", "sfdisk", "wipefs", "blkid", "lsblk", "cryptsetup", "mkfs.ext4", "debugfs", "systemd-mount", "systemd-run", "udevadm")
+TOOLS = ("losetup", "sfdisk", "wipefs", "blkid", "lsblk", "cryptsetup", "mkfs.ext4", "debugfs", "systemd-mount", "systemd-run", "udevadm", "zstd", "tar", "filefrag")
 KEY = "0f" * 32
 RECOVERY = "ABCDE-FGHJK-MNPQR-STVWX-YZ012-34567-89ABC-DEFGH"
 NEW_RECOVERY = "ZZZZZ-FGHJK-MNPQR-STVWX-YZ012-34567-89ABC-DEFGH"
@@ -525,3 +528,63 @@ def test_only_the_unfinished_files_of_the_task_are_removed(disk):
     with pytest.raises(DirectDiskError) as caught:
         clean(archive)
     assert caught.value.error_code == "mount_not_visible"
+
+
+def test_real_backups_are_read_back_from_the_encrypted_disk(disk, tmp_path, monkeypatch):
+    """The three states of a backup on the real volume. `vma` is Proxmox's own when
+    it is installed, else a stand-in (vma_standin.py): pve-qemu-kvm is not
+    available for the Ubuntu of the CI. zstd and tar are always the real ones."""
+    standin = shutil.which("vma") is None
+    if standin:
+        tools = tmp_path / "tools"
+        tools.mkdir()
+        vma_standin.install(tools)
+        monkeypatch.setenv("PATH", f"{tools}:{os.environ['PATH']}")
+    monkeypatch.setenv("PYTHONPATH", str(Path(__file__).parents[1] / "src"))
+    print("vma:", "stand-in" if standin else "Proxmox")
+
+    volume = new_volume(True)
+    done(disk.prepare(disk.serial, volume, key=KEY, recovery_key=RECOVERY))
+    done(disk.mount(disk.serial, volume, key=KEY))
+    dump = Path(f"/mnt/pbo/{disk_key(disk.serial)}/dump")
+
+    noise = os.urandom(12 * 1024**2)
+    raw, config, plain = tmp_path / "disk.raw", tmp_path / "vm.conf", tmp_path / "plain.vma"
+    if standin:
+        plain.write_bytes(vma_standin.archive(noise))
+    else:
+        raw.write_bytes(noise)
+        config.write_text("name: test\n", encoding="utf-8")
+        sh("vma", "create", str(plain), "-c", str(config), f"drive-scsi0={raw}")
+    folder = io.BytesIO()
+    with tarfile.open(fileobj=folder, mode="w") as tar:
+        entry = tarfile.TarInfo("./var/file")
+        entry.size = len(noise)
+        tar.addfile(entry, io.BytesIO(noise))
+    (tmp_path / "plain.tar").write_bytes(folder.getvalue())
+    names = {"vzdump-qemu-100-2026_12_24-10_00_03.vma.zst": plain, "vzdump-lxc-101-2026_12_24-10_05_00.tar.zst": tmp_path / "plain.tar"}
+
+    for name, source in names.items():
+        sh("zstd", "-q", str(source), "-o", str(dump / name))
+        first = disk.verify(disk.serial, volume, job=f"first {name}", name=name)
+        assert (first["result"], first["code"]) == ("ok", None), first
+        sh("sha256sum", "-c", "--strict", f"{name}.sha256", cwd=dump)
+        assert disk.verify(disk.serial, volume, job=f"again {name}", name=name, sha256=first["sha256"])["result"] == "ok"
+
+        # The block changes on the disk itself, behind the memory of the file
+        # system: only a real reading of the disk can see it.
+        (dump / name).read_bytes()
+        extents = [line.split(":") for line in sh("filefrag", "-v", "-b4096", str(dump / name)).splitlines() if line.strip()[:1].isdigit()]
+        block = int(extents[0][2].split("..")[0]) + 100
+        sh("dd", "if=/dev/urandom", f"of=/dev/mapper/pbo-{disk_key(disk.serial)}", "bs=4096", "count=1", f"seek={block}", "oflag=direct", "conv=notrunc")
+        damaged = disk.verify(disk.serial, volume, job=f"changed {name}", name=name, sha256=first["sha256"])
+        assert (damaged["result"], damaged["code"]) == ("damaged", "checksum_mismatch"), damaged
+        tested = disk.verify(disk.serial, volume, job=f"tested {name}", name=name)
+        assert (tested["result"], tested["code"]) == ("damaged", "archive_unreadable"), tested
+
+        with open(dump / name, "r+b") as handle:
+            handle.truncate(5 * 1024**2)
+        assert disk.verify(disk.serial, volume, job=f"short {name}", name=name)["code"] == "archive_unreadable"
+
+    # Nothing is left open: the disk can go.
+    done(disk.unmount(disk.serial))

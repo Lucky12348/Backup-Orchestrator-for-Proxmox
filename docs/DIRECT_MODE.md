@@ -3,9 +3,9 @@
 In the `direct` mode, the USB disk stays on the Proxmox host. PBO prepares it,
 encrypts it, mounts it and ejects it there; no PBS server is involved.
 
-**State: experimental.** The disk is managed and backups are started by hand.
-Verification, retention and plannings (Phase 8.4.1) and restores from PBO
-(Phase 8.5) do not exist yet. The choice between the two modes comes to
+**State: experimental.** The disk is managed; backups, started by hand or by a
+planning, are verified and old ones are removed. Restores from PBO (Phase 8.5) do
+not exist yet. The choice between the two modes comes to
 the first-run wizard in Phase 8.6. Everything else in the documentation describes
 the `pbs` mode, unless it says otherwise.
 
@@ -108,7 +108,7 @@ says which one. A disk that is present is **never** unmounted by force.
 The agent detaches the dead mount (`umount --lazy`, only once the device is gone)
 and closes the orphan LUKS volume; PBO disables the storage and sends the "removed
 without eject" notification. The disk can be plugged back in: ext4 is checked
-before it is mounted.
+before it is mounted, and PBO offers to verify the disk (see "Verification").
 
 ## Proxmox storage
 
@@ -140,8 +140,11 @@ with `vzdump`, Proxmox's own tool. The files can be read by any Proxmox VE, with
 or without PBO.
 
 Machines copied: the same selection as in the `pbs` mode, every VM and container
-that is not ignored, or the ones chosen in the dialog. Only the machines of the
-node the disk is plugged into can be copied.
+that is not ignored, or the ones chosen in a planning. Only the machines of the
+node the disk is plugged into can be copied. The list is read again in Proxmox at
+the start of each run: new machines are taken, deleted ones are not. When that read
+fails, the journal says so and the last known list is used. A machine deleted
+between the start of the run and its turn is skipped with a warning.
 
 ### Steps
 
@@ -151,7 +154,14 @@ node the disk is plugged into can be copied.
    Before each one, PBO asks the agent and Proxmox again: right volume, mounted,
    storage active, enough room.
 3. **Contents.** The list of backups on the disk is read again.
-4. **Eject**, when asked, inside the same run.
+4. **Verification**, when asked: each new copy is read back from the disk.
+5. **Retention.** Old backups of the machines just copied are deleted.
+6. **Eject**, when asked, inside the same run.
+
+When some machines fail, the run still does the steps left, for the machines that
+succeeded, then ends as a partial failure ("4 of 6 machines copied"). The eject
+also happens then, and the notification says so. There is no eject after a
+cancel, nor while a copy may still be running.
 
 | Parameter | Value | Why |
 | --- | --- | --- |
@@ -182,9 +192,10 @@ counts for the size given to its disks, which is a maximum.
 - The disk fills up during a copy: the run stops, the unfinished file is removed
   and the earlier backups are intact.
 
-**PBO never deletes a backup to make room**, and retention does not exist yet in
-this mode: the disk fills up over time. Delete old backups yourself, on the
-storage `pbo-<id>` in Proxmox.
+**PBO never deletes a backup to make room.** The retention only runs after a
+successful copy, so the disk needs room for one more backup of each machine than
+it keeps. If a backup does not fit: delete old ones yourself, on the storage
+`pbo-<id>` in Proxmox, keep fewer versions, or use a bigger disk.
 
 ### What Proxmox does not save
 
@@ -238,7 +249,9 @@ prepared, and only once the task is over. Links, finished backups and files that
 are still open are refused. If the disk was pulled out, the removal happens at the
 next mount of the same volume.
 
-The small `.log` files that `vzdump` writes are left in place, even after a failure.
+The `.log` file of a cancelled copy is removed the same way, by its exact name. The
+one of a failed copy says why it failed: it stays until the next successful
+backup of that machine.
 
 ### Contents
 
@@ -246,6 +259,95 @@ The list comes from Proxmox (`GET /nodes/<node>/storage/pbo-<id>/content`) after
 each mount and each backup, and can still be read once the disk is unplugged. It
 feeds the coverage of the dashboard and the Resources page. A `vzdump` file added
 by hand is listed too, marked as not created by PBO.
+
+## Verification
+
+With "Verify the copy" ticked, the host agent reads each new file back from the
+disk, once. In that single reading it computes the SHA-256 and tests the archive:
+
+- `zstd` decompresses everything (it checks its own checksum);
+- a VM goes through `vma verify -`, which reads its standard input and writes
+  nothing on the host;
+- a container goes through a full read by `tar`.
+
+The data is written to the disk first, then dropped from the memory cache for that
+file only (`posix_fadvise`): what is read really comes from the disk. The reading
+has a low priority, one at a time.
+
+**What it proves.** The first reading proves that the archive is complete and
+readable. The next ones compare it with the checksum of the first one: they also
+prove that it has not changed since. Neither proves that the machine starts: only
+a restore does.
+
+| Result | Meaning |
+| --- | --- |
+| Verified | complete, readable, and unchanged if it had a checksum |
+| Damaged | the archive is wrong, or is no longer the one that was copied |
+| Read error | the disk does not give the data back: the disk itself may be failing |
+| Not verified | nothing is known: reading interrupted, file changed meanwhile, tool missing. **Never** counted as damaged |
+
+**Verify the disk** (disk sheet, menu of the disk) reads every backup PBO made on
+it, those older than this feature included: a backup without a checksum is tested,
+then gets one. It can take hours and can be cancelled. PBO offers it after a
+removal without eject.
+
+**A damaged backup** is shown on the disk, in Resources and in a notification. It
+does not count as a backup, and PBO never deletes it by itself. "Back up again"
+copies that machine alone, "Delete" removes the damaged file after a confirmation.
+There is no "Repair": no second copy exists to repair from.
+
+If `vma` (package `pve-qemu-kvm`, part of Proxmox VE) or `zstd` is missing, the
+result is "not verified" and the journal gives the command to run.
+
+### Checking without PBO
+
+Next to each verified backup, `<backup>.sha256` holds the checksum, the date and
+the result; no machine name (only the number, in the file name), no secret. On any
+Linux, with the disk mounted:
+
+```bash
+cd /mnt/pbo/<id>/dump
+sha256sum -c --ignore-missing *.sha256
+```
+
+Each good file answers `OK`. Proxmox does not know these files; PBO removes one
+together with its backup.
+
+## Retention
+
+After a successful copy, PBO applies the setting of the disk (last, weekly,
+monthly versions) with the algorithm of Proxmox, in the time zone of the host.
+Before a change is saved, the disk sheet says how many backups would leave.
+
+A backup is deleted only if **all** of this is true, checked again just before:
+
+- PBO made it, on this volume, and the file is still the same;
+- it is not protected in Proxmox, nor damaged;
+- the same machine was copied by **this** run, and that copy was found good if the
+  verification was asked;
+- that newer copy is really on the disk.
+
+So a machine that failed, was skipped or was deleted in Proxmox never loses its
+backups. Files added by hand are neither counted nor deleted.
+
+Each file is deleted on its own, through the Proxmox API, and PBO waits for the end
+of the task. `prunebackups` is never used: it would also count and delete what you
+added by hand. The journal says what is kept and why. A problem here is a
+warning: the backup remains a success.
+
+## Plannings
+
+Same screens and same rules as in the `pbs` mode: expected disk, window, rotation,
+confirmation, skipped date, start now, chosen machines. At the planned time the run
+unlocks and mounts the disk itself. A disk plugged in later, inside the window,
+starts it then. A disk ejected but still plugged in is waited for: reactivate it,
+or unplug it and plug it back in.
+
+- One backup at a time: a second planning, or a `vzdump` started by Proxmox on the
+  same disk, makes the run wait. If the window ends first, the date is "missed".
+- PBO restarted before, during or after the planned time: nothing is started twice.
+- Plannings made before this version start at their next date. No past date is
+  caught up.
 
 ## Encryption keys
 
@@ -314,6 +416,7 @@ After a backup, with the disk mounted:
 pvesm list pbo-<id>                  # one line per backup
 ls -la /mnt/pbo/<id>/dump            # no .dat file, no .tmp folder
 zstd -t /mnt/pbo/<id>/dump/<file>    # the file can be read to its end
+zstd -dc /mnt/pbo/<id>/dump/<file>.vma.zst | vma verify -   # VM: what PBO runs
 qm config <vmid> | grep lock         # nothing (pct config for a container)
 ```
 
@@ -322,10 +425,6 @@ Proxmox: storage `pbo-<id>` › Backups › Restore, to a **new** machine number
 
 ## What does not work yet
 
-- Verification and repair answer "not available yet" and no run is created.
-- Retention: nothing is ever deleted.
-- A planning can be created. When it is due it is closed as cancelled, with no
-  failure and no "missed rotation" notification.
 - Restore: from Proxmox only.
 
 ## Tests
@@ -342,7 +441,18 @@ Proxmox: storage `pbo-<id>` › Backups › Restore, to a **new** machine number
   real encrypted volume.
 - `apps/api/tests/test_direct_backup.py`: backups from start to end, with Proxmox
   and the agent simulated at the network level (`vzdump_fake.py`).
+- `apps/agent/tests/test_verify_dump.py`: truncated file, one byte changed, read
+  error, file replaced while it is read, program killed. The root job reads real
+  archives back from the encrypted volume. **`vma` cannot be installed on the CI
+  runner** (it needs the Proxmox repository): there, `vma_standin.py` replaces it and
+  checks the same header and block rules. On a machine that has `vma`, the
+  tests use the real one.
+- `apps/api/tests/test_direct_verify_retention.py`: verification, damaged backups,
+  every condition of the retention, and random histories after which each machine
+  still has a good backup. `fixtures/pve_prune.json` holds the answers of the
+  original Perl code of Proxmox to 74 series.
+- `apps/api/tests/test_direct_planning.py`: plannings, restarts, waits.
 - `apps/api/tests/test_direct_mode.py`: the mode, the keys, the storage, the
   watch, and a search for the keys in every output.
-- `apps/web/tests/phase83.test.ts`, `phase84.test.ts`: the pages, the texts, the run
+- `apps/web/tests/phase83.test.ts`, `phase84.test.ts`, `phase841.test.ts`: the pages, the texts, the run
   window.

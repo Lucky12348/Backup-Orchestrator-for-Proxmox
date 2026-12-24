@@ -47,6 +47,14 @@ def _describe_pve_error(response: httpx.Response) -> str:
     return f"{prefix}: {' — '.join(parts)}"
 
 
+def _complete_list(data: Any) -> list[dict]:
+    """What is not on this list is taken as gone: anything else than a list is
+    an error, never "nothing"."""
+    if not isinstance(data, list):
+        raise RuntimeError("Proxmox gave an incomplete answer")
+    return data
+
+
 class ProxmoxClient:
     def __init__(self, settings: Settings | None = None) -> None:
         self.settings = settings or get_settings()
@@ -94,12 +102,10 @@ class ProxmoxClient:
         return data if isinstance(data, list) else [data]
 
     def list_qemu_vms(self, node_name: str) -> list[dict]:
-        data = self._get(f"nodes/{node_name}/qemu")
-        return data if isinstance(data, list) else []
+        return _complete_list(self._get(f"nodes/{node_name}/qemu"))
 
     def list_lxc_containers(self, node_name: str) -> list[dict]:
-        data = self._get(f"nodes/{node_name}/lxc")
-        return data if isinstance(data, list) else []
+        return _complete_list(self._get(f"nodes/{node_name}/lxc"))
 
     def list_usb_devices(self, node_name: str) -> list[dict]:
         data = self._get(f"nodes/{node_name}/hardware/usb")
@@ -178,8 +184,15 @@ class ProxmoxClient:
         return data if isinstance(data, dict) else {}
 
     def list_backups(self, node: str, storage_id: str) -> list[dict]:
-        data = self._get(f"nodes/{quote(node, safe='')}/storage/{quote(storage_id, safe='')}/content?content=backup")
-        return data if isinstance(data, list) else []
+        return _complete_list(self._get(f"nodes/{quote(node, safe='')}/storage/{quote(storage_id, safe='')}/content?content=backup"))
+
+    def delete_volume(self, node: str, storage_id: str, volume: str) -> Any:
+        """One exact volume; the UPID of the task."""
+        return self._delete(f"nodes/{quote(node, safe='')}/storage/{quote(storage_id, safe='')}/content/{quote(volume, safe='')}")
+
+    def node_time(self, node: str) -> dict:
+        data = self._get(f"nodes/{quote(node, safe='')}/time")
+        return data if isinstance(data, dict) else {}
 
     def node_status(self, node: str) -> dict:
         data = self._get(f"nodes/{quote(node, safe='')}/status")

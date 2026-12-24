@@ -42,6 +42,22 @@ class DirectCopy(Base):
     unfinished: Mapped[list | None] = mapped_column(JSON, nullable=True)
     clean_pending: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
 
+    # vzdump leaves its .log next to an unfinished copy: still to remove.
+    log_pending: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+
+    # The finished file, as last seen on the disk: gone (retention or by hand),
+    # protected in Proxmox.
+    removed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=False))
+    protected: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+
+    # Verification (services/direct_verify.py). `verify_result`: ok | damaged |
+    # read_error | unverified; `verify_code` says why it is not "ok". `sha256` is
+    # the one of the file when it was found good, never replaced afterwards.
+    sha256: Mapped[str | None] = mapped_column(String(64))
+    verify_result: Mapped[str | None] = mapped_column(String(16))
+    verify_code: Mapped[str | None] = mapped_column(String(64))
+    verified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=False))
+
     size_bytes: Mapped[int | None] = mapped_column(BigInteger)  # the finished file
     written_bytes: Mapped[int | None] = mapped_column(BigInteger)  # so far
     used_before: Mapped[int | None] = mapped_column(BigInteger)  # used on the disk when it started
@@ -60,6 +76,11 @@ class DirectCopy(Base):
     def is_vm(self) -> bool:
         return self.guest.startswith("vm/")
 
+    @property
+    def is_damaged(self) -> bool:
+        """Not a backup one can count on, whatever the reason."""
+        return self.verify_result in {"damaged", "read_error"}
+
     def public(self) -> dict:
         return {
             "group": self.guest,
@@ -73,5 +94,8 @@ class DirectCopy(Base):
             "speed": self.speed,
             "code": self.code,
             "reason": self.reason,
+            "verify_result": self.verify_result,
+            "verify_code": self.verify_code,
+            "verified_at": self.verified_at,
             "excluded": self.excluded or [],
         }

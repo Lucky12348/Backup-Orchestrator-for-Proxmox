@@ -88,7 +88,7 @@ def list_proxmox_inventory(db: DbSession) -> list[dict]:
     vms = list(
         db.scalars(
             select(VirtualMachine)
-            .where(VirtualMachine.source == "proxmox")
+            .where(VirtualMachine.source == "proxmox", VirtualMachine.removed_at.is_(None))
             .order_by(VirtualMachine.name.asc())
         )
     )

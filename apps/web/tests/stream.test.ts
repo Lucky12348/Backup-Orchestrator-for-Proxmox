@@ -126,6 +126,35 @@ test("end of the stream (one hour), expired session: nothing is announced", asyn
   assert.ok(isOnline());
 });
 
+// A1 (8.4.1): the page of an expired session stayed frozen, without a word.
+test("stream refused while PBO answers: the session is checked, an expired one is said", async (t) => {
+  const { seen, last } = setup(t);
+  let expired = 0;
+  const listener = () => (expired += 1);
+  page.addEventListener("pbo:auth-expired", listener);
+  t.after(() => page.removeEventListener("pbo:auth-expired", listener));
+  const asked: string[] = [];
+  let session = 200;
+  t.mock.method(globalThis, "fetch", async (url: string) => {
+    asked.push(url);
+    return new Response("", { status: url.endsWith("/auth/me") ? session : 200 });
+  });
+
+  last().broken(); // the browser reconnects by itself: nothing to check yet
+  await settle();
+  assert.deepEqual(asked, ["/api/v1/setup/status"]);
+  last().broken(true); // refused for another reason
+  await settle();
+  await settle();
+  assert.equal(expired, 0);
+  session = 401;
+  last().broken(true);
+  await settle();
+  await settle();
+  assert.equal(expired, 1);
+  assert.deepEqual(seen, [], "PBO answers: not a lost connection");
+});
+
 test("one check at a time", async (t) => {
   const { state, probe, seen } = setup(t);
   let fail: (error: Error) => void = () => undefined;

@@ -2,7 +2,6 @@ import { lazy, Suspense, useEffect, useState } from "react";
 import type { ReactNode } from "react";
 import { Navigate, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 
-import { AUTH_EXPIRED_EVENT } from "./api";
 import { AuthProvider, useAuth } from "./AuthContext";
 import { BackupModeProvider } from "./backupMode";
 import { LoginPage } from "./pages/LoginPage";
@@ -51,15 +50,8 @@ const DIRECT_SOURCE = "direct";
 // Inner app — rendered only when authenticated
 function AuthenticatedApp() {
   // Language: English by default, per account + localStorage (AuthContext).
-  const { markSessionExpired, language, setLanguage } = useAuth();
+  const { language, setLanguage } = useAuth();
   const [confirmState, setConfirmState] = useState<ConfirmState | null>(null);
-
-  // Listen for auth-expired events from api.ts
-  useEffect(() => {
-    const handler = () => markSessionExpired();
-    window.addEventListener(AUTH_EXPIRED_EVENT, handler);
-    return () => window.removeEventListener(AUTH_EXPIRED_EVENT, handler);
-  }, [markSessionExpired]);
 
   const {
     data,

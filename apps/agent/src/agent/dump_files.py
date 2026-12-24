@@ -7,7 +7,10 @@ them itself, except when it was killed or lost its disk.
 This module only knows names, times and one opened directory. A file goes when
 the caller names it exactly, when the name is one of those temporary ones, for
 the machine of the task, and not older than the task. A finished backup
-(`.vma.zst`, `.tar.zst`…), its `.log`, `.notes` or `.protected` never match.
+(`.vma.zst`, `.tar.zst`…), its `.notes` or `.protected` never match.
+
+Two small files go the same way, once there is no backup next to them any more:
+the `.log` of a copy that failed, and the `.sha256` PBO wrote (verify_dump.py).
 """
 
 from __future__ import annotations
@@ -24,6 +27,12 @@ _UNFINISHED = re.compile(
     r"\.(?:tmp|(?(vm)vma|tar)\.dat)",
     re.ASCII,
 )
+_COMPANION = re.compile(
+    r"(?P<stem>vzdump-(?:(?P<vm>qemu)|lxc)-(?P<vmid>[1-9][0-9]{2,8})-(?P<at>[0-9]{4}_[0-9]{2}_[0-9]{2}-[0-9]{2}_[0-9]{2}_[0-9]{2}))"
+    r"\.(?:log|(?(vm)vma|tar)\.zst\.sha256)",
+    re.ASCII,
+)
+_BACKUP_SUFFIX = re.compile(r"\.(?:vma|tar)(?:\.(?:zst|gz|lzo|bz2))?")
 _UPID = re.compile(
     r"UPID:[A-Za-z0-9][A-Za-z0-9.-]{0,62}:(?P<pid>[0-9A-Fa-f]{8,}):(?P<pstart>[0-9A-Fa-f]{8,}):(?P<start>[0-9A-Fa-f]{8}):vzdump:(?P<vmid>[1-9][0-9]{2,8}):[^:\s/]+:",
     re.ASCII,
@@ -61,7 +70,23 @@ def is_alive(task: Task, stat_line: str | None) -> bool:
 
 def is_unfinished_name(name: str, task: Task) -> bool:
     """A temporary name of vzdump, for the machine of this task, not older than it."""
-    match = _UNFINISHED.fullmatch(name)
+    return _belongs(_UNFINISHED.fullmatch(name), task)
+
+
+def is_companion_name(name: str, task: Task) -> bool:
+    """The .log of vzdump or the .sha256 of PBO, for a copy made by this task."""
+    return _belongs(_COMPANION.fullmatch(name), task)
+
+
+def has_backup(folder: int, name: str) -> bool:
+    """The backup this companion file is about is still there."""
+    match = _COMPANION.fullmatch(name)
+    assert match is not None
+    stem = match["stem"]
+    return any(entry.startswith(stem) and _BACKUP_SUFFIX.fullmatch(entry[len(stem) :]) for entry in os.listdir(folder))
+
+
+def _belongs(match: re.Match[str] | None, task: Task) -> bool:
     if match is None or match["vmid"] != task.vmid:
         return False
     try:

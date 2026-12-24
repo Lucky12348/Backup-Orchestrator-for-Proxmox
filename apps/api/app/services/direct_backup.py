@@ -15,8 +15,11 @@ Rules:
 * `launching_at` is committed before the task is asked, its UPID right after: a
   restart of PBO finds the task again and never starts the same copy twice;
 * a copy counts when its task ended well AND its file is there, not empty;
-* a finished backup is never deleted. An unfinished file is, by the host agent,
-  by its exact name and only once its task is over;
+* a finished backup is never deleted here (direct_retention.py does it, after a
+  success). An unfinished file is, by the host agent, by its exact name and only
+  once its task is over;
+* one machine that fails does not lose the others: the next steps run for what
+  was copied, then the run ends as a partial failure (`ctx.failure`);
 * the lock of a machine is never removed: the command is shown.
 """
 
@@ -82,7 +85,7 @@ EXCLUDED = "Warning: Proxmox does not save {volume} of {guest} ({reason}): {path
 SUMMARY = "Copied {done} of {total} machine(s): {size} bytes in {seconds} s."
 PARTIAL = "{failed} of {total} machine(s) could not be copied: {guests}."
 NONE_COPIED = "No machine could be copied: {guests}."
-NO_SPACE = "Not enough space left to copy {guest}: about {needed} bytes needed, {free} bytes free. Nothing was deleted."
+NO_SPACE = "Not enough space left to copy {guest}: about {needed} bytes needed, {free} bytes free. Nothing was deleted: remove backups you no longer need from the Proxmox storage `{storage}`, or use a larger disk."
 DISK_FULL = "The disk is full: {guest} could not be copied. The backups already on the disk are intact."
 DISK_UNAVAILABLE = "The disk is no longer mounted on the Proxmox host: the copy stopped."
 STORAGE_UNAVAILABLE = "The Proxmox storage `{storage}` is not active: nothing more is copied."
@@ -91,6 +94,9 @@ AGENT_UNREACHABLE = "The host agent does not answer any more: nothing more is co
 HOST_RESTARTED = "The Proxmox host restarted during the copy of {guest}: this copy is lost."
 FILE_REMOVED = "Unfinished file removed from the disk: {file}"
 FILE_KEPT = "The unfinished file of {guest} is still on the disk: PBO removes it as soon as it can."
+LOG_REMOVED = "Log of an earlier copy removed from the disk: {file}"
+INVENTORY_KNOWN = "Warning: the list of machines could not be read again in Proxmox: the last known one is used."
+GUEST_GONE = "Warning: {guest} no longer exists on this Proxmox host: skipped."
 GUEST_LOCKED = "{guest} is still locked by this backup. On the Proxmox host, run: {command}"
 
 
@@ -122,7 +128,7 @@ def _http_code(exc: Exception) -> int | None:
     return int(match[1]) if match else None
 
 
-def _is_silence(exc: Exception) -> bool:
+def is_silence(exc: Exception) -> bool:
     """No answer, as opposed to an error Proxmox explains."""
     code = _http_code(exc) or 0
     return isinstance(exc, httpx.TransportError) or code in {502, 503, 504} or code >= 595
@@ -135,7 +141,7 @@ def _ask(action: Callable[[], Any], checkpoint: Callable[[], None] | None = None
         try:
             return action()
         except Exception as exc:  # noqa: BLE001 - httpx and RuntimeError, sorted below
-            if not _is_silence(exc):
+            if not is_silence(exc):
                 raise
             if time.monotonic() >= deadline:
                 raise ProxmoxGone(str(exc)) from None
@@ -168,7 +174,7 @@ def copies_of(db: Session, run_id: int) -> list[DirectCopy]:
     return list(db.scalars(select(DirectCopy).where(DirectCopy.run_id == run_id).order_by(DirectCopy.position)))
 
 
-def _checkpoint(ctx: RunContext) -> None:
+def checkpoint(ctx: RunContext) -> None:
     from app.services.external_backups import check_interrupted
 
     check_interrupted(ctx.db, ctx.run)
@@ -182,7 +188,7 @@ def make_available(ctx: RunContext) -> None:
         return
     ctx.log(step="direct_mount", message=MOUNTING)
     try:
-        direct_disks.make_ready(ctx.db, disk, lambda: _checkpoint(ctx))
+        direct_disks.make_ready(ctx.db, disk, lambda: checkpoint(ctx))
     except DirectFailure as exc:
         raise CopyFailure("direct_mount_failed", MOUNT_FAILED.format(reason=exc.message)) from None
     ctx.log(step="direct_mount", message=READY.format(storage=disk.direct.storage_id))
@@ -194,8 +200,7 @@ def copy_all(ctx: RunContext) -> None:
 
     db, run = ctx.db, ctx.run
     copies = copies_of(db, run.id) or _plan_copies(ctx)
-    if not copies:
-        raise CopyFailure("copy_failed", NONE_COPIED.format(guests="-"))
+    failure = None
     try:
         for copy in copies:
             if copy.status not in FINAL:
@@ -205,28 +210,54 @@ def copy_all(ctx: RunContext) -> None:
             if copy.status == "waiting":
                 copy.status = "skipped"
         db.commit()
-        if not isinstance(exc, RunInterrupted) and any(copy.status == "done" for copy in copies):
-            ctx.log(step="copy", message=_summary(run, copies))
-        raise
-    failed = [copy.guest for copy in copies if copy.status == "failed"]
-    if len(failed) == len(copies):
-        raise CopyFailure("copy_failed", NONE_COPIED.format(guests=", ".join(failed)))
+        failure = exc if isinstance(exc, CopyFailure) and exc.code == "copy_disk_full" else None
+        if failure is None:
+            if not isinstance(exc, RunInterrupted) and any(copy.status == "done" for copy in copies):
+                ctx.log(step="copy", message=_summary(run, copies))
+            raise
+    failed = [copy for copy in copies if copy.status == "failed"]
+    if not any(copy.status == "done" for copy in copies):
+        raise failure or CopyFailure("copy_failed", NONE_COPIED.format(guests=", ".join(copy.guest for copy in failed or copies) or "-"))
     if failed:
-        ctx.log(step="copy", message=_summary(run, copies))
-        raise CopyFailure("copy_partial", PARTIAL.format(failed=len(failed), total=len(copies), guests=", ".join(failed)))
+        # PBO restarted after the copies: the same end is found again.
+        full = next((copy for copy in failed if copy.code == "disk_full"), None)
+        if full is not None:
+            failure = failure or CopyFailure("copy_disk_full", DISK_FULL.format(guest=full.guest))
+        else:
+            guests = ", ".join(copy.guest for copy in failed)
+            failure = CopyFailure("copy_partial", PARTIAL.format(failed=len(failed), total=_wanted(copies), guests=guests))
+    ctx.failure = failure
     ctx.store = ctx.disk.direct.storage_id
     ctx.prepare = ExternalBackupExecutionStep("", None, None, "", "", None)
     ctx.export = ExternalBackupExecutionStep(_summary(run, copies), None, None, "vzdump", "", 0)
 
 
+def _wanted(copies: list[DirectCopy]) -> int:
+    """A machine that no longer exists is not one that is missing."""
+    return sum(copy.code != "guest_gone" for copy in copies)
+
+
 def _summary(run: ExternalBackupRun, copies: list[DirectCopy]) -> str:
     done = [copy for copy in copies if copy.status == "done"]
     seconds = max(0, int((datetime.utcnow() - run.started_at).total_seconds()))
-    return SUMMARY.format(done=len(done), total=len(copies), size=sum(copy.size_bytes or 0 for copy in done), seconds=seconds)
+    return SUMMARY.format(done=len(done), total=_wanted(copies), size=sum(copy.size_bytes or 0 for copy in done), seconds=seconds)
 
 
 def _plan_copies(ctx: RunContext) -> list[DirectCopy]:
+    """The machines that exist now: new ones are copied, deleted ones are not."""
+    from app.services.proxmox_sync import sync_proxmox_inventory
+
+    try:
+        sync_proxmox_inventory(ctx.db)
+    except Exception as exc:  # noqa: BLE001 - whatever Proxmox answers, the known list is used
+        ctx.db.rollback()
+        logger.warning("Inventory not read before run %s (%s)", ctx.run.id, exc)
+        ctx.log(step="copy", message=INVENTORY_KNOWN)
     guests = direct_contents.select_guests(ctx.db, ctx.run.group_filter)
+    found = {direct_contents.guest_of(vm) for vm in guests}
+    for item in ctx.run.group_filter or []:
+        if (guest := str(item).removeprefix("group:")) not in found:
+            ctx.log(step="copy", message=GUEST_GONE.format(guest=guest))
     copies = [
         DirectCopy(
             run_id=ctx.run.id,
@@ -292,14 +323,30 @@ def _copy_one(ctx: RunContext, copy: DirectCopy, total: int) -> None:
     _conclude(ctx, copy, exitstatus, log)
 
 
+def _is_gone(copy: DirectCopy) -> bool:
+    """Deleted in Proxmox (or moved to another host) since the run started. Any
+    other answer, or none, is not a proof."""
+    try:
+        _client().guest_config(_node(), "qemu" if copy.is_vm else "lxc", copy.vmid)
+    except Exception as exc:  # noqa: BLE001
+        return _http_code(exc) == 500 and "does not exist" in str(exc)
+    return False
+
+
+def _skip_gone(ctx: RunContext, copy: DirectCopy) -> None:
+    copy.status, copy.code, copy.finished_at = "skipped", "guest_gone", datetime.utcnow()
+    _progress(ctx, copy)
+    ctx.log(step="copy", message=GUEST_GONE.format(guest=copy.guest))
+
+
 def _require_ready(ctx: RunContext, copy: DirectCopy) -> dict[str, Any]:
     """The disk and its storage, asked now: right volume, mounted, active, room."""
     storage_id = str(ctx.disk.direct.storage_id)
     deadline = time.monotonic() + AGENT_PATIENCE
     while True:
-        _checkpoint(ctx)
+        checkpoint(ctx)
         try:
-            state = _disk_state(ctx)
+            state = disk_state(ctx)
             break
         except DirectFailure as exc:
             if exc.code != "host_agent_unreachable":
@@ -312,7 +359,7 @@ def _require_ready(ctx: RunContext, copy: DirectCopy) -> dict[str, Any]:
     client, node = _client(), _node()
     for attempt in range(3):
         try:
-            storage = _ask(lambda: client.storage_status(node, storage_id), lambda: _checkpoint(ctx))
+            storage = _ask(lambda: client.storage_status(node, storage_id), lambda: checkpoint(ctx))
         except RuntimeError as exc:
             if _http_code(exc) is None:
                 raise  # RunInterrupted
@@ -325,17 +372,19 @@ def _require_ready(ctx: RunContext, copy: DirectCopy) -> dict[str, Any]:
     free = int((state.get("usage") or {}).get("free_bytes") or 0)
     needed = direct_contents.last_sizes(ctx.db, ctx.disk).get(copy.guest, 0) + RESERVE_BYTES
     if needed > free:
-        raise CopyFailure("copy_disk_full", NO_SPACE.format(guest=copy.guest, needed=needed, free=free))
+        message = NO_SPACE.format(guest=copy.guest, needed=needed, free=free, storage=storage_id)
+        _fail(ctx, copy, "disk_full", message)
+        raise CopyFailure("copy_disk_full", message)
     return state
 
 
-def _disk_state(ctx: RunContext) -> dict[str, Any]:
+def disk_state(ctx: RunContext) -> dict[str, Any]:
     """State of the disk on the host. Pulled out: the run is interrupted here."""
     ctx.db.refresh(ctx.disk.direct)
     state = direct_disks.host_state(ctx.disk)
     if not state["mounted"] and (state["dead"] or not state["present"]):
         direct_disks.pulled(ctx.db, ctx.disk)
-        _checkpoint(ctx)
+        checkpoint(ctx)
     return state
 
 
@@ -343,13 +392,16 @@ def _launch(ctx: RunContext, copy: DirectCopy, total: int) -> bool:
     """Starts the task. False: Proxmox refused it, the next machine follows."""
     db, client, node = ctx.db, _client(), _node()
     state = _require_ready(ctx, copy)
+    if _is_gone(copy):
+        _skip_gone(ctx, copy)
+        return False
     volumes = guest_volumes.of_guest(client, node, copy.guest, fresh=True)
     copy.excluded = volumes.excluded if volumes else []
     copy.used_before = int((state.get("usage") or {}).get("used_bytes") or 0)
     ctx.log(step="copy", message=COPYING.format(guest=copy.guest, n=copy.position + 1, total=total))
     for item in copy.excluded:
         ctx.log(step="copy", message=EXCLUDED.format(guest=copy.guest, **item))
-    _checkpoint(ctx)
+    checkpoint(ctx)
     copy.status = "running"
     copy.started_at = copy.launching_at = datetime.utcnow()
     _progress(ctx, copy)  # committed before the request: see `_find_task`
@@ -362,8 +414,11 @@ def _launch(ctx: RunContext, copy: DirectCopy, total: int) -> bool:
                 raise
             upid = client.start_vzdump(node, params)  # PVE before 8.1
     except Exception as exc:  # noqa: BLE001 - sorted: no answer, or a refusal
-        if not _is_silence(exc):
-            _refused(ctx, copy, exc)
+        if not is_silence(exc):
+            if vzdump.cause(str(exc)) == "guest_missing" and _is_gone(copy):
+                _skip_gone(ctx, copy)
+            else:
+                _refused(ctx, copy, exc)
             return False
         upid = _find_task(ctx, copy)  # the request may have reached Proxmox
     if not vzdump.parse_upid(upid):
@@ -412,7 +467,7 @@ def _follow(ctx: RunContext, copy: DirectCopy) -> tuple[str, vzdump.TaskLog]:
     written, written_at = copy.written_bytes or 0, time.monotonic()
 
     def ask(action: Callable[[], Any]) -> Any:
-        return _ask(action, lambda: _checkpoint(ctx))
+        return _ask(action, lambda: checkpoint(ctx))
 
     while True:
         try:
@@ -454,7 +509,7 @@ def _follow(ctx: RunContext, copy: DirectCopy) -> tuple[str, vzdump.TaskLog]:
         if time.monotonic() - checked >= DISK_CHECK_SECONDS:
             checked = time.monotonic()
             try:
-                state = _disk_state(ctx)
+                state = disk_state(ctx)
             except DirectFailure:
                 state = None  # the agent restarts: the copy does not need it
             if state is not None and not state["mounted"]:
@@ -466,7 +521,7 @@ def _follow(ctx: RunContext, copy: DirectCopy) -> tuple[str, vzdump.TaskLog]:
                 written, written_at = now_written, checked
                 copy.written_bytes = now_written
         _progress(ctx, copy)
-        _checkpoint(ctx)
+        checkpoint(ctx)
         time.sleep(POLL_SECONDS)
 
 
@@ -504,10 +559,15 @@ def _conclude(ctx: RunContext, copy: DirectCopy, exitstatus: str, log: vzdump.Ta
     else:
         reason = "; ".join(log.errors[:2]) or exitstatus or "unknown reason"
         code = next((found for text in (*log.errors, exitstatus) if (found := vzdump.cause(text)) != "copy_failed"), "copy_failed")
+    if code == "guest_missing" and _is_gone(copy):  # deleted while vzdump started
+        copy.log_pending = True
+        _skip_gone(ctx, copy)
+        clean(ctx.db, ctx.disk, copy, ctx.log)
+        return
     _fail(ctx, copy, code, reason)
     # Pulled out, or unmounted by someone? Then the run stops here.
     try:
-        state = _disk_state(ctx)
+        state = disk_state(ctx)
     except DirectFailure:
         state = None
     _show_lock(ctx, copy)
@@ -540,6 +600,7 @@ def _host_restarted(copy: DirectCopy) -> bool:
 def _fail(ctx: RunContext, copy: DirectCopy, code: str, reason: str) -> None:
     copy.status, copy.code, copy.reason = "failed", code, reason[:1000]
     copy.finished_at = datetime.utcnow()
+    copy.log_pending = copy.upid is not None
     ctx.run.failed_groups = [*(ctx.run.failed_groups or []), {"group": copy.guest, "reason": copy.reason, "code": code}]
     _progress(ctx, copy)
     ctx.log(step="copy", message=FAILED.format(guest=copy.guest, code=code, reason=copy.reason), stream="stderr")
@@ -567,6 +628,7 @@ def _stop(ctx: RunContext, copy: DirectCopy, why: Exception) -> None:
         _fail(ctx, copy, "stopped", str(why.detail))
     else:
         copy.status = "cancelled" if isinstance(why, run_control.RunCancelled) else "interrupted"
+        copy.log_pending = True
         _progress(ctx, copy)
     if exitstatus is not None:
         _show_lock(ctx, copy)
@@ -622,10 +684,10 @@ def interrupt(db: Session, disk: ExternalDisk) -> None:
     from app.services.run_log import run_kind
 
     run = db.scalar(select(ExternalBackupRun).where(ExternalBackupRun.disk_id == disk.id, ExternalBackupRun.status.in_(ACTIVE_RUN)).limit(1))
-    if run is None or run_kind(run, disk) != "backup" or run.interrupted:
+    if run is None or run_kind(run, disk) == "eject" or run.interrupted:
         return
     copies = copies_of(db, run.id)
-    stage = "after_copy" if copies and all(copy.status in FINAL for copy in copies) else "during_copy"
+    stage = "during_verify" if run.verify_only else "after_copy" if copies and all(copy.status in FINAL for copy in copies) else "during_copy"
     append_external_backup_run_log(db, run.id, step="disk_pulled", message=INTERRUPTION_MESSAGES[stage], stream="stderr")
     db.refresh(run)
     run.interrupted = stage
@@ -654,7 +716,12 @@ def clean(db: Session, disk: ExternalDisk, copy: DirectCopy, log: Callable[..., 
     try:
         if _is_over(copy):
             names = copy.unfinished or _names_from_log(copy)
+            # Nobody will look for the reason of a cancellation; the log of a
+            # failure stays until the next good backup (`clean_logs`).
+            forget = copy.log_pending and copy.status in {"cancelled", "skipped"}
+            names = [*names, *(_logs(names) if forget else [])]
             removed = _remove(disk, copy, names) if names else []
+            copy.log_pending = copy.log_pending and not forget
     except (DirectFailure, ProxmoxGone, RuntimeError, httpx.HTTPError) as exc:
         logger.info("Unfinished file of %s kept for now (%s)", copy.guest, getattr(exc, "code", type(exc).__name__))
     copy.clean_pending = removed is None
@@ -664,14 +731,43 @@ def clean(db: Session, disk: ExternalDisk, copy: DirectCopy, log: Callable[..., 
     for name in removed or []:
         logger.info("Unfinished file removed from disk %s: %s", disk.id, name)
         if log:
-            log(step="copy", message=FILE_REMOVED.format(file=name))
+            log(step="copy", message=(LOG_REMOVED if name.endswith(".log") else FILE_REMOVED).format(file=name))
+
+
+def _logs(names: list[str]) -> list[str]:
+    """vzdump leaves `<stem>.log` next to what it did not finish."""
+    return [f"{name.removesuffix('.tmp')}.log" for name in names if name.endswith(".tmp")]
+
+
+def clean_logs(ctx: RunContext, fresh: DirectCopy) -> None:
+    """The machine has a good backup again: the logs that explained its earlier
+    failures on this disk go, by their exact names. Never a failure."""
+    older = select(DirectCopy).where(
+        DirectCopy.disk_id == fresh.disk_id,
+        DirectCopy.partuuid == fresh.partuuid,
+        DirectCopy.guest == fresh.guest,
+        DirectCopy.log_pending.is_(True),
+        DirectCopy.upid.is_not(None),
+        DirectCopy.id < fresh.id,
+    )
+    for copy in list(ctx.db.scalars(older)):
+        names = _logs(copy.unfinished or [])
+        try:
+            removed = _remove(ctx.disk, copy, names) if names and _is_over(copy) else []
+        except (DirectFailure, ProxmoxGone, RuntimeError, httpx.HTTPError) as exc:
+            logger.info("Log of %s kept for now (%s)", copy.guest, getattr(exc, "code", type(exc).__name__))
+            continue
+        copy.log_pending = False
+        ctx.db.commit()
+        for name in removed:
+            ctx.log(step="cleanup", message=LOG_REMOVED.format(file=name))
 
 
 def _is_over(copy: DirectCopy) -> bool:
     try:
         return _client().task_status(_node(), str(copy.upid)).get("status") == "stopped"
     except RuntimeError as exc:
-        if _is_silence(exc):
+        if is_silence(exc):
             raise
         return True  # Proxmox forgot this old task; the agent still checks its process
 
@@ -731,7 +827,7 @@ def resume_runs(session_factory: Callable[[], Session]) -> list[int]:
         runs = [
             run.id
             for run in db.scalars(select(ExternalBackupRun).where(ExternalBackupRun.status.in_(ACTIVE_RUN)))
-            if run_kind(run, db.get(ExternalDisk, run.disk_id)) == "backup"
+            if run_kind(run, db.get(ExternalDisk, run.disk_id)) in {"backup", "verify"}
         ]
     for run_id in runs:
         _spawn(execute_external_backup_run, run_id)

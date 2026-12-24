@@ -16,6 +16,7 @@ from app.schemas import (
 )
 from app.services.agent_registry import authenticate_callback, has_active_agent
 from app.services.direct_backup import copies_of
+from app.services.direct_contents import own_copies
 from app.services.engines import get_engine
 from app.services.external_backups import (
     append_external_backup_run_log,
@@ -30,6 +31,7 @@ from app.services.external_backups import (
     list_external_backup_runs,
     run_external_backup,
 )
+from app.services.planning_scheduler import group_filter_for
 
 router = APIRouter(prefix="/external-backups", tags=["external-backups"])
 public_callback_router = APIRouter(prefix="/external-backups", tags=["external-backups"])
@@ -53,6 +55,7 @@ def start_run(
         auto_eject_after_success=payload.auto_eject_after_success,
         verify_after_backup=payload.verify_after_backup,
         smart_override=payload.smart_override,
+        group_filter=group_filter_for(payload.vm_groups),
     )
     background_tasks.add_task(execute_external_backup_run, run.id)
     disk = db.get(ExternalDisk, run.disk_id)
@@ -112,8 +115,12 @@ def cleanup_temporary_objects() -> dict[str, object]:
 def get_run(run_id: int, db: DbSession) -> ExternalBackupRunRead:
     run = get_external_backup_run(db, run_id)
     read = ExternalBackupRunRead.model_validate(run)
-    machines = [DirectCopyRead.model_validate(copy.public()) for copy in copies_of(db, run.id)]
-    return read.model_copy(update={**_run_extras(run, db.get(ExternalDisk, run.disk_id)), "machines": machines or None})
+    disk = db.get(ExternalDisk, run.disk_id)
+    copies = copies_of(db, run.id)
+    if not copies and run.verify_only and run.finished_at is None and disk is not None:
+        copies = own_copies(db, disk)  # direct mode: what "Verify the disk" reads
+    machines = [DirectCopyRead.model_validate(copy.public()) for copy in copies]
+    return read.model_copy(update={**_run_extras(run, disk), "machines": machines or None})
 
 
 @router.get("/runs/{run_id}/log")
