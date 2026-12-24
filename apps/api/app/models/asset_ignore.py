@@ -1,6 +1,6 @@
 from datetime import datetime
 
-from sqlalchemy import Boolean, DateTime, String, Text, UniqueConstraint
+from sqlalchemy import Boolean, DateTime, Index, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base import Base
@@ -10,6 +10,7 @@ class AssetIgnore(Base):
     __tablename__ = "asset_ignores"
     __table_args__ = (
         UniqueConstraint("source", "node", "vmid", name="uq_asset_ignores_source_node_vmid"),
+        Index("ix_asset_ignores_source_node_vmid", "source", "node", "vmid", unique=True),
     )
 
     id: Mapped[int] = mapped_column(primary_key=True)

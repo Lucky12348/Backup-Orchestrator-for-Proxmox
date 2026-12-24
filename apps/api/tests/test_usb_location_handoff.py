@@ -5,7 +5,6 @@ from types import SimpleNamespace
 
 import pytest
 from pydantic import ValidationError
-from sqlalchemy import create_engine, inspect, text
 
 from app.models.external_disk import ExternalDisk
 from app.schemas.agent import AgentDiskReportCreate
@@ -176,49 +175,17 @@ def test_report_rejects_a_malformed_port():
         )
 
 
-def test_migration_adds_columns_on_an_upgraded_database(tmp_path):
-    from app.db.migrate import run_migrations
-
-    engine = create_engine(f"sqlite:///{tmp_path / 'u.sqlite'}")
-    with engine.begin() as connection:  # legacy table without the new columns
-        connection.execute(text("CREATE TABLE external_disks (id INTEGER PRIMARY KEY, serial_number VARCHAR(255))"))
-    run_migrations(engine)
-    columns = {column["name"] for column in inspect(engine).get_columns("external_disks")}
-    assert {"usb_location", "usb_location_seen_at"} <= columns
-    run_migrations(engine)  # idempotent
-    engine.dispose()
-
-
-def test_migration_on_a_fresh_database(tmp_path):
-    from app.db.base import Base
-    from app.db.init import legacy_tables
-    from app.db.migrate import run_migrations
-
-    engine = create_engine(f"sqlite:///{tmp_path / 'f.sqlite'}")
-    Base.metadata.create_all(engine, tables=legacy_tables())  # fresh install: columns already there
-    run_migrations(engine)
-    assert "usb_location" in {column["name"] for column in inspect(engine).get_columns("external_disks")}
-    engine.dispose()
-
-
-def test_ui_knows_every_handoff_message():
-    """apps/web/src/handoff.ts translates the run messages: same strings as the API."""
+def test_ui_knows_every_handoff_code():
+    """apps/web/src/handoff.ts lists the failure steps the Activity page translates."""
     import re
     from pathlib import Path
 
     from app.services import disk_handoff
 
     source = (Path(__file__).resolve().parents[2] / "web" / "src" / "handoff.ts").read_text(encoding="utf-8")
-    block = source.split("HANDOFF_MESSAGES", 1)[1]
-    ui_messages = dict(re.findall(r'"([^"]+)":\s*\n?\s*"([a-z_]+)"', block))
-    api_messages = {
-        disk_handoff.USB_DEVICE_NOT_FOUND_MESSAGE: disk_handoff.USB_DEVICE_NOT_FOUND,
-        "The disk's USB port is not in the Proxmox USB device list.": disk_handoff.USB_LOCATION_NOT_IN_PROXMOX,
-        "The disk is no longer plugged into the Proxmox host.": disk_handoff.DISK_NOT_PLUGGED,
-        disk_handoff.USB_DEVICE_AMBIGUOUS_MESSAGE: disk_handoff.USB_DEVICE_AMBIGUOUS,
+    assert set(re.findall(r'"([a-z_]+)"', source)) == {
+        disk_handoff.USB_DEVICE_NOT_FOUND,
+        disk_handoff.USB_LOCATION_NOT_IN_PROXMOX,
+        disk_handoff.DISK_NOT_PLUGGED,
+        disk_handoff.USB_DEVICE_AMBIGUOUS,
     }
-    assert ui_messages == api_messages
-    handoff_source = Path(disk_handoff.__file__).read_text(encoding="utf-8")
-    for message in api_messages:
-        if message not in (disk_handoff.USB_DEVICE_NOT_FOUND_MESSAGE, disk_handoff.USB_DEVICE_AMBIGUOUS_MESSAGE):
-            assert f'"{message}"' in handoff_source

@@ -1,9 +1,10 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import type { RunProgressData } from "../events";
 import { useEvents } from "../useEvents";
 import type { BackupLaunchOptions, DiskAlert } from "../api";
-import { makeNotice, noticeFromError, type Notice } from "../notices";
+import { isNetworkError, makeNotice, noticeFromError, type Notice } from "../notices";
+import { useReconnect } from "../useConnection";
 import { createRequestGuard } from "../requestGuard";
 
 import {
@@ -30,15 +31,12 @@ import {
   getUnplannedAssets,
   getVMs,
   getOverview,
-  prepareDisk,
   syncPBSInventory,
   syncProxmoxInventory,
   triggerAutoSync,
   runExternalBackup,
-  updateDisk,
   updateAssetIgnore,
   updateProxmoxBackupJobSelection,
-  updateVM,
 } from "../api";
 import type {
   AgentStatus,
@@ -150,7 +148,7 @@ async function fetchAppData(): Promise<AppDataState> {
 export function useAppData() {
   const [data, setData] = useState<AppDataState | null>(null);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<unknown>(null);
   // B26: no global banner any more, the shell shows these as toasts.
   const [notices, setNotices] = useState<Notice[]>([]);
   // A Set (not a single string) so that two independent mutations in flight at
@@ -189,6 +187,7 @@ export function useAppData() {
   }
 
   function notifyError(failure: unknown) {
+    if (isNetworkError(failure)) return; // the connection toast says it once (B60)
     setNotices((current) => [...current, noticeFromError(failure)]);
   }
 
@@ -200,7 +199,7 @@ export function useAppData() {
       const nextData = await fetchAppData();
       setData(nextData);
     } catch (loadError) {
-      setError(loadError instanceof Error ? loadError.message : "Unknown error");
+      setError(loadError);
     } finally {
       setLoading(false);
     }
@@ -218,6 +217,8 @@ export function useAppData() {
   useEffect(() => {
     void load();
   }, []);
+  // B60: PBO answers again, everything may have changed meanwhile.
+  useReconnect(() => void (data ? refresh() : load()));
 
   useEffect(() => {
     if (!data) {
@@ -331,56 +332,6 @@ export function useAppData() {
     return () => window.clearInterval(intervalId);
   }, [hasActiveExternalBackup, liveConnected]);
 
-  async function mutateVmCritical(vmId: number, critical: boolean) {
-    const key = `vm-${vmId}`;
-    startSaving(key);
-
-    try {
-      const updated = await updateVM(vmId, { critical });
-      setData((current) =>
-        current
-          ? {
-              ...current,
-              vms: current.vms.map((item) => (item.id === updated.id ? updated : item)),
-            }
-          : current,
-      );
-    } catch (mutationError) {
-      notifyError(mutationError);
-    } finally {
-      stopSaving(key);
-    }
-  }
-
-  async function mutateDisk(
-    diskId: number,
-    payload: Partial<
-      Pick<
-        ExternalDisk,
-        | "dedicated_backup_disk"
-        | "display_name"
-        | "preferred_root_path"
-        | "notes"
-        | "trusted"
-        | "usable_capacity_gb"
-        | "reserved_capacity_gb"
-        | "planning_notes"
-      >
-    >,
-  ) {
-    const key = `disk-${diskId}`;
-    startSaving(key);
-
-    try {
-      await updateDisk(diskId, payload);
-      await refresh();
-    } catch (mutationError) {
-      notifyError(mutationError);
-    } finally {
-      stopSaving(key);
-    }
-  }
-
   async function runProxmoxSync(successMessage: string) {
     setProxmoxSyncing(true);
 
@@ -441,32 +392,6 @@ export function useAppData() {
         stopSaving(key);
       }
     });
-  }
-
-  async function startDiskPreparation(
-    diskId: number,
-    payload: {
-      mode: "preserve_existing_data" | "dedicated_backup";
-      mount_base_path?: string | null;
-      confirm_destructive: boolean;
-    },
-    successMessage: string,
-  ) {
-    const key = `disk-prep-${diskId}`;
-    startSaving(key);
-
-    try {
-      const run = await prepareDisk(diskId, payload);
-      await refresh();
-      notify(`${successMessage}: ${run.mount_path ?? `disk ${diskId}`}`);
-      return run;
-    } catch (runError) {
-      notifyError(runError);
-    } finally {
-      stopSaving(key);
-    }
-
-    return null;
   }
 
   async function mutateAssetIgnore(vm: VirtualMachine, ignored: boolean, reason?: string | null) {
@@ -537,11 +462,6 @@ export function useAppData() {
     }
   }
 
-  const pbsInventoryByVmId = useMemo(
-    () => new Map(data?.pbsInventory.map((item) => [item.vm_id, item]) ?? []),
-    [data?.pbsInventory],
-  );
-
   return {
     data,
     loading,
@@ -550,20 +470,14 @@ export function useAppData() {
     isSaving,
     proxmoxSyncing,
     pbsSyncing,
-    pbsInventoryByVmId,
     load,
     refresh,
     dismissNotice: (id: number) => setNotices((current) => current.filter((notice) => notice.id !== id)),
-    notify,
-    notifyError,
-    mutateVmCritical,
     mutateAssetIgnore,
     mutateBackupJobSelection,
-    mutateDisk,
     runProxmoxSync,
     runPBSSync,
     startExternalBackup,
-    startDiskPreparation,
     ejectDisk,
     cleanupActivityRuns,
   };

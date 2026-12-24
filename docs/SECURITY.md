@@ -17,8 +17,15 @@ cookie (`pbo_session`): page scripts cannot read it, and cross-site writes do
 not carry it. Lax (not Strict) so that an API URL opened in a tab — typed, or
 followed from another app such as the Proxmox UI — is authenticated; Strict
 cookies are withheld on such navigations. The API has no state-changing GET,
-and cookie-authenticated POST/PUT/PATCH/DELETE that the browser labels
-`Sec-Fetch-Site: cross-site` are refused (403). Lifetime: `AUTH_TOKEN_EXPIRE_MINUTES` setting (max 180).
+and cookie-authenticated POST/PUT/PATCH/DELETE are only accepted when the
+browser labels them `Sec-Fetch-Site: same-origin` or `none`; `same-site` (another
+app on the same domain, which does receive a Lax cookie) and `cross-site` are
+refused (403). A request without that header is accepted: browsers omit it on
+plain `http://` (`AUTH_COOKIE_SECURE=false`), old browsers and scripts never send
+it, and `SameSite=Lax` still blocks cross-site writes there. So with plain HTTP,
+another app on the same host or domain is not blocked: use HTTPS. A reverse proxy
+needs no setting: page and API share its public address.
+Lifetime: `AUTH_TOKEN_EXPIRE_MINUTES` setting (max 180).
 
 ```env
 AUTH_SECRET_KEY=<random>     # signs sessions + derives the settings encryption key

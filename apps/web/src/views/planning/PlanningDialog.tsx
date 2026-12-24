@@ -6,9 +6,10 @@ import { Dialog, DialogContent, DialogDescription, DialogTitle } from "../../com
 import { cn } from "../../components/ui/utils";
 import type { Language, TranslationDictionary } from "../../i18n";
 import { ApiError } from "../../notices";
+import { openRunModal } from "../../runs/openRun";
 import type { ExternalDisk, ScheduledBackupEvent, VirtualMachine } from "../../types";
 import { useConfirm } from "../../ui/confirm";
-import { useToast } from "../../ui/toast";
+import { useErrorToast, useToast } from "../../ui/toast";
 import { formatBytes, formatGib } from "../../units";
 import { fill } from "../format";
 import { DiskAvatar } from "../disks/DiskBits";
@@ -52,6 +53,19 @@ function Question({ n, title, children }: { n: number; title: string; children: 
   );
 }
 
+/** A refused planning action. Its backup is running (B58): the toast opens the run. */
+export function usePlanningErrorToast(t: TranslationDictionary) {
+  const toastError = useErrorToast(t);
+  return (error: unknown) => {
+    const runId = error instanceof ApiError && error.code === "planning_run_active" ? Number(error.details?.run_id) : 0;
+    toastError(
+      error,
+      t.planningV2.errors,
+      runId ? { tone: "warning", inbox: false, action: { label: t.dashboardV2.follow, run: () => openRunModal(runId) } } : undefined,
+    );
+  };
+}
+
 export function PlanningDialog({
   state,
   onClose,
@@ -79,6 +93,7 @@ export function PlanningDialog({
 }) {
   const text = t.planningV2.form;
   const { toast } = useToast();
+  const toastError = usePlanningErrorToast(t);
   const confirm = useConfirm();
   const [form, setForm] = useState<PlanForm | null>(null);
   const [busy, setBusy] = useState(false);
@@ -152,8 +167,7 @@ export function PlanningDialog({
       toast({ tone: "success", title: t.planningV2.dialog.saved });
       await onSaved();
     } catch (error) {
-      const table = t.planningV2.errors as Record<string, string>;
-      toast({ tone: "danger", title: error instanceof ApiError && error.code && table[error.code] ? table[error.code] : error instanceof Error ? error.message : t.error });
+      toastError(error);
     } finally {
       setBusy(false);
     }
@@ -168,7 +182,7 @@ export function PlanningDialog({
       toast({ tone: "success", title: dialog.deleted });
       await onSaved();
     } catch (error) {
-      toast({ tone: "danger", title: error instanceof Error ? error.message : t.error });
+      toastError(error);
     }
   }
 

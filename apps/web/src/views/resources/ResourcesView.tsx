@@ -14,7 +14,7 @@ import { DOT_COLOR, StatusDot, type DotTone } from "../../ui/StatusDot";
 import type { Language, TranslationDictionary } from "../../i18n";
 import type { ExternalCopy, ProxmoxBackupJob, VirtualMachine } from "../../types";
 import { PageTitle } from "../../ui/PageTitle";
-import { useToast } from "../../ui/toast";
+import { useErrorToast, useToast } from "../../ui/toast";
 import { formatGib } from "../../units";
 import { fill, formatWhen } from "../format";
 import {
@@ -66,6 +66,7 @@ export function ResourcesView({ vms, jobs, language, t, onIgnore, onJobSelection
   const now = useNow(fixedNow);
   const text = t.resourcesV2;
   const { toast } = useToast();
+  const toastError = useErrorToast(t);
   const location = useLocation();
   const [filters, setFilters] = useState<ResourceFilters>({ query: new URLSearchParams(location.search).get("q") ?? "", type: "", protection: "", node: "" });
   // B55: the ⌘K palette opens a VM/CT as /assets?q=<name>.
@@ -100,7 +101,7 @@ export function ResourcesView({ vms, jobs, language, t, onIgnore, onJobSelection
       try {
         await task();
       } catch (error) {
-        toast({ tone: "danger", title: error instanceof Error ? error.message : t.error });
+        toastError(error);
       }
     };
     return [
@@ -166,7 +167,7 @@ export function ResourcesView({ vms, jobs, language, t, onIgnore, onJobSelection
       toast({ tone: "success", title: fill(text.done, { n: chosen.length }) });
       setSelected(new Set());
     } catch (error) {
-      toast({ tone: "danger", title: error instanceof Error ? error.message : t.error });
+      toastError(error);
     } finally {
       setBusy(false);
     }

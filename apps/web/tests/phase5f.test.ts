@@ -12,7 +12,6 @@ import { runKind } from "../src/views/disks/diskModel.ts";
 import {
   alertsFor,
   alertValues,
-  chartGeometry,
   DISK_COLORS,
   diskColor,
   diskKind,
@@ -78,18 +77,14 @@ test("dashboard 'To do' lists the disk guards with a link to the disk sheet", ()
   assert.deepEqual(items.map((item) => [item.kind, item.tone, item.href, item.alert?.code]), [["disk_alert", "err", "/disks/1", "usage_critical"]]);
 });
 
-test("usage series and chart geometry: one axis in percent", () => {
+test("usage series: one axis in percent", () => {
   const points = usageSeries([
     { at: "2026-11-02T00:00:00Z", used_gb: 900, total_gb: 1000 },
     { at: "2026-11-01T00:00:00Z", used_gb: 500, total_gb: 1000 },
     { at: "2026-11-03T00:00:00Z", used_gb: 10, total_gb: 0 },
   ]);
   assert.deepEqual(points.map((point) => point.percent), [50, 90]);
-  const geometry = chartGeometry(points, 100, 50);
-  assert.deepEqual(geometry.xs, [0, 100]);
-  assert.deepEqual(geometry.ys, [25, 5]);
-  assert.ok(geometry.area.endsWith("Z"));
-  assert.equal(nearestIndex(geometry.xs, 70), 1);
+  assert.equal(nearestIndex([0, 100], 70), 1);
   assert.deepEqual([usageLevel(79.9), usageLevel(80), usageLevel(95), usageLevel(null)], ["ok", "warning", "danger", "ok"]);
 });
 

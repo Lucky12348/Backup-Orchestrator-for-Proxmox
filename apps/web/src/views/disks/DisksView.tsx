@@ -18,13 +18,12 @@ import { cn } from "../../components/ui/utils";
 import { StatusDot } from "../../ui/StatusDot";
 import type { Language, TranslationDictionary } from "../../i18n";
 import { focusedDiskId } from "../../liveDisks";
-import { ApiError } from "../../notices";
 import { readinessTitle } from "../../readiness";
 import { openRunModal } from "../../runs/openRun";
 import type { ExternalBackupRun, ExternalDisk } from "../../types";
 import { useConfirm } from "../../ui/confirm";
 import { PageTitle } from "../../ui/PageTitle";
-import { useToast } from "../../ui/toast";
+import { useErrorToast, useToast } from "../../ui/toast";
 import { usageParts } from "../../units";
 import { runPercent } from "../../runs/runModel";
 import { fill, formatSize, formatWhen } from "../format";
@@ -93,15 +92,10 @@ function initialTab(search: string): DiskTab {
   return DISK_TABS.includes(value as DiskTab) ? (value as DiskTab) : "all";
 }
 
-function errorText(error: unknown, t: TranslationDictionary): string {
-  const errors = t.disksV2.errors as Record<string, string>;
-  if (error instanceof ApiError && error.code && errors[error.code]) return errors[error.code];
-  return error instanceof Error ? error.message : t.error;
-}
-
 export function DisksView({ disks, runs, language, t, onBackup, onEject, isStarting, isEjecting, onChanged, datastoreHealth, alerts }: DisksViewProps) {
   const text = t.disksV2;
   const { toast } = useToast();
+  const toastError = useErrorToast(t);
   const search = useLocation().search;
   const [tab, setTab] = useState<DiskTab>(() => initialTab(search));
   const [query, setQuery] = useState("");
@@ -129,7 +123,7 @@ export function DisksView({ disks, runs, language, t, onBackup, onEject, isStart
       await rescanDisks();
       toast({ tone: "success", title: text.rescanDone });
     } catch (error) {
-      toast({ tone: "danger", title: errorText(error, t) });
+      toastError(error, t.disksV2.errors);
     } finally {
       setRescanning(false);
     }
@@ -625,6 +619,7 @@ export function DiskDetail({
 /** B49: "Reactivate" on an ejected disk (the host agent re-enumerates its USB device). */
 function ReactivateButton({ disk, t, onChanged }: { disk: ExternalDisk; t: TranslationDictionary; onChanged: () => Promise<void> | void }) {
   const { toast } = useToast();
+  const toastError = useErrorToast(t);
   const [busy, setBusy] = useState(false);
   async function run() {
     setBusy(true);
@@ -633,7 +628,7 @@ function ReactivateButton({ disk, t, onChanged }: { disk: ExternalDisk; t: Trans
       toast({ tone: "success", title: fill(t.disksV2.action.reactivated, { name: disk.display_name }) });
       await onChanged();
     } catch (error) {
-      toast({ tone: "danger", title: errorText(error, t) });
+      toastError(error, t.disksV2.errors);
     } finally {
       setBusy(false);
     }
@@ -666,6 +661,7 @@ function ApproveAnyway({
 }) {
   const text = t.disksV2.approval;
   const { toast } = useToast();
+  const toastError = useErrorToast(t);
   const [typed, setTyped] = useState("");
   const [busy, setBusy] = useState(false);
   const ok = nameConfirmed(disk, typed);
@@ -677,7 +673,7 @@ function ApproveAnyway({
       toast({ tone: "success", title: fill(text.anywayApproved, { name: disk.display_name }) });
       await onChanged();
     } catch (error) {
-      toast({ tone: "danger", title: errorText(error, t) });
+      toastError(error, t.disksV2.errors);
     } finally {
       setBusy(false);
     }
@@ -723,6 +719,7 @@ function DecisionButton({
   confirmFirst?: { title: string; description: string };
 }) {
   const { toast } = useToast();
+  const toastError = useErrorToast(t);
   const confirm = useConfirm();
   const [busy, setBusy] = useState(false);
   async function run() {
@@ -733,7 +730,7 @@ function DecisionButton({
       toast({ tone: "success", title: fill(toastText, { name: disk.display_name }) });
       await onChanged();
     } catch (error) {
-      toast({ tone: "danger", title: errorText(error, t) });
+      toastError(error, t.disksV2.errors);
     } finally {
       setBusy(false);
     }
@@ -758,6 +755,7 @@ export function ApprovalFlow({
 }) {
   const text = t.disksV2.approval;
   const { toast } = useToast();
+  const toastError = useErrorToast(t);
   const [typed, setTyped] = useState("");
   const [busy, setBusy] = useState(false);
   const warning = dataWarning(disk);
@@ -771,7 +769,7 @@ export function ApprovalFlow({
       toast({ tone: "success", title: fill(text.approved, { name: disk.display_name }) });
       await onChanged();
     } catch (error) {
-      toast({ tone: "danger", title: errorText(error, t) });
+      toastError(error, t.disksV2.errors);
     } finally {
       setBusy(false);
     }

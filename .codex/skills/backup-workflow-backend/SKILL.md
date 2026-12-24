@@ -19,19 +19,19 @@ Understand the backend shape before editing:
 - Services in `apps/api/app/services/` hold most orchestration logic.
 - Models in `apps/api/app/models/` define persisted state.
 - Schemas in `apps/api/app/schemas/` define request and response contracts.
-- The app creates tables, applies Alembic migrations (users, app_settings, agents, agent_pairing_codes, setup_progress), imports a legacy .env once and seeds demo data only with `DEV_SEED=true`, all from `apps/api/app/main.py`.
+- The app applies the Alembic migrations (every table, baseline `0000`), imports a legacy .env once and seeds demo data only with `DEV_SEED=true`, all from `apps/api/app/main.py`.
 
 Follow the main execution chain for external backup work:
 
-1. Start at `apps/api/app/api/routes/external_backups.py`, `disks.py`, `agent.py`, or `maintenance.py`.
-2. Trace into `apps/api/app/services/external_backup_execution.py`, `external_backups.py`, `disk_handoff.py`, `disk_preparation_agent.py`, `host_agent.py`, and `external_backup_agent.py`.
+1. Start at `apps/api/app/api/routes/external_backups.py`, `disks.py`, or `agent.py`.
+2. Trace into `apps/api/app/services/external_backup_execution.py`, `external_backups.py`, `disk_handoff.py`, `host_agent.py`, and `external_backup_agent.py`.
 3. Verify which calls go to the Proxmox host agent and which go to the PBS agent.
 4. Confirm the persisted side effects in the relevant models before changing behavior.
 
 Treat these areas as sensitive:
 
 - `external_backup*`: removable-media orchestration, progress callbacks, cleanup, run status.
-- `disk_*`, `disks.py`, `disk_handoff.py`, `disk_preparation_agent.py`: destructive or hardware-adjacent workflows.
+- `disk_*`, `disks.py`, `disk_handoff.py`: destructive or hardware-adjacent workflows.
 - `planning*`: scheduler behavior, reminders, planning assumptions.
 - `notifications*`: one Apprise engine (catalog, channels, queue, inbox); messages only from catalog terms, in the admin language (B55).
 - `run_control.py` / `external_backups.py`: a cancel is honoured at safe points only (PBS waits marked cancellable, checkpoints), then the disk is released (B56).

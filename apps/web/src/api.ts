@@ -1,18 +1,14 @@
 import type {
-  ActivityEvent,
   AgentStatus,
   AssetIgnore,
   AutoSyncResult,
   BackupRun,
-  DiskHandoffStatus,
-  DiskPreparationRun,
   DiskPlanningSummary,
   ExternalBackupPreview,
   ExternalBackupRun,
   ExternalDisk,
   ScheduledBackupEvent,
   ScheduledBackupEventPayload,
-  ScheduledBackupCalendarOccurrence,
   ScheduledBackupRun,
   Overview,
   PBSInventoryItem,
@@ -24,14 +20,14 @@ import type {
   ProxmoxSyncSummary,
   PlanningOverview,
   SystemVersion,
-  SystemTime,
   UnplannedAsset,
   VirtualMachine,
   DiskColor,
   DiskRetention,
 } from "./types";
 
-import { ApiError } from "./notices";
+import { connectionLost, isGatewayError } from "./connection";
+import { ApiError, NETWORK_ERROR, SESSION_EXPIRED } from "./notices";
 
 const API_BASE_PATH = "/api/v1";
 
@@ -43,34 +39,51 @@ export function updateAccountLanguage(language: "en" | "fr") {
   return request<{ username: string; language: string | null }>("/auth/me/preferences", { method: "PUT", body: JSON.stringify({ language }) });
 }
 
+function networkError(): ApiError {
+  connectionLost();
+  return new ApiError("PBO does not answer.", 0, NETWORK_ERROR);
+}
+
+/** fetch(), with the two failures every request shares turned into coded errors:
+ *  no answer (B60) and session expired (App goes back to the login page). */
+async function send(path: string, init: RequestInit): Promise<Response> {
+  let response: Response;
+  try {
+    // The session is an HttpOnly cookie sent automatically on same-origin requests.
+    response = await fetch(`${API_BASE_PATH}${path}`, { ...init, credentials: "same-origin" });
+  } catch {
+    throw networkError();
+  }
+  // The API's own 502-504 are JSON; a reverse proxy's are not.
+  if (isGatewayError(response.status) && !response.headers.get("content-type")?.includes("json")) throw networkError();
+  if (response.status === 401) {
+    window.dispatchEvent(new CustomEvent(AUTH_EXPIRED_EVENT));
+    throw new ApiError("Session expired. Please log in again.", 401, SESSION_EXPIRED);
+  }
+  return response;
+}
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const headers: Record<string, string> = {
     "Content-Type": "application/json",
     ...(init?.headers as Record<string, string> ?? {}),
   };
 
-  // The session is an HttpOnly cookie sent automatically on same-origin requests.
-  const response = await fetch(`${API_BASE_PATH}${path}`, {
-    ...init,
-    credentials: "same-origin",
-    headers,
-  });
-
-  // Session expired — dispatch event so App can redirect to login
-  if (response.status === 401) {
-    window.dispatchEvent(new CustomEvent(AUTH_EXPIRED_EVENT));
-    throw new Error("Session expired. Please log in again.");
-  }
+  const response = await send(path, { ...init, headers });
 
   if (!response.ok) {
     const body = await response.text();
     let parsedDetail: string | undefined;
     let code: string | undefined;
+    let details: Record<string, unknown> | undefined;
     try {
       const parsed = JSON.parse(body) as {
         detail?: string | { message?: string; code?: string } | { loc?: (string | number)[]; msg?: string }[];
       };
-      if (parsed.detail && typeof parsed.detail === "object" && !Array.isArray(parsed.detail)) code = parsed.detail.code;
+      if (parsed.detail && typeof parsed.detail === "object" && !Array.isArray(parsed.detail)) {
+        code = parsed.detail.code;
+        details = parsed.detail as Record<string, unknown>;
+      }
       if (Array.isArray(parsed.detail)) {
         // FastAPI request-validation errors: render "field.path: message" lines.
         parsedDetail = parsed.detail
@@ -82,7 +95,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     } catch {
       parsedDetail = undefined;
     }
-    throw new ApiError(parsedDetail || body || `Request failed with status ${response.status}`, response.status, code);
+    throw new ApiError(parsedDetail || body || `Request failed with status ${response.status}`, response.status, code, details);
   }
 
   if (response.status === 204) {
@@ -107,20 +120,6 @@ export function getVMs() {
   return request<VirtualMachine[]>("/vms");
 }
 
-export function updateVM(
-  id: number,
-  payload: Partial<Pick<VirtualMachine, "critical" | "enabled" | "size_gb">>,
-) {
-  return request<VirtualMachine>(`/vms/${id}`, {
-    method: "PATCH",
-    body: JSON.stringify(payload),
-  });
-}
-
-export function getAssetIgnores() {
-  return request<AssetIgnore[]>("/assets/ignore");
-}
-
 export function updateAssetIgnore(
   source: string,
   node: string,
@@ -136,34 +135,8 @@ export function updateAssetIgnore(
   );
 }
 
-export function getDisks() {
-  return request<ExternalDisk[]>("/disks");
-}
-
 export function getPreferredDisks() {
   return request<ExternalDisk[]>("/disks/preferred");
-}
-
-export function updateDisk(
-  id: number,
-  payload: Partial<
-    Pick<
-      ExternalDisk,
-      | "dedicated_backup_disk"
-      | "preferred_root_path"
-      | "notes"
-      | "display_name"
-      | "trusted"
-      | "usable_capacity_gb"
-      | "reserved_capacity_gb"
-      | "planning_notes"
-    >
-  >,
-) {
-  return request<ExternalDisk>(`/disks/${id}`, {
-    method: "PATCH",
-    body: JSON.stringify(payload),
-  });
 }
 
 export function getBackupRuns() {
@@ -254,11 +227,6 @@ export function getPlanningOverview() {
 
 export function getScheduledBackupEvents() {
   return request<ScheduledBackupEvent[]>("/planning/events");
-}
-
-export function getScheduledBackupCalendar(start: string, end: string) {
-  const params = new URLSearchParams({ start, end });
-  return request<ScheduledBackupCalendarOccurrence[]>(`/planning/calendar?${params.toString()}`);
 }
 
 export function createScheduledBackupEvent(payload: ScheduledBackupEventPayload) {
@@ -377,10 +345,6 @@ export function cleanupExternalBackupRuns(keepLast = 10) {
   );
 }
 
-export function deleteExternalBackupRun(runId: number) {
-  return request<void>(`/external-backups/runs/${runId}`, { method: "DELETE" });
-}
-
 export function cleanupBackupRuns(keepLast = 10) {
   return request<{ deleted: number; keep_last: number }>(
     `/backup-runs/cleanup?keep_last=${keepLast}`,
@@ -388,51 +352,8 @@ export function cleanupBackupRuns(keepLast = 10) {
   );
 }
 
-export function prepareDisk(
-  diskId: number,
-  payload: {
-    mode: "preserve_existing_data" | "dedicated_backup";
-    mount_base_path?: string | null;
-    confirm_destructive: boolean;
-  },
-) {
-  return request<DiskPreparationRun>(`/disks/${diskId}/prepare`, {
-    method: "POST",
-    body: JSON.stringify(payload),
-  });
-}
-
-export function handoffDiskToPBS(diskId: number) {
-  return request<DiskHandoffStatus>(`/disks/${diskId}/handoff-to-pbs`, {
-    method: "POST",
-    body: JSON.stringify({ confirmation: true }),
-  });
-}
-
-export function detachDiskFromPBS(diskId: number) {
-  return request<DiskHandoffStatus>(`/disks/${diskId}/handoff-to-pbs`, {
-    method: "DELETE",
-  });
-}
-
 export function ejectExternalDisk(diskId: number) {
   return request<ExternalDisk>(`/disks/${diskId}/eject`, { method: "POST" });
-}
-
-export function getDiskPBSVisibility(diskId: number) {
-  return request<DiskHandoffStatus>(`/disks/${diskId}/pbs-visibility`);
-}
-
-export function getDiskPreparationRuns(diskId: number) {
-  return request<DiskPreparationRun[]>(`/disks/${diskId}/preparation-runs`);
-}
-
-export function getDiskPreparationRun(runId: number) {
-  return request<DiskPreparationRun>(`/disks/preparation-runs/${runId}`);
-}
-
-export function getSystemTime() {
-  return request<SystemTime>("/system/time");
 }
 
 export function getSystemVersion() {
@@ -441,21 +362,6 @@ export function getSystemVersion() {
 
 export function triggerAutoSync() {
   return request<AutoSyncResult>("/system/auto-sync", { method: "POST" });
-}
-
-
-
-
-
-
-
-
-
-
-
-
-export function getActivityEvents(limit = 100) {
-  return request<ActivityEvent[]>(`/activity-events?limit=${limit}`);
 }
 
 // --- Agents (one-line install) ----------------------------------------------------
@@ -557,10 +463,6 @@ export interface ExternalBackupReadiness {
 
 export function getExternalBackupReadiness(diskId: number) {
   return request<ExternalBackupReadiness>(`/external-backups/readiness/${diskId}`);
-}
-
-export function createAgentPairing() {
-  return request<AgentPairing>("/agents/pairing", { method: "POST" });
 }
 
 export function getRegisteredAgents() {
@@ -709,10 +611,6 @@ export function getDatastoreHealth() {
   return request<DatastoreHealth>("/datastores/health");
 }
 
-export function checkDatastoreHealth() {
-  return request<DatastoreHealth>("/datastores/health/check", { method: "POST" });
-}
-
 export function chooseSourceDatastore(name: string) {
   return request<DatastoreHealth>("/datastores/source", { method: "PUT", body: JSON.stringify({ name }) });
 }
@@ -791,11 +689,7 @@ export async function uploadDiskPhoto(diskId: number, file: File): Promise<Exter
   // multipart: no JSON Content-Type (the browser sets the boundary).
   const body = new FormData();
   body.append("file", file);
-  const response = await fetch(`${API_BASE_PATH}/disks/${diskId}/photo`, { method: "PUT", body, credentials: "same-origin" });
-  if (response.status === 401) {
-    window.dispatchEvent(new CustomEvent(AUTH_EXPIRED_EVENT));
-    throw new Error("Session expired. Please log in again.");
-  }
+  const response = await send(`/disks/${diskId}/photo`, { method: "PUT", body });
   if (!response.ok) {
     let code: string | undefined;
     let message = `Request failed with status ${response.status}`;

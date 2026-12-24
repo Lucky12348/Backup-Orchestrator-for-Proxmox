@@ -1,7 +1,7 @@
 """Create users and app_settings tables.
 
 Revision ID: 0001_users_app_settings
-Revises:
+Revises: 0000_legacy_baseline
 Create Date: 2026-11-15
 """
 
@@ -9,7 +9,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision = "0001_users_app_settings"
-down_revision = None
+down_revision = "0000_legacy_baseline"
 branch_labels = None
 depends_on = None
 

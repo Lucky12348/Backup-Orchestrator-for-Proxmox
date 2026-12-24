@@ -1,7 +1,6 @@
 from app.schemas.agent import AgentHeartbeatRead, AgentStatusRead
 from app.schemas.asset_ignore import AssetIgnoreRead, AssetIgnoreUpdate
 from app.schemas.backup_run import BackupRunRead
-from app.schemas.disk_preparation import DiskPreparationRequest, DiskPreparationRunRead
 from app.schemas.disk_handoff import DiskHandoffRequest, DiskHandoffStatusRead
 from app.schemas.external_disk import ExternalDiskRead, ExternalDiskUpdate
 from app.schemas.external_backup import (
@@ -25,7 +24,6 @@ from app.schemas.planning import (
     ScheduledBackupEventCreate,
     ScheduledBackupEventRead,
     ScheduledBackupEventUpdate,
-    ScheduledBackupCalendarOccurrenceRead,
     ScheduledBackupRunRead,
     UnplannedAssetRead,
 )
@@ -37,8 +35,6 @@ __all__ = [
     "AssetIgnoreRead",
     "AssetIgnoreUpdate",
     "BackupRunRead",
-    "DiskPreparationRequest",
-    "DiskPreparationRunRead",
     "DiskHandoffRequest",
     "DiskHandoffStatusRead",
     "ExternalBackupRunRead",
@@ -54,12 +50,12 @@ __all__ = [
     "ScheduledBackupEventCreate",
     "ScheduledBackupEventRead",
     "ScheduledBackupEventUpdate",
-    "ScheduledBackupCalendarOccurrenceRead",
     "ScheduledBackupRunRead",
     "ProxmoxStatusRead",
     "ProxmoxSyncRead",
     "ProxmoxBackupJobRead",
     "ProxmoxBackupJobSelectionUpdate",
+    "ProxmoxBackupJobUpsert",
     "DiskPlanningRead",
     "UnplannedAssetRead",
     "OverviewRead",

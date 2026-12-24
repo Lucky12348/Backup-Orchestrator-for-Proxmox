@@ -10,27 +10,16 @@ from sqlalchemy import engine_from_config, pool
 
 from app.core.config import get_env_settings
 from app.db.base import Base
-from app.db.migrate import ALEMBIC_MANAGED_TABLES
 import app.models  # noqa: F401  (register every model on Base.metadata)
 
 config = context.config
 target_metadata = Base.metadata
 
 
-def include_object(obj, name, type_, reflected, compare_to):  # noqa: ANN001
-    # Autogenerate must only consider Alembic-owned tables; legacy tables are
-    # still created by app.db.init.create_tables().
-    if type_ == "table":
-        return name in ALEMBIC_MANAGED_TABLES
-    table = getattr(obj, "table", None)
-    return table is None or table.name in ALEMBIC_MANAGED_TABLES
-
-
 def _configure(connection) -> None:  # noqa: ANN001
     context.configure(
         connection=connection,
         target_metadata=target_metadata,
-        include_object=include_object,
         render_as_batch=connection.dialect.name == "sqlite",
     )
 
@@ -39,7 +28,6 @@ def run_migrations_offline() -> None:
     context.configure(
         url=config.get_main_option("sqlalchemy.url") or get_env_settings().database_url,
         target_metadata=target_metadata,
-        include_object=include_object,
         literal_binds=True,
     )
     with context.begin_transaction():

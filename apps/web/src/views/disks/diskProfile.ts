@@ -90,18 +90,6 @@ export function usageSeries(samples: readonly UsageSampleLike[] | null | undefin
     .sort((a, b) => a.time - b.time);
 }
 
-/** SVG geometry of the usage chart: x by time, y by percent (0–100, one axis). */
-export function chartGeometry(points: readonly UsagePoint[], width: number, height: number) {
-  if (points.length === 0) return { line: "", area: "", xs: [] as number[], ys: [] as number[] };
-  const first = points[0].time;
-  const span = Math.max(1, points[points.length - 1].time - first);
-  const xs = points.map((point) => (points.length === 1 ? width : (width * (point.time - first)) / span));
-  const ys = points.map((point) => height - (height * point.percent) / 100);
-  const line = xs.map((x, index) => `${index ? "L" : "M"}${x.toFixed(1)},${ys[index].toFixed(1)}`).join(" ");
-  const area = `${line} L${xs[xs.length - 1].toFixed(1)},${height} L${xs[0].toFixed(1)},${height} Z`;
-  return { line, area, xs, ys };
-}
-
 export function nearestIndex(xs: readonly number[], x: number): number {
   let best = 0;
   xs.forEach((value, index) => {

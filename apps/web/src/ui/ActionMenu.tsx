@@ -1,7 +1,6 @@
 import {
   createContext,
   useCallback,
-  useContext,
   useEffect,
   useLayoutEffect,
   useRef,
@@ -273,9 +272,4 @@ export function ActionMenuButton({ actions, label, className }: { actions: MenuA
       {menu.panel}
     </>
   );
-}
-
-/** For a child of an ActionMenuArea that wants to open the same menu. */
-export function useAreaMenu() {
-  return useContext(MenuContext);
 }

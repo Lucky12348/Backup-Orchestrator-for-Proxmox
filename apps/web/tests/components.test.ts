@@ -34,8 +34,6 @@ before(async () => {
         'export { NotificationsView } from "./src/views/notifications/NotificationsView";',
         'export { PageTitle } from "./src/ui/PageTitle";',
         'export { wantsIdentityPanel } from "./src/views/disks/DiskSheetView";',
-        'export { PageHeader } from "./src/components/PageHeader";',
-        'export { EmptyState } from "./src/components/EmptyState";',
         'export { ConfirmModal } from "./src/components/ConfirmModal";',
         'export { DiskCard, DiskDetail, ApprovalFlow, StatusPill } from "./src/views/disks/DisksView";',
         'export { diskMenuKeys } from "./src/views/disks/diskMenu";',
@@ -65,6 +63,7 @@ before(async () => {
         'export { DiskSheetView } from "./src/views/disks/DiskSheetView";',
         'export { DiskTag, DiskDirectoryProvider } from "./src/views/disks/DiskTag";',
         'export { ActionMenuArea, ActionMenuButton } from "./src/ui/ActionMenu";',
+        'export { deleteScheduledBackupEvent, getOverview } from "./src/api";',
         'export { Routes, Route } from "react-router-dom";',
       ].join("\n"),
       resolveDir: WEB,
@@ -145,18 +144,6 @@ test("LogLines: real journal, translated PBO lines, PBS lines tagged, no progres
   assert.ok(markup.includes("[ct/101]: re-sync snapshot"));
   assert.ok(!markup.includes("percentage done"));
   assert.equal((markup.match(/TASK OK/g) ?? []).length, 1);
-});
-
-test("PageHeader: no subtitle, the help in a tooltip on the title", () => {
-  const markup = html(createElement(ui.PageHeader, { title: "Disques", description: "Les disques de rotation." }));
-  assert.ok(markup.includes("<h1"));
-  assert.ok(markup.includes('role="tooltip"'));
-  assert.ok(markup.includes("Les disques de rotation."));
-  assert.ok(!markup.includes("page-description"));
-});
-
-test("EmptyState", () => {
-  assert.ok(html(createElement(ui.EmptyState, { title: "Aucun disque", description: "Branchez-en un." })).includes("Aucun disque"));
 });
 
 test("ConfirmModal (shadcn AlertDialog) renders nothing while closed", () => {
@@ -337,6 +324,48 @@ test("DashboardView: at risk", () => {
   assert.ok(markup.includes("3 of your 10 VMs"));
   assert.ok(markup.includes('data-todo="agent_offline"'));
   assert.ok(markup.includes("No rotation planned") && markup.includes("Check the integrations"));
+});
+
+test("B59: the dashboard says a cancelled last run is cancelled, not failed", () => {
+  const dashboard = (current_step: string) =>
+    html(
+      inApp(
+        createElement(ui.DashboardView, {
+          overview: { total_vms: 1, protected_vms: 1, ignored_vms: 0, coverage_percent: 100, connected_disks: 1, latest_backup_status: null, recent_backup_runs: [] },
+          disks: [baseDisk],
+          runs: [{ id: 5, disk_id: 1, disk_name: "WD 4 To", status: "failed", started_at: "2026-11-16T09:00:00Z", finished_at: "2026-11-16T10:00:00Z", current_step, progress_percent: 40 }],
+          events: [],
+          scheduledRuns: [],
+          agentStatus: { status: "connected" },
+          agentConfigured: true,
+          pveConnected: true,
+          pbsConnected: true,
+          language: "fr",
+          t: translations.fr,
+          now: new Date("2026-11-16T12:00:00Z"),
+        }),
+      ),
+    );
+  const cancelled = dashboard("cancelled");
+  assert.ok(cancelled.includes("Dernière exécution annulée") && !cancelled.includes("Dernière exécution en échec"));
+  assert.ok(!cancelled.includes('data-todo="recent_failure"'));
+  const failed = dashboard("sync");
+  assert.ok(failed.includes("Dernière exécution en échec") && failed.includes('data-todo="recent_failure"'));
+});
+
+test("B58/B60: api errors carry a code; a 409 keeps the run to follow", async (context) => {
+  const answers = [
+    new Response(JSON.stringify({ detail: { code: "planning_run_active", message: "running", run_id: 12 } }), { status: 409 }),
+    new TypeError("NetworkError when attempting to fetch resource."),
+  ];
+  context.mock.timers.enable({ apis: ["setTimeout"] }); // no real probe left behind
+  context.mock.method(globalThis, "fetch", async () => {
+    const answer = answers.shift();
+    if (answer instanceof Response) return answer;
+    throw answer;
+  });
+  await assert.rejects(ui.deleteScheduledBackupEvent(1), (error: { code?: string; details?: { run_id?: number } }) => error.code === "planning_run_active" && error.details?.run_id === 12);
+  await assert.rejects(ui.getOverview(), (error: { code?: string; message: string }) => error.code === "network" && !error.message.includes("NetworkError"));
 });
 
 // --- Phase 6: planning calendar, activity list, user menu ------------------------------

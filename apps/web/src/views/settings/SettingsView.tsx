@@ -8,10 +8,11 @@ import { cn } from "../../components/ui/utils";
 import type { Language, TranslationDictionary } from "../../i18n";
 import { SUPPORTED_LANGUAGES, supportedTimeZones, type UiLanguage } from "../../language";
 import { ACCENT_SWATCH, ACCENTS, HOME_PAGES, prefsFromValues } from "../../ui/appearance";
+import { useReconnect } from "../../useConnection";
 import { useAppearance } from "../../ui/AppearanceProvider";
 import { PageTitle } from "../../ui/PageTitle";
 import { StatusDot } from "../../ui/StatusDot";
-import { useToast } from "../../ui/toast";
+import { useErrorToast, useToast } from "../../ui/toast";
 import { fill } from "../format";
 import {
   HISTORY_DAYS,
@@ -132,6 +133,7 @@ function Choice<T extends string>({ value, options, labels, onChange, name }: { 
 export function SettingsView({ language, t }: { language: Language; t: TranslationDictionary }) {
   const text = t.settingsV2;
   const { toast } = useToast();
+  const toastError = useErrorToast(t);
   const auth = useAuth();
   const appearance = useAppearance();
   const [saved, setSaved] = useState<Values | null>(null);
@@ -151,10 +153,15 @@ export function SettingsView({ language, t }: { language: Language; t: Translati
   }
 
   useEffect(() => {
-    load().catch((error) => toast({ tone: "danger", title: error instanceof Error ? error.message : t.error }));
+    load().catch((error) => toastError(error));
     getAbout().then(setAbout, () => setAbout(null));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // Never over an edit in progress: only what could not be loaded.
+  useReconnect(() => {
+    if (!saved) void load().catch(toastError);
+  });
 
   // "X runs would be deleted" for the values being edited.
   const policy = JSON.stringify(retentionPolicy(draft));
@@ -187,7 +194,7 @@ export function SettingsView({ language, t }: { language: Language; t: Translati
       await load();
       toast({ tone: "success", title: fill(text.sectionSaved, { section: text.sections[section] }) });
     } catch (error) {
-      toast({ tone: "danger", title: error instanceof Error ? error.message : t.error });
+      toastError(error);
     } finally {
       setBusy(null);
     }

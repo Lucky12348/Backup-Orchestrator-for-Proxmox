@@ -118,13 +118,21 @@ UNSAFE_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
 
 
 def require_same_origin(request: Request) -> None:
-    """Defense in depth for cookie-authenticated writes: refuse what the browser
-    itself labels cross-site (Sec-Fetch-Site). Origin is not compared with
-    Host on purpose: a reverse proxy may rewrite Host."""
+    """Defense in depth for cookie-authenticated writes: only what the browser
+    labels `same-origin` (the UI) or `none` (typed by the user) goes through.
+    `same-site` is refused too: SameSite=Lax sends the cookie to every host and
+    port of the same domain, so another app next to PBO could write.
+
+    Without the header the request is accepted: browsers leave it out on plain
+    http:// (AUTH_COOKIE_SECURE=false), old ones and scripts (curl) never send
+    it. SameSite=Lax still blocks cross-site writes there. The page and the API
+    share the public address, so a reverse proxy changes nothing; Origin is not
+    compared with Host because a proxy may rewrite Host."""
     if request.method not in UNSAFE_METHODS or SESSION_COOKIE_NAME not in request.cookies:
         return
-    if request.headers.get("sec-fetch-site", "").lower() == "cross-site":
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Cross-site request refused.")
+    site = request.headers.get("sec-fetch-site", "").strip().lower()
+    if site and site not in {"same-origin", "none"}:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Request from another site refused.")
 
 
 def start_session(response: Response, username: str, *, language: str | None = None) -> SessionInfo:

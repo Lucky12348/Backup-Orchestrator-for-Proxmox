@@ -2,9 +2,8 @@ import { Download, Eye, RotateCcw, Square } from "lucide-react";
 
 import { getRunJournal, repairDisk, startDiskVerify } from "../api";
 import type { Language, TranslationDictionary } from "../i18n";
-import { ApiError } from "../notices";
 import type { MenuAction } from "../ui/ActionMenu";
-import { useToast } from "../ui/toast";
+import { useErrorToast } from "../ui/toast";
 import { useCommands } from "../views/commands";
 import { useDiskDirectory } from "../views/disks/DiskTag";
 import { runKind } from "../views/disks/diskModel";
@@ -44,7 +43,7 @@ export async function downloadRunJournal(runId: number, t: TranslationDictionary
 export function useRunMenu(run: RunRef | undefined, t: TranslationDictionary, language: Language): MenuAction[] {
   const commands = useCommands();
   const disks = useDiskDirectory();
-  const { toast } = useToast();
+  const toastError = useErrorToast(t);
   const { cancel } = useCancelRun(t, () => void commands.refresh());
   if (!run) return [];
   const text = t.menu.run;
@@ -52,9 +51,7 @@ export function useRunMenu(run: RunRef | undefined, t: TranslationDictionary, la
   const kind = runKind(run as Parameters<typeof runKind>[0]);
   const active = run.status === "pending" || run.status === "running";
   const fail = (error: unknown) => {
-    const code = error instanceof ApiError ? error.code : undefined;
-    const tables: Record<string, string> = Object.assign({}, t.readiness, t.disksV2.errors);
-    toast({ tone: "danger", title: (code && tables[code]) || (error instanceof Error ? error.message : t.error), diskId: run.disk_id });
+    toastError(error, { ...t.readiness, ...t.disksV2.errors }, { diskId: run.disk_id });
   };
   const relaunch = async () => {
     try {

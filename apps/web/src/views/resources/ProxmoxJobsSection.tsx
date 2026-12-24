@@ -10,7 +10,7 @@ import { CloseButton } from "../../ui/CloseButton";
 import type { Language, TranslationDictionary } from "../../i18n";
 import type { ProxmoxBackupJob, VirtualMachine } from "../../types";
 import { useConfirm } from "../../ui/confirm";
-import { useToast } from "../../ui/toast";
+import { useErrorToast, useToast } from "../../ui/toast";
 import { fill } from "../format";
 import {
   DAY_CODES,
@@ -45,6 +45,7 @@ export function ProxmoxJobsSection({
 }) {
   const text = t.jobsV2;
   const { toast } = useToast();
+  const toastError = useErrorToast(t);
   const confirm = useConfirm();
   const [editing, setEditing] = useState<Editing | null>(null);
   const names = useMemo(() => new Map(vms.map((vm) => [vmid(vm), vm.name])), [vms]);
@@ -57,7 +58,7 @@ export function ProxmoxJobsSection({
       toast({ tone: "success", title: fill(text.deleted, { job: label }) });
       await onChanged();
     } catch (error) {
-      toast({ tone: "danger", title: error instanceof Error ? error.message : t.error });
+      toastError(error);
     }
   }
 
@@ -77,9 +78,8 @@ export function ProxmoxJobsSection({
         return;
       }
     } catch (error) {
-      const code = error instanceof ApiError ? error.code : undefined;
-      const known = code ? (menu.errors as Record<string, string>)[code] : undefined;
-      toast({ tone: "danger", title: known ?? (error instanceof Error ? error.message : t.error), description: code === "job_run_failed" && error instanceof Error ? error.message : undefined });
+      const detail = error instanceof ApiError && error.code === "job_run_failed" ? error.message : undefined;
+      toastError(error, menu.errors, { description: detail });
     }
   }
 
@@ -188,6 +188,7 @@ function JobDialog({
 }) {
   const text = t.jobsV2;
   const { toast } = useToast();
+  const toastError = useErrorToast(t);
   const [form, setForm] = useState<JobForm | null>(null);
   const [busy, setBusy] = useState(false);
   const [showProblems, setShowProblems] = useState(false);
@@ -221,7 +222,7 @@ function JobDialog({
       toast({ tone: "success", title: text.saved });
       await onSaved();
     } catch (error) {
-      toast({ tone: "danger", title: error instanceof Error ? error.message : t.error });
+      toastError(error);
     } finally {
       setBusy(false);
     }

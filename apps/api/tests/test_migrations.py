@@ -1,47 +1,30 @@
 from sqlalchemy import create_engine, inspect
 
-from app.db.init import legacy_tables
-from app.db.migrate import ALEMBIC_MANAGED_TABLES, run_migrations
+import app.models  # noqa: F401  (register tables on Base.metadata)
+from app.db.base import Base
+from app.db.migrate import run_migrations
 
 
-def test_upgrade_creates_alembic_tables_and_is_idempotent(tmp_path):
+def test_upgrade_creates_every_table_and_is_idempotent(tmp_path):
     engine = create_engine(f"sqlite:///{tmp_path / 'pbo.sqlite'}")
     run_migrations(engine)
     run_migrations(engine)  # second start: nothing to do
 
     inspector = inspect(engine)
-    tables = set(inspector.get_table_names())
-    assert {"users", "app_settings", "alembic_version"} <= tables
-    assert {column["name"] for column in inspector.get_columns("users")} >= {
-        "id",
-        "username",
-        "password_hash",
-        "is_admin",
-        "created_at",
-        "last_login_at",
-    }
-    assert {column["name"] for column in inspector.get_columns("app_settings")} == {
-        "key",
-        "value",
-        "is_secret",
-        "updated_at",
-    }
+    assert set(inspector.get_table_names()) == {*Base.metadata.tables, "alembic_version"}
+    for name, table in Base.metadata.tables.items():
+        assert {column["name"] for column in inspector.get_columns(name)} == set(table.columns.keys()), name
     engine.dispose()
 
 
-def test_upgrade_on_existing_legacy_database(tmp_path):
-    # Simulates an upgraded deployment: legacy tables created by create_all first.
-    engine = create_engine(f"sqlite:///{tmp_path / 'legacy.sqlite'}")
-    from app.db.base import Base
+def test_update_command_of_older_installs_still_finds_create_tables(tmp_path, monkeypatch):
+    """The `update` script of an installed version runs `create_tables();
+    run_migrations(engine)` against the NEW code (pbo-update.sh)."""
+    from app.db import init
 
-    Base.metadata.create_all(engine, tables=legacy_tables())
-    assert not ALEMBIC_MANAGED_TABLES & set(inspect(engine).get_table_names())
+    engine = create_engine(f"sqlite:///{tmp_path / 'update.sqlite'}")
+    monkeypatch.setattr(init, "engine", engine)
+    init.create_tables()
     run_migrations(engine)
-    assert ALEMBIC_MANAGED_TABLES <= set(inspect(engine).get_table_names())
+    assert "external_disks" in inspect(engine).get_table_names()
     engine.dispose()
-
-
-def test_legacy_create_all_excludes_alembic_tables():
-    names = {table.name for table in legacy_tables()}
-    assert "external_disks" in names
-    assert not names & ALEMBIC_MANAGED_TABLES

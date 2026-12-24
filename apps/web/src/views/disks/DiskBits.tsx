@@ -5,7 +5,7 @@ import { diskPhotoUrl, repairDisk, startDiskVerify, type DiskAlert } from "../..
 import { ApiError } from "../../notices";
 import { openRunModal } from "../../runs/openRun";
 import { useConfirm } from "../../ui/confirm";
-import { useToast } from "../../ui/toast";
+import { useErrorToast } from "../../ui/toast";
 import { cn } from "../../components/ui/utils";
 import type { TranslationDictionary } from "../../i18n";
 import type { ExternalDisk } from "../../types";
@@ -154,7 +154,7 @@ export function VerifyNowButton({
   onChanged: () => Promise<void> | void;
   className?: string;
 }) {
-  const { toast } = useToast();
+  const toastError = useErrorToast(t);
   const [busy, setBusy] = useState(false);
   async function verify() {
     setBusy(true);
@@ -163,8 +163,7 @@ export function VerifyNowButton({
       openRunModal(result.run_id);
       await onChanged();
     } catch (error) {
-      const errors = t.diskSheet.errors as Record<string, string>;
-      toast({ tone: "danger", title: error instanceof ApiError && error.code && errors[error.code] ? errors[error.code] : error instanceof Error ? error.message : t.error });
+      toastError(error, t.diskSheet.errors);
     } finally {
       setBusy(false);
     }
@@ -204,7 +203,7 @@ export function RepairButton({
   className?: string;
 }) {
   const text = t.diskSheet.repair;
-  const { toast } = useToast();
+  const toastError = useErrorToast(t);
   const confirm = useConfirm();
   const [busy, setBusy] = useState(false);
   async function confirmLost(versions: string[]): Promise<boolean> {
@@ -233,8 +232,7 @@ export function RepairButton({
       openRunModal(result.run_id);
       await onChanged?.();
     } catch (error) {
-      const errors = t.diskSheet.errors as Record<string, string>;
-      toast({ tone: "danger", title: error instanceof ApiError && error.code && errors[error.code] ? errors[error.code] : error instanceof Error ? error.message : t.error });
+      toastError(error, t.diskSheet.errors);
     } finally {
       setBusy(false);
     }

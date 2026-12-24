@@ -16,12 +16,12 @@ import {
 } from "../../api";
 import { cn } from "../../components/ui/utils";
 import type { Language, TranslationDictionary } from "../../i18n";
-import { ApiError } from "../../notices";
 import { openRunModal } from "../../runs/openRun";
 import type { ExternalDisk, ScheduledBackupEvent, VirtualMachine } from "../../types";
 import { useConfirm } from "../../ui/confirm";
 import { Popover } from "../../ui/Popover";
 import { useToast } from "../../ui/toast";
+import { useReconnect } from "../../useConnection";
 import { fill } from "../format";
 import {
   KINDS,
@@ -37,7 +37,6 @@ import {
   monthGrid,
   nowMinutes,
   periodTitle,
-  placeDay,
   sameDay,
   slotStart,
   stepAnchor,
@@ -55,7 +54,7 @@ import {
   type Overflow,
   type Tone,
 } from "./calendarModel";
-import { PlanningDialog, type DialogState } from "./PlanningDialog";
+import { PlanningDialog, usePlanningErrorToast, type DialogState } from "./PlanningDialog";
 import { ActionMenuButton, useContextMenu, type MenuAction } from "../../ui/ActionMenu";
 import { DiskDot, DiskTag } from "../disks/DiskTag";
 
@@ -125,18 +124,13 @@ function shortError(message: string): string {
   return first.length > 90 ? `${first.slice(0, 89)}…` : first;
 }
 
-function errorText(error: unknown, t: TranslationDictionary): string {
-  const table = t.planningV2.errors as Record<string, string>;
-  if (error instanceof ApiError && error.code && table[error.code]) return table[error.code];
-  return error instanceof Error ? error.message : t.error;
-}
-
 export function PlanningView(props: PlanningViewProps) {
   const { language, t } = props;
   const text = t.planningV2;
   const lang = language;
   const fetchAgenda = props.fetchAgenda ?? getAgenda;
   const { toast } = useToast();
+  const toastError = usePlanningErrorToast(t);
   const navigate = useNavigate();
   const [now, setNow] = useState(() => props.now ?? new Date());
   const [agenda, setAgenda] = useState<AgendaResponse | null>(null);
@@ -171,6 +165,7 @@ export function PlanningView(props: PlanningViewProps) {
   useEffect(() => {
     void load();
   }, [load, props.refreshKey]);
+  useReconnect(() => void load());
 
   function toggleKind(kind: ItemKind) {
     setHidden((current) => {
@@ -210,7 +205,7 @@ export function PlanningView(props: PlanningViewProps) {
       try {
         await task();
       } catch (error) {
-        toast({ tone: "danger", title: errorText(error, t) });
+        toastError(error);
       }
     };
     return [
@@ -270,7 +265,7 @@ export function PlanningView(props: PlanningViewProps) {
       }
       await Promise.all([load(), props.onChanged()]);
     } catch (error) {
-      toast({ tone: "danger", title: errorText(error, t) });
+      toastError(error);
     }
   }
 
@@ -921,6 +916,7 @@ export function DetailCard({
 export function ExportPopover({ t, loadFeed = getCalendarFeed, regenerate = regenerateCalendarFeed }: { t: TranslationDictionary; loadFeed?: () => Promise<CalendarFeed>; regenerate?: () => Promise<CalendarFeed> }) {
   const text = t.planningV2;
   const { toast } = useToast();
+  const toastError = usePlanningErrorToast(t);
   const confirm = useConfirm();
   const [open, setOpen] = useState(false);
   const [feed, setFeed] = useState<CalendarFeed | null>(null);
@@ -940,7 +936,7 @@ export function ExportPopover({ t, loadFeed = getCalendarFeed, regenerate = rege
       setFeed(await regenerate());
       if (ask) toast({ tone: "success", title: text.regenerated });
     } catch (error) {
-      toast({ tone: "danger", title: error instanceof Error ? error.message : t.error });
+      toastError(error);
     }
   }
 

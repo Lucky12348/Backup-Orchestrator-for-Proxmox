@@ -5,10 +5,10 @@ import { Loader2, Square } from "lucide-react";
 
 import { cancelExternalBackupRun } from "../api";
 import type { TranslationDictionary } from "../i18n";
-import { ApiError } from "../notices";
 import { cn } from "../components/ui/utils";
 import { useConfirm } from "../ui/confirm";
-import { useToast } from "../ui/toast";
+import { useErrorToast, useToast } from "../ui/toast";
+import { errorText } from "../notices";
 
 import { canCancel, cancelKind, isStopping, type CancellableRun } from "./cancelModel";
 
@@ -27,6 +27,7 @@ export function cancelConfirmOptions(run: CancellableRun, t: TranslationDictiona
 export function useCancelRun(t: TranslationDictionary, onDone?: () => void) {
   const confirm = useConfirm();
   const { toast } = useToast();
+  const toastError = useErrorToast(t);
   const text = t.runModal;
 
   const cancel = async (run: CancellableRun): Promise<boolean> => {
@@ -36,9 +37,7 @@ export function useCancelRun(t: TranslationDictionary, onDone?: () => void) {
       onDone?.();
       return true;
     } catch (error) {
-      const code = error instanceof ApiError ? error.code : undefined;
-      const known = code ? (text.cancelErrors as Record<string, string>)[code] : undefined;
-      toast({ tone: "danger", title: text.cancelFailed, description: known ?? (error instanceof Error ? error.message : undefined), diskId: run.disk_id });
+      toastError(error, undefined, { title: text.cancelFailed, description: errorText(error, t, text.cancelErrors), diskId: run.disk_id });
       onDone?.();
       return false;
     }

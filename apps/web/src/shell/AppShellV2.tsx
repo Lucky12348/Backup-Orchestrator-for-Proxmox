@@ -68,16 +68,10 @@ interface AppShellV2Props {
   vms: VirtualMachine[];
 }
 
-/** A page not redesigned yet: its own styles.css, without the new UI reset. */
-export function LegacyPage({ children }: { children: ReactNode }) {
-  return <div className="pbo-legacy">{children}</div>;
-}
-
 /**
  * Common layout (docs/design/mockups/dashboard.html): sidebar, top bar
  * (breadcrumb, ⌘K search, running-task pill, theme, bell), user block with
- * the language selector. Legacy pages render inside `<LegacyPage>`
- * (`.pbo-legacy`) until their own redesign; redesigned ones (src/views) do not.
+ * the language selector.
  */
 export function AppShellV2(props: AppShellV2Props) {
   return (

@@ -407,8 +407,3 @@ def _finish_eject_activity_failed(
 def _merge_logs(*values: str | None) -> str | None:
     merged = "\n\n".join(value for value in values if value)
     return merged or None
-
-
-def _label(disk: ExternalDisk) -> str:
-    """Notifications name the disk as the operator does (serial only as a detail)."""
-    return f"{disk.display_name} ({disk.serial_number})" if disk.display_name else disk.serial_number

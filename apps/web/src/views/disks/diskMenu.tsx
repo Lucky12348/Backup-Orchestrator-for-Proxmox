@@ -3,11 +3,10 @@ import { useInRouterContext, useLocation, useNavigate } from "react-router-dom";
 
 import { decideDisk, reactivateDisk, startDiskVerify } from "../../api";
 import type { TranslationDictionary } from "../../i18n";
-import { ApiError } from "../../notices";
 import { openRunModal } from "../../runs/openRun";
 import type { ExternalDisk } from "../../types";
 import type { MenuAction } from "../../ui/ActionMenu";
-import { useToast } from "../../ui/toast";
+import { useErrorToast, useToast } from "../../ui/toast";
 import { useCommands } from "../commands";
 import { fill } from "../format";
 import { diskActions, diskUiStatus, type RunLike } from "./diskModel";
@@ -36,12 +35,11 @@ export function useDiskMenu(disk: ExternalDisk | undefined, t: TranslationDictio
   const pathname = routed ? useLocation().pathname : ""; // eslint-disable-line react-hooks/rules-of-hooks
   const commands = useCommands();
   const { toast } = useToast();
+  const toastError = useErrorToast(t);
   if (!disk) return [];
   const text = t.menu.disk;
   const fail = (error: unknown) => {
-    const errors: Record<string, string> = Object.assign({}, t.disksV2.errors, t.readiness);
-    const code = error instanceof ApiError ? error.code : undefined;
-    toast({ tone: "danger", title: (code && errors[code]) || (error instanceof Error ? error.message : t.error), diskId: disk.id });
+    toastError(error, { ...t.disksV2.errors, ...t.readiness }, { diskId: disk.id });
   };
   const run = async (task: () => Promise<unknown>) => {
     try {

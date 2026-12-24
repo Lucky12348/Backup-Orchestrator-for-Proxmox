@@ -1,6 +1,6 @@
 from datetime import datetime
 
-from sqlalchemy import DateTime, ForeignKey, Integer, String
+from sqlalchemy import DateTime, ForeignKey, Index, Integer, String
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base import Base
@@ -18,6 +18,7 @@ class PbsUsbMapping(Base):
     """
 
     __tablename__ = "pbs_usb_mappings"
+    __table_args__ = (Index("ix_pbs_usb_mappings_open", "released_at"),)
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     vmid: Mapped[int] = mapped_column(Integer, nullable=False)

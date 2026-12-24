@@ -3,7 +3,6 @@ import test from "node:test";
 
 import {
   ALL_WIZARD_STEPS,
-  detectLanguage,
   nextStep,
   visibleSteps,
   WIZARD_STEPS,
@@ -15,7 +14,6 @@ import {
   resolveTheme,
   secondsUntil,
   setupRedirect,
-  suggestedPbsUrl,
 } from "../src/setup/logic.ts";
 
 test("every page leads to /setup until the setup is finished", () => {
@@ -46,13 +44,6 @@ test("back never returns to the account step nor leaves the done step", () => {
   assert.equal(previousStep("pve"), "agent");
   assert.equal(previousStep("agent"), null);
   assert.equal(previousStep("done"), null);
-});
-
-test("language follows the browser, English otherwise", () => {
-  assert.equal(detectLanguage(["fr-FR", "en-US"]), "fr");
-  assert.equal(detectLanguage(["de-DE", "en-GB"]), "en");
-  assert.equal(detectLanguage(["de-DE"]), "en");
-  assert.equal(detectLanguage([]), "en");
 });
 
 test("theme follows the system unless forced", () => {
@@ -87,16 +78,6 @@ test("pairing countdown", () => {
   assert.equal(secondsUntil("2026-11-15T09:00:00Z", now), 0);
   assert.equal(formatCountdown(870), "14:30");
   assert.equal(formatCountdown(5), "0:05");
-});
-
-test("the PBS URL is pre-filled from the selected VM", () => {
-  const vms = [
-    { vmid: 110, suggested_url: "https://10.0.0.5:8007" },
-    { vmid: 120, suggested_url: null },
-  ];
-  assert.equal(suggestedPbsUrl(vms, 110), "https://10.0.0.5:8007");
-  assert.equal(suggestedPbsUrl(vms, 120), "");
-  assert.equal(suggestedPbsUrl(vms, null), "");
 });
 
 // Stable error codes returned by /api/v1/setup/* (apps/api: routes/setup.py,

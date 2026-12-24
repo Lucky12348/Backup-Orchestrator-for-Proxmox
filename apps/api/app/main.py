@@ -9,7 +9,7 @@ from app.api.router import api_router
 from app.api.routes.health import router as health_router
 from app.auth import validate_auth_settings
 from app.core.config import get_env_settings, get_settings
-from app.db.init import create_tables, seed_database
+from app.db.init import seed_database
 from app.db.migrate import run_migrations
 from app.db.preflight import DatabaseEncodingError, check_database_encoding
 from app.db.session import SessionLocal, engine
@@ -39,7 +39,6 @@ def ensure_database_encoding() -> None:
 def initialize_storage() -> None:
     """Schema + one-time imports from a legacy .env, then enable stored settings."""
     ensure_database_encoding()
-    create_tables()
     run_migrations(engine)
     with SessionLocal() as db:
         import_settings_from_env(db, os.environ)

@@ -64,7 +64,7 @@ function update_script() {
     # shellcheck disable=SC1091
     source /etc/pbo/pbo.env
     set +a
-    $STD /opt/pbo/.venv/bin/python -c 'from app.db.init import create_tables; from app.db.migrate import run_migrations; from app.db.session import engine; create_tables(); run_migrations(engine)'
+    $STD /opt/pbo/.venv/bin/python -c 'from app.db.migrate import run_migrations; from app.db.session import engine; run_migrations(engine)'
     msg_ok "Updated ${APP}"
 
     msg_info "Starting Service"

@@ -40,8 +40,6 @@ export default {
     "./src/pages/LoginPage.tsx",
     // Shared legacy components restyled with the new tokens (listed one by one:
     // the legacy pages' own class names must never generate utilities).
-    "./src/components/PageHeader.tsx",
-    "./src/components/EmptyState.tsx",
     "./src/components/LoadingBlock.tsx",
     "./src/components/ConfirmModal.tsx",
   ],

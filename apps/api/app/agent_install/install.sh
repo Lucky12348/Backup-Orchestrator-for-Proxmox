@@ -361,7 +361,7 @@ configure_firewall() {
   info "Proxmox firewall: port ${PORT} limited to ${app_ip} (${file})"
   if command -v pve-firewall >/dev/null 2>&1; then
     pve-firewall compile >/dev/null 2>&1 || echo "WARNING: pve-firewall compile reported an error: check ${file}." >&2
-    if ! pve-firewall status 2>/dev/null | grep -q "enabled/running"; then
+    if ! grep -q "enabled/running" <<<"$(pve-firewall status 2>/dev/null)"; then
       echo "NOTE: the datacenter firewall is disabled, so this rule is not active yet."
       echo "      Enable it in Datacenter > Firewall > Options after checking your other rules (docs/SECURITY.md)."
     fi
@@ -542,7 +542,7 @@ uninstall() {
       pveum user delete pbo@pve 2>/dev/null || true
       pveum role delete PBO 2>/dev/null || true
     fi
-  elif command -v pveum >/dev/null 2>&1 && pveum user list --output-format json 2>/dev/null | grep -q '"pbo@pve"'; then
+  elif command -v pveum >/dev/null 2>&1 && grep -q '"pbo@pve"' <<<"$(pveum user list --output-format json 2>/dev/null)"; then
     echo "NOTE: the API user pbo@pve (token pbo@pve!pbo, role PBO) is kept."
     echo "      Re-run with --uninstall --purge-pve-access to delete it as well."
   fi

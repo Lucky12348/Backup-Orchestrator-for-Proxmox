@@ -4,7 +4,7 @@ import { CalendarDays, HardDrive, Loader2, Play } from "lucide-react";
 import { Link } from "react-router-dom";
 
 import { cancelScheduledBackupRun, confirmScheduledBackupRun, type DiskAlert } from "../../api";
-import { useToast } from "../../ui/toast";
+import { useErrorToast, useToast } from "../../ui/toast";
 import { ChooseDatastoreDialog } from "../datastores/ChooseDatastoreDialog";
 
 import { cn } from "../../components/ui/utils";
@@ -23,6 +23,7 @@ import { useRunMenu } from "../../runs/runMenu";
 import { ActionMenuArea, ActionMenuButton } from "../../ui/ActionMenu";
 import { usageParts } from "../../units";
 import { runPercent } from "../../runs/runModel";
+import { isCancelledRun, runTone } from "../../runs/runState";
 import { fill, formatDay, formatSize, formatTime, formatWhen } from "../format";
 import {
   currentOrLastRun,
@@ -94,6 +95,7 @@ const rowLink = "flex items-center text-fg no-underline hover:bg-subtle";
 /** "To confirm: Weekly rotation" with Confirm / Cancel (planned run, manual confirmation). */
 function ConfirmRow({ label, runId, t, onChanged }: { label: string; runId: number; t: TranslationDictionary; onChanged?: () => Promise<void> | void }) {
   const { toast } = useToast();
+  const toastError = useErrorToast(t);
   const [busy, setBusy] = useState(false);
   async function act(confirmIt: boolean) {
     setBusy(true);
@@ -103,7 +105,7 @@ function ConfirmRow({ label, runId, t, onChanged }: { label: string; runId: numb
       toast({ tone: confirmIt ? "success" : "info", title: confirmIt ? t.planningV2.confirmDone : t.planningV2.cancelDone });
       await onChanged?.();
     } catch (error) {
-      toast({ tone: "danger", title: error instanceof Error ? error.message : t.error });
+      toastError(error, t.planningV2.errors);
     } finally {
       setBusy(false);
     }
@@ -224,11 +226,11 @@ export function DashboardView(props: DashboardViewProps) {
                   <span
                     className={cn(
                       "h-2 w-2 flex-none rounded-full",
-                      current.run.status === "success" ? "bg-success" : "bg-danger",
+                      { ok: "bg-success", err: "bg-danger", off: "bg-faint", run: "bg-accent" }[runTone(current.run)],
                     )}
                   />
                   <span className="flex-1 text-sm">
-                    {withDisk(current.run.status === "success" ? text.lastRunOk : text.lastRunFailed, <DiskTag id={current.run.disk_id} fallback={current.run.disk_name} t={t} />)}
+                    {withDisk(runTone(current.run) === "ok" ? text.lastRunOk : isCancelledRun(current.run) ? text.lastRunCancelled : text.lastRunFailed, <DiskTag id={current.run.disk_id} fallback={current.run.disk_name} t={t} />)}
                   </span>
                   <span className="text-xs text-faint">{when(current.run.finished_at ?? current.run.started_at)}</span>
                   <span className="text-[13px] font-medium text-accent-text">{text.open}</span>

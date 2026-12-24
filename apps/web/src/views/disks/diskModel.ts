@@ -1,6 +1,8 @@
 // Disks page (docs/design/mockups/disks.html): status, tabs, search, actions
 // and history of a disk. Pure module (node:test), no React.
 
+import { isCancelledRun, runTone } from "../../runs/runState.ts";
+
 export type DiskUiStatus = "new" | "approved" | "running" | "ejected" | "pulled" | "unplugged" | "rejected" | "ignored" | "hidden";
 export type DiskTab = "all" | "plugged" | "approved" | "review" | "rejected" | "hidden";
 export type Tone = "ok" | "run" | "warn" | "err" | "off";
@@ -159,12 +161,6 @@ export function visibleRows<D extends DiskLike>(rows: readonly DiskRow<D>[], tab
 
 export type DiskAction = "backup" | "follow" | "eject" | "replug" | "rescan" | "unreject" | "approveAnyway" | "hide" | "unhide" | "reactivate";
 
-/** Attached to the PBS VM (the eject has something to undo). */
-export function isAttachedToPbs(disk: DiskLike): boolean {
-  const handoff = (disk.handoff_status ?? "").toLowerCase();
-  return Boolean(disk.pbs_visible || disk.pbs_handoff_slot || handoff === "attached_to_pbs" || handoff === "visible_on_pbs");
-}
-
 /** Buttons of the detail panel, in order. The approval flow (new disk) is separate. */
 export function diskActions(disk: DiskLike, status: DiskUiStatus): DiskAction[] {
   // Phase 5h.1: any disk plugged in and not ejected can be ejected (handed to
@@ -195,11 +191,6 @@ export function diskActions(disk: DiskLike, status: DiskUiStatus): DiskAction[] 
     case "new":
       return plugged ? ["eject"] : [];
   }
-}
-
-/** "Eject" while a backup runs: the disk is ejected after it (auto-eject), not now. */
-export function ejectDisabledWhileRunning(status: DiskUiStatus): boolean {
-  return status === "running";
 }
 
 export interface DataWarning {
@@ -245,11 +236,6 @@ export function runKind(run: RunLike): "backup" | "eject" | "verify" | "repair" 
   return run.current_step && EJECT_STEPS.has(run.current_step) && !run.auto_eject_after_success ? "eject" : "backup";
 }
 
-/** B56: ended by the operator's Cancel (failed + step "cancelled"). */
-export function isCancelledRun(run: { status: string; current_step?: string | null }): boolean {
-  return run.status === "failed" && run.current_step === "cancelled";
-}
-
 export function diskHistory(disk: DiskLike, runs: readonly RunLike[], limit = 8): HistoryItem[] {
   return runs
     .filter((run) => run.disk_id === disk.id)
@@ -258,8 +244,7 @@ export function diskHistory(disk: DiskLike, runs: readonly RunLike[], limit = 8)
     .map((run) => ({
       id: run.id,
       kind: runKind(run),
-      // B56: a run the operator cancelled is not a failure.
-      tone: isActiveRun(run) ? "run" : run.status === "success" ? "ok" : isCancelledRun(run) ? "off" : run.status === "failed" ? "err" : "off",
+      tone: runTone(run),
       at: run.finished_at ?? run.started_at,
       status: isCancelledRun(run) ? "cancelled" : run.status,
     }));

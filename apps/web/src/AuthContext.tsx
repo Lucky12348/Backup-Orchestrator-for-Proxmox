@@ -1,6 +1,8 @@
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from "react";
 
+import { connectionLost, isGatewayError } from "./connection";
 import { initialLanguage, LANGUAGE_STORAGE_KEY, reconcileLanguage, type UiLanguage } from "./language";
+import { useReconnect } from "./useConnection";
 
 /**
  * Session state. The session itself is an HttpOnly cookie set by the API:
@@ -93,6 +95,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const readSetupStatus = useCallback(async () => {
     const setup = await fetch("/api/v1/setup/status", { credentials: "same-origin" });
+    if (isGatewayError(setup.status)) throw new Error("PBO does not answer."); // a reverse proxy in its place
     const data = setup.ok
       ? ((await setup.json()) as { needs_setup: boolean; setup_completed?: boolean })
       : { needs_setup: false, setup_completed: true };
@@ -115,10 +118,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setUsername(null);
       setStatus(setupData.needs_setup ? "needs-setup" : "anonymous");
     } catch {
-      setUsername(null);
-      setStatus("anonymous");
+      // B60: PBO does not answer. Not a sign-out: stay on "loading" (it says
+      // so) until it does, the session may still be valid.
+      connectionLost();
+      setStatus((current) => (current === "loading" ? current : "anonymous"));
     }
   }, [readSetupStatus, applyAccountLanguage]);
+  useReconnect(() => {
+    if (status === "loading") void refresh();
+  });
 
   useEffect(() => {
     void refresh();

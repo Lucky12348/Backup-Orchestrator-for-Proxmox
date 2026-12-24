@@ -10,7 +10,6 @@ import { copySummary, entryText, formatRate, journalText, zonedStamp } from "../
 import { diskActions, diskRows, inTab, tabCounts } from "../src/views/disks/diskModel.ts";
 import { estimateKind } from "../src/views/disks/diskProfile.ts";
 import { canUpdateNow, shortBuild, UPDATE_TONE } from "../src/views/integrations/integrationsModel.ts";
-import { parseMinSize } from "../src/views/settings/settingsModel.ts";
 
 const entry = (code: string, params: Record<string, string>, at = "2026-11-17T01:40:03Z") => ({
   at,
@@ -116,8 +115,4 @@ test("agent update states and settings", () => {
     for (const state of ["up_to_date", "outdated", "updating", "failed", "too_old", "unknown"] as const) assert.ok(update.state[state]);
     for (const code of ["run_active", "update_running", "no_package", "agent_not_found"]) assert.ok((update.errors as Record<string, string>)[code]);
   }
-  assert.equal(parseMinSize("32"), 32);
-  assert.equal(parseMinSize("0"), null);
-  assert.equal(parseMinSize("abc"), null);
-  assert.equal(parseMinSize("70000"), null);
 });

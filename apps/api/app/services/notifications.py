@@ -17,8 +17,9 @@ from datetime import datetime
 from typing import Any
 from urllib.parse import urlsplit
 
+from app.models import NotificationDelivery
 from app.services import notification_catalog as catalog
-from app.services.notification_engine import emit
+from app.services.notification_engine import cancel_queued, emit
 
 _JOURNAL_STEP = re.compile(r"^\[[^\]]+\] ([a-z][a-z0-9_]*)\b", re.MULTILINE)
 # Journal step prefix → stage of the run that failed.
@@ -81,8 +82,9 @@ def run_finished(run: Any, disk: Any) -> None:
     dedup = f"run:{run.id}"
     if getattr(run, "current_step", None) == CANCELLED_STEP:
         released = not getattr(disk, "pbs_handoff_slot", None)
+        # B59: the operator's choice, not a problem, unless the disk stayed on the VM.
         reason = catalog.STOP_REASONS["cancelled" if released else "cancelled_not_released"]
-        emit("run_interrupted", disk=disk, dedup=dedup, level="warning", params={"kind": kind, "detail": reason})
+        emit("run_interrupted", disk=disk, dedup=dedup, level="info" if released else "warning", params={"kind": kind, "detail": reason})
         return
     if getattr(run, "interrupted", None):
         reason = catalog.STOP_REASONS.get(run.interrupted, catalog.STOP_REASONS["during_sync"])
@@ -107,8 +109,15 @@ def unsafe_removal(disk: Any) -> None:
     emit("unsafe_removal", disk=disk)
 
 
-def disk_to_plug(disk: Any, planning: str, at: str, *, disk_label: str | None = None) -> None:
-    emit("disk_to_plug", disk=disk, params={"planning": planning, "time": at, **({"disk": disk_label} if disk is None and disk_label else {})}, dedup=f"{planning}:{at}")
+def disk_to_plug(disk: Any, planning: str, at: str, *, occurrence: str, disk_label: str | None = None) -> None:
+    """`occurrence` identifies the planned run ("<event id>:<scheduled_for>")."""
+    emit("disk_to_plug", disk=disk, params={"planning": planning, "time": at, **({"disk": disk_label} if disk is None and disk_label else {})}, dedup=f"{occurrence}:{getattr(disk, 'id', disk_label)}")
+
+
+def withdraw_disk_to_plug(db: Any, occurrence: str) -> None:
+    """B58: the planned run was cancelled by an edit or the deletion of its
+    planning; its reminder is not sent any more if a channel still holds it."""
+    cancel_queued(db, NotificationDelivery.dedup_key.startswith(f"disk_to_plug:{occurrence}:", autoescape=True))
 
 
 def rotation_missed(disk: Any, planning: str, *, disk_label: str | None = None, occurrence: str = "") -> None:

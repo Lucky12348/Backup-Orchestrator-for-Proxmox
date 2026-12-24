@@ -17,10 +17,6 @@ def asset_key_for_vm(vm: VirtualMachine) -> AssetKey:
     return normalize_asset_key(vm.source, vm.node_name, vm.external_id or vm.id)
 
 
-def list_asset_ignores(db: Session) -> list[AssetIgnore]:
-    return list(db.scalars(select(AssetIgnore).order_by(AssetIgnore.source, AssetIgnore.node, AssetIgnore.vmid)))
-
-
 def get_asset_ignore_map(db: Session, vms: Iterable[VirtualMachine] | None = None) -> dict[AssetKey, AssetIgnore]:
     statement = select(AssetIgnore)
     if vms is not None:
@@ -37,12 +33,6 @@ def is_vm_ignored(vm: VirtualMachine, ignore_map: dict[AssetKey, AssetIgnore] | 
     current_map = ignore_map or {}
     item = current_map.get(asset_key_for_vm(vm))
     return bool(item and item.ignored)
-
-
-def ignored_reason_for_vm(vm: VirtualMachine, ignore_map: dict[AssetKey, AssetIgnore] | None = None) -> str | None:
-    current_map = ignore_map or {}
-    item = current_map.get(asset_key_for_vm(vm))
-    return item.reason if item and item.ignored else None
 
 
 def upsert_asset_ignore(

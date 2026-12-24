@@ -124,16 +124,19 @@ should reach them — and every call is additionally protected with an
   `.env` edits to those keys have no effect — change them via
   `/api/v1/settings` or `/api/v1/setup/{proxmox,pbs}`.
 - Startup order (`apps/api/app/main.py` lifespan): validate `AUTH_SECRET_KEY`
-  → `create_tables()` (legacy tables) → Alembic `run_migrations()` (tables in
-  `ALEMBIC_MANAGED_TABLES`: `users`, `app_settings`, `agents`,
-  `agent_pairing_codes`, `setup_progress`) → env import + legacy admin
-  import → activate settings store → `DEV_SEED` demo data → scheduler.
-  New tables should be Alembic migrations in `apps/api/app/db/migrations/versions`.
+  → Alembic `run_migrations()` → env import + legacy admin import →
+  activate settings store → `DEV_SEED` demo data → scheduler.
+  Alembic owns EVERY table (B8): any schema change is a migration in
+  `apps/api/app/db/migrations/versions`. `0000_legacy_baseline` creates the old
+  tables, or completes those of an existing install. `create_all()` is for unit
+  tests only; `db.init.create_tables()` just runs the migrations (the `update`
+  script of an already installed version still imports it: keep it).
 - Sessions: login (`POST /api/v1/auth/token`) and first-admin creation set an
   `HttpOnly; SameSite=Lax; Path=/` JWT cookie (`pbo_session`), `Secure`
   unless `AUTH_COOKIE_SECURE=false`. No Bearer header, no token in JS storage.
   `get_current_user` also checks the account still exists and refuses
-  cross-site writes (`require_same_origin`). Never add a state-changing GET.
+  writes whose `Sec-Fetch-Site` is not `same-origin` / `none`
+  (`require_same_origin`; no header = accepted, docs/SECURITY.md). Never add a state-changing GET.
 - Public (no session) API surface: `/health`, `/api/v1/auth/{token,logout}`,
   `/api/v1/setup/{status,admin}`, `/api/v1/agents/register` (pairing code),
   agent callbacks guarded by `X-Agent-Token`, and two root routes:
@@ -261,9 +264,8 @@ should reach them — and every call is additionally protected with an
   `content` lists the new dirs (`src/setup`, `src/shell`, `src/runs`,
   `src/ui`, `src/components/ui`) and a few shared legacy components by name —
   never a legacy page.
-- `AppShellV2` (`src/shell/`, d'après dashboard.html) wraps every page;
-  legacy pages render inside `.pbo-legacy` (their own styles.css, no reset)
-  until their redesign. Radix portals target a div inside the `.pbo-ui` root
+- `AppShellV2` (`src/shell/`, d'après dashboard.html) wraps every page.
+  Radix portals target a div inside the `.pbo-ui` root
   (`src/ui/portal.tsx`, `usePortalContainer`): a portal to `body` would lose
   the tokens and utilities.
 - Global UI kit: `useToast()` (`src/ui/toast.tsx`), `useConfirm()`
@@ -328,8 +330,7 @@ should reach them — and every call is additionally protected with an
   `asset_ignores` row is never overwritten, so a re-include sticks.
   `/overview` returns `infrastructure_ignored`.
 - Redesigned pages live in `src/views/` (Tailwind content + language test
-  include it) and render OUTSIDE `.pbo-legacy`; legacy pages are wrapped in
-  `<LegacyPage>` in `App.tsx`. Pure models: `views/disks/diskModel.ts`,
+  include it); there is no legacy page left. Pure models: `views/disks/diskModel.ts`,
   `views/dashboard/dashboardModel.ts`, `views/format.ts` (`.ts` imports are
   allowed: `allowImportingTsExtensions`).
 
@@ -841,6 +842,28 @@ should reach them — and every call is additionally protected with an
   scroll-spy (`settingsModel.activeSection`), a list on small screens,
   `#<section>` / `#settings-<section>` opens a section.
 
+## Planning deletion, cancelled runs, connection loss (B58–B61)
+
+- **Planned runs that have not started never hold a planning (B58)**:
+  `planning_scheduler.delete_planning` / `update_planning` withdraw them
+  (status cancelled, reason `WITHDRAWN_RUN`, their queued "plug the disk"
+  message cancelled) in the same transaction, under `planning_lock` (shared
+  with the scheduler). Only a RUNNING one blocks: 409 `planning_run_active` +
+  `run_id` (the toast opens the run: `usePlanningErrorToast`). The same rules
+  apply when a planning is disabled or its schedule changes (`SCHEDULE_FIELDS`).
+- **A cancelled run is not a failure (B59)**: the only test is
+  `isCancelledRun` / `runTone` in `src/runs/runState.ts` (dashboard, disks,
+  activity, modal, palette). Never compare `status === "failed"` alone.
+- **PBO does not answer (B60)**: `api.ts` gives `ApiError` codes `network` and
+  `session_expired` (`t.apiErrors`). `src/connection.ts` then asks a public
+  route every 3 s; `ConnectionToast` is the ONE toast, `useReconnect(reload)`
+  reloads. Requests are never replayed. Show errors with
+  `useErrorToast(t)(error, codeTexts?)` (silent on `network`), never
+  `error.message`.
+- **Agent report (B61)**: `sync-state` retries for about two minutes
+  (`REPORT_RETRY_DELAYS`) on connection errors and 502–504, then ends with one
+  error line. `/disk/rescan` does not retry (the app is waiting).
+
 ## Disk ↔ USB port (Phase 4.4, read before touching the USB passthrough)
 
 - The host agent reports, for each USB disk, its physical USB location read
@@ -848,8 +871,7 @@ should reach them — and every call is additionally protected with an
   `/sys/block/<dev>/device` to the USB device with `busnum` + `devpath`) →
   `usb_location` (`port_id` "2-3" = QEMU `host=` syntax, vendor/product,
   USB serial if any, udev `ID_PATH`). Stored on `external_disks.usb_location`
-  (+ `usb_location_seen_at`; Alembic `0005`, idempotent because that table is
-  still created by `create_all`).
+  (+ `usb_location_seen_at`; Alembic `0005`, idempotent).
 - Handoff order (`disk_handoff.handoff_disk_to_pbs`): ask the agent where the
   disk is NOW (`POST /disk/usb-location`, host role; the disk may have moved
   to another port) → that exact port in `/hardware/usb` (`resolve_usb_device`,
@@ -985,7 +1007,7 @@ External backup execution chain: start at
 `apps/api/app/api/routes/external_backups.py`, `disks.py` or `agent.py`,
 then trace into
 `apps/api/app/services/external_backup_execution.py`,
-`external_backups.py`, `disk_handoff.py`, `disk_preparation_agent.py`,
+`external_backups.py`, `disk_handoff.py`,
 `host_agent.py`, and `external_backup_agent.py`. Verify which calls go to the
 Proxmox host agent and which go to the PBS agent, and confirm persisted side
 effects in the relevant models before changing behavior.
@@ -994,8 +1016,7 @@ Sensitive areas — read the code and tests carefully before touching:
 
 - `external_backup*` — removable-media orchestration, progress callbacks,
   cleanup, run status.
-- `disk_*`, `disks.py`, `disk_handoff.py`, `disk_eject.py`,
-  `disk_preparation_agent.py` — destructive or hardware-adjacent workflows.
+- `disk_*`, `disks.py`, `disk_handoff.py`, `disk_eject.py` — destructive or hardware-adjacent workflows.
   Note: eject today only supports disks that are `dedicated_backup_disk` or
   `prepared_as_pbs_datastore` (see `disk_eject.py`); there is currently no eject
   path for coexistence-mode disks — see `ROADMAP.md`.
@@ -1072,7 +1093,7 @@ deployment assumptions, ports, service names, or required env vars change.
 (`scripts/install/pbo-update.sh`): `pg_dump` to `/var/backups/pbo` → new
 version into `/opt/pbo.new` (release asset with pre-built UI, or `git clone`
 of `--ref` + temporary Node.js build) → stop → swap `/opt/pbo` ↔
-`/opt/pbo.previous` → fresh venv → `create_tables()` + Alembic → start →
+`/opt/pbo.previous` → fresh venv → Alembic → start →
 `/health`; on failure the previous code and the dump are restored. The host
 agent installed by `install.sh` is **not** a git checkout: it is updated by
 its self-update (Phase 5g: the app pushes its build, see "Agent self-update"
@@ -1090,8 +1111,7 @@ Never suggest an "Update" button that no longer exists.
 
 **Legacy Docker app VM**: updated by hand (`git pull --ff-only` then
 `docker compose --env-file .env -f infra/docker/docker-compose.yml up --build
--d --remove-orphans`); `create_tables()` and the Alembic migrations apply the
-schema on API start. The UI is on the API port `8000` (a reverse proxy that
+-d --remove-orphans`); the Alembic migrations apply the schema on API start. The UI is on the API port `8000` (a reverse proxy that
 pointed at `5173` must be repointed); plain HTTP needs
 `AUTH_COOKIE_SECURE=false`. Agents installed from a git checkout are not
 updated from the UI any more: reinstall them with the one-line command (then
@@ -1158,6 +1178,13 @@ The image (`infra/docker/api.Dockerfile`) is built from the **repository root**
   from logs/responses/DB/tracebacks, rate limit, PBS < 3.3);
   Phase-4.1 suite `test_events.py` (bus, SSE auth/heartbeat/Last-Event-ID,
   disk events from reports, run.* hooks, agent presence).
+- `test_full_journey.py`: a disk's whole life through the HTTP API with only
+  the edges simulated (host agent, Proxmox USB list, `pbs_fake.py`): detection
+  → approval → passthrough → sync → retention → verify → eject, a cancelled
+  run, a disk pulled out during the copy, the recovery.
+- `test_migrations_postgres.py`: new database, v0.1.0 dump, pre-baseline dump
+  (`tests/fixtures/*.sql`) on a real PostgreSQL; skipped without
+  `PBO_TEST_POSTGRES_URL` (CI job "migrations").
 - `apps/agent/tests/` (9 files, incl. `test_agent_role.py`,
   `test_registered_agent.py`, `test_pve_access.py` with simulated `pveum`,
   `test_hotplug.py` for the hot-plug diff and debounce, `test_usb_location.py`
@@ -1173,9 +1200,8 @@ The image (`infra/docker/api.Dockerfile`) is built from the **repository root**
   `language.test.ts`: no hard-coded UI text in the new UI): `npm test` runs them (Node ≥ 22.18
   executes the `.ts` files natively).
 
-CI: `.github/workflows/ci.yml` — ruff (blocking only on E9/F63/F7/F82; default
-rules reported), pytest for api/agent on Python 3.11 and
-3.13, web `npm ci` + build + tests, `shellcheck -x` on every tracked `*.sh`,
+CI: `.github/workflows/ci.yml` — ruff (`E4,E7,E9,F`, blocking), pytest for api/agent on Python 3.11 and
+3.13, the migrations on a PostgreSQL service container, web `npm ci` + build + tests, `shellcheck -x` on every tracked `*.sh`,
 `scripts/ci/test-agent-install.sh` (URL check, `--uninstall`, generated udev
 rule), and a
 `docker build` of the API image. `.github/workflows/release.yml` builds

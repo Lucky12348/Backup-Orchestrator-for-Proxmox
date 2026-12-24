@@ -9,7 +9,7 @@ import { flatten, moveSelection, normalize, score, searchPalette, shortcutLabel,
 import { isInboxAlert } from "../src/ui/toastStore.ts";
 import { activityState, activitySummary } from "../src/views/activity/activityModel.ts";
 import { recentRuns } from "../src/views/dashboard/dashboardModel.ts";
-import { isCancelledRun } from "../src/views/disks/diskModel.ts";
+import { isCancelledRun } from "../src/runs/runState.ts";
 import {
   ESSENTIAL_EVENTS,
   JOURNAL_PAGE,

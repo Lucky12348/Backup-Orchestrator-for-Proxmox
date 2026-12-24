@@ -8,8 +8,6 @@ from app.models import ExternalDisk
 from app.schemas import (
     DiskHandoffRequest,
     DiskHandoffStatusRead,
-    DiskPreparationRequest,
-    DiskPreparationRunRead,
     ExternalDiskRead,
     ExternalDiskUpdate,
 )
@@ -21,7 +19,6 @@ from app.services.disk_handoff import (
 )
 from app.services.disk_eject import eject_dedicated_external_disk
 from app.services.activity_cleanup import cleanup_disk_preparation_runs
-from app.services.disk_preparations import get_disk_preparation_run, list_disk_preparation_runs, prepare_disk
 from app.services.disks import apply_disk_decision, list_preferred_disks, rescan_disks
 
 
@@ -116,44 +113,10 @@ def update_disk(
     return disk
 
 
-@router.post("/{disk_id}/prepare", response_model=DiskPreparationRunRead)
-def prepare_disk_route(
-    disk_id: int,
-    payload: DiskPreparationRequest,
-    db: DbSession,
-) -> DiskPreparationRunRead:
-    run = prepare_disk(
-        db,
-        disk_id=disk_id,
-        mode=payload.mode,
-        mount_base_path=payload.mount_base_path,
-        confirm_destructive=payload.confirm_destructive,
-    )
-    return DiskPreparationRunRead.model_validate(run)
-
-
-@router.get("/{disk_id}/preparation-runs", response_model=list[DiskPreparationRunRead])
-def get_preparation_runs(disk_id: int, db: DbSession) -> list[DiskPreparationRunRead]:
-    get_disk = db.get(ExternalDisk, disk_id)
-    if get_disk is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Disk not found")
-
-    return [
-        DiskPreparationRunRead.model_validate(run)
-        for run in list_disk_preparation_runs(db, disk_id)
-    ]
-
-
 @router.delete("/preparation-runs/cleanup")
 def cleanup_preparation_runs(db: DbSession, keep_last: int = 10) -> dict[str, int]:
     deleted = cleanup_disk_preparation_runs(db, keep_last=keep_last)
     return {"deleted": deleted, "keep_last": keep_last}
-
-
-@router.get("/preparation-runs/{run_id}", response_model=DiskPreparationRunRead)
-def get_preparation_run(run_id: int, db: DbSession) -> DiskPreparationRunRead:
-    run = get_disk_preparation_run(db, run_id)
-    return DiskPreparationRunRead.model_validate(run)
 
 
 @router.post("/{disk_id}/handoff-to-pbs", response_model=DiskHandoffStatusRead)

@@ -32,6 +32,11 @@ class ScheduledBackupRunStatus(str, Enum):
     CANCELLED = "cancelled"
 
 
+# `error` of a planned run cancelled by an edit or the deletion of its planning
+# (not by the operator's Cancel): it may be planned again, and the calendar hides it.
+WITHDRAWN_RUN = "planning_changed"
+
+
 class ScheduledBackupEvent(Base):
     __tablename__ = "scheduled_backup_events"
 

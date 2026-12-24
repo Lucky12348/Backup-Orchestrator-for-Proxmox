@@ -3,6 +3,7 @@ import { AlertTriangle, CheckCircle2, Info, Unplug, X, XCircle } from "lucide-re
 import { useNavigate } from "react-router-dom";
 
 import { cn } from "../components/ui/utils";
+import { errorText, isNetworkError } from "../notices";
 import { StatusIcon } from "./StatusIcon";
 import { addToast, isInboxAlert, makeToast, remainingAfter, removeToast, type Toast, type ToastInput } from "./toastStore";
 
@@ -143,4 +144,19 @@ export function useToast() {
   const context = useContext(ToastContext);
   if (!context) throw new Error("useToast outside ToastProvider");
   return context;
+}
+
+type CodeTexts = Record<string, string>;
+type ToastOverrides = Partial<ToastInput>;
+
+/** A failed request as an error toast: `toastError(error, codeTexts?, more?)`.
+ *  Nothing when PBO did not answer: the connection toast says it once (B60). */
+export function useErrorToast(t: Parameters<typeof errorText>[1]) {
+  const { toast } = useToast();
+  return useCallback(
+    (error: unknown, table?: CodeTexts, more?: ToastOverrides) => {
+      if (!isNetworkError(error)) toast({ tone: "danger", title: errorText(error, t, table), ...more });
+    },
+    [toast, t],
+  );
 }

@@ -104,7 +104,8 @@ Environment=PYTHONPATH={layout.current.as_posix()}/src
 # arriving meanwhile are merged into this run by systemd (debounce).
 ExecStart={layout.python.as_posix()} -m agent.main sync-state --settle 2
 StateDirectory=pbo-agent
-TimeoutStartSec=120
+# sync-state tries again for about two minutes while PBO cannot be reached.
+TimeoutStartSec=300
 NoNewPrivileges=yes
 PrivateTmp=yes
 ProtectHome=yes

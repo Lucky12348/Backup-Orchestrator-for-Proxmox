@@ -4,7 +4,8 @@ import { chooseSourceDatastore, getDatastores, type SourceDatastore } from "../.
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "../../components/ui/dialog";
 import { cn } from "../../components/ui/utils";
 import type { Language, TranslationDictionary } from "../../i18n";
-import { useToast } from "../../ui/toast";
+import { useErrorToast, useToast } from "../../ui/toast";
+import { errorText } from "../../notices";
 import { formatBytes } from "../../units";
 import { fill } from "../format";
 import { CloseButton } from "../resources/ProxmoxJobsSection";
@@ -30,6 +31,7 @@ export function ChooseDatastoreDialog({
 }) {
   const text = t.datastoresV2;
   const { toast } = useToast();
+  const toastError = useErrorToast(t);
   const [items, setItems] = useState<SourceDatastore[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [choice, setChoice] = useState("");
@@ -46,10 +48,10 @@ export function ChooseDatastoreDialog({
       },
       (failure: unknown) => {
         setItems([]);
-        setError(failure instanceof Error ? failure.message : t.error);
+        setError(errorText(failure, t));
       },
     );
-  }, [open, t.error]);
+  }, [open, t]);
 
   if (!open) return null;
 
@@ -62,7 +64,7 @@ export function ChooseDatastoreDialog({
       await onChanged();
       onClose();
     } catch (failure) {
-      toast({ tone: "danger", title: failure instanceof Error ? failure.message : t.error });
+      toastError(failure);
     } finally {
       setBusy(false);
     }

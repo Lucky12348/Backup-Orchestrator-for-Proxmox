@@ -32,9 +32,10 @@ import { Dialog, DialogContent, DialogDescription, DialogTitle } from "../compon
 import { cn } from "../components/ui/utils";
 import type { Language, TranslationDictionary } from "../i18n";
 import { openRunModal } from "../runs/openRun";
+import { isCancelledRun } from "../runs/runState";
 import type { ExternalBackupRun, ExternalDisk, VirtualMachine } from "../types";
 import { useAppearance } from "../ui/AppearanceProvider";
-import { useToast } from "../ui/toast";
+import { useErrorToast } from "../ui/toast";
 import { useCommands } from "../views/commands";
 import { diskActions, diskUiStatus, runKind } from "../views/disks/diskModel";
 import { DiskMark } from "../views/disks/DiskTag";
@@ -136,7 +137,7 @@ export function CommandPalette({
   const text = t.shell.palette;
   const navigate = useNavigate();
   const commands = useCommands();
-  const { toast } = useToast();
+  const toastError = useErrorToast(t);
   const { update } = useAppearance();
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
@@ -229,7 +230,7 @@ export function CommandPalette({
         id: `run:${run.id}`,
         group: "runs",
         label: fill(text.run[kind], { disk: diskName(run.disk_id) }),
-        hint: [`#${run.id}`, (t.disksV2.historyStatus as Record<string, string>)[run.current_step === "cancelled" && run.status === "failed" ? "cancelled" : run.status] ?? run.status, formatWhen(run.finished_at ?? run.started_at, language, now, t.dashboardV2)].join(" · "),
+        hint: [`#${run.id}`, (t.disksV2.historyStatus as Record<string, string>)[isCancelledRun(run) ? "cancelled" : run.status] ?? run.status, formatWhen(run.finished_at ?? run.started_at, language, now, t.dashboardV2)].join(" · "),
         keywords: `${run.id} ${diskName(run.disk_id)} ${lang === "fr" ? "exécution" : "run"}`,
         target: { kind: "run", runId: run.id },
         diskId: run.disk_id,
@@ -290,7 +291,7 @@ export function CommandPalette({
           break;
       }
     } catch (error) {
-      toast({ tone: "danger", title: error instanceof Error ? error.message : t.error, inbox: false });
+      toastError(error, undefined, { inbox: false });
     }
   }
 

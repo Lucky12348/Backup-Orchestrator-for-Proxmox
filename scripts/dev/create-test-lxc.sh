@@ -91,7 +91,7 @@ info "Looking for a Debian 13 template"
 pveam update >/dev/null
 TEMPLATE="$(pveam available --section system | awk '{print $2}' | grep -E '^debian-13-standard_.*_amd64\.tar\.(zst|xz|gz)$' | sort -V | tail -n1)"
 [[ -n "${TEMPLATE}" ]] || die "no debian-13-standard template available (pveam available --section system)."
-if ! pveam list "${TEMPLATE_STORAGE}" | grep -q "${TEMPLATE}"; then
+if ! grep -q "${TEMPLATE}" <<<"$(pveam list "${TEMPLATE_STORAGE}")"; then
   info "Downloading ${TEMPLATE}"
   pveam download "${TEMPLATE_STORAGE}" "${TEMPLATE}" >/dev/null
 fi

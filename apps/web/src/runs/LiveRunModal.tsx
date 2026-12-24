@@ -9,8 +9,8 @@ import { CancelRunButton, canCancel, cancelKind, isStopping, useCancelRun } from
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "../components/ui/dialog";
 import { cn } from "../components/ui/utils";
 import type { Language, TranslationDictionary } from "../i18n";
-import { useToast } from "../ui/toast";
 import { useRunMonitor } from "./RunMonitor";
+import { isCancelledRun } from "./runState";
 import {
   clockTime,
   copySummary,
@@ -79,7 +79,6 @@ export function LiveRunModal({ t, language }: { t: TranslationDictionary; langua
 
 export function RunView({ run, t, language }: { run: RunLike; t: TranslationDictionary; language: Language }) {
   const monitor = useRunMonitor();
-  const { toast } = useToast();
   const text = t.runModal;
   const lang = language === "fr" ? "fr" : "en";
   const entries: JournalEntry[] = (monitor.journal?.entries ?? []) as JournalEntry[];
@@ -89,7 +88,7 @@ export function RunView({ run, t, language }: { run: RunLike; t: TranslationDict
   const [cancelling, setCancelling] = useState(false);
   const { cancel: cancelRun } = useCancelRun(t, monitor.refresh);
   const running = isRunning(run);
-  const cancelled = run.status === "failed" && run.current_step === "cancelled";
+  const cancelled = isCancelledRun(run);
 
   useEffect(() => {
     if (!running) return;

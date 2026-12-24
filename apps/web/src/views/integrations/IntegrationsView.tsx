@@ -19,8 +19,10 @@ import { WIZARD_TEXT } from "../../setup/i18n";
 import { TextContext } from "../../setup/shared";
 import { RECONFIGURE_PATH } from "../../setup/logic";
 import { useConfirm } from "../../ui/confirm";
+import { useReconnect } from "../../useConnection";
 import { PageTitle } from "../../ui/PageTitle";
-import { useToast } from "../../ui/toast";
+import { useErrorToast, useToast } from "../../ui/toast";
+import { errorText } from "../../notices";
 import { ChooseDatastoreDialog } from "../datastores/ChooseDatastoreDialog";
 import { fill, formatWhen } from "../format";
 import { AgentUpdates } from "./AgentUpdates";
@@ -58,6 +60,7 @@ export function IntegrationsView({
   const [choosing, setChoosing] = useState(false);
   const text = t.integrationsV2;
   const { toast } = useToast();
+  const toastError = useErrorToast(t);
   const confirm = useConfirm();
   const [health, setHealth] = useState<Partial<Record<IntegrationKey, IntegrationHealth>>>({});
   const [testing, setTesting] = useState<Set<IntegrationKey>>(new Set(["pve", "pbs", "agent"]));
@@ -72,7 +75,7 @@ export function IntegrationsView({
     }
   }, [loadAgents]);
 
-  useEffect(() => {
+  const loadAll = useCallback(() => {
     void loadHealth()
       .then(
         (items) => setHealth(Object.fromEntries(items.map((item) => [item.key, item]))),
@@ -80,13 +83,15 @@ export function IntegrationsView({
         (error: unknown) =>
           setHealth(
             Object.fromEntries(
-              (["pve", "pbs", "agent"] as const).map((key) => [key, unknownHealth(key, error instanceof Error ? error.message : null)]),
+              (["pve", "pbs", "agent"] as const).map((key) => [key, unknownHealth(key, errorText(error, t))]),
             ),
           ),
       )
       .finally(() => setTesting(new Set()));
     void refreshAgents();
-  }, [loadHealth, refreshAgents]);
+  }, [loadHealth, refreshAgents, t]);
+  useEffect(loadAll, [loadAll]);
+  useReconnect(loadAll);
 
   async function test(key: IntegrationKey) {
     setTesting((current) => new Set(current).add(key));
@@ -95,7 +100,7 @@ export function IntegrationsView({
       setHealth((current) => ({ ...current, [key]: result }));
       toast({ tone: result.ok ? "success" : "danger", title: fill(result.ok ? text.testOk : text.testFailed, { name: text.name[key] }) });
     } catch (error) {
-      toast({ tone: "danger", title: error instanceof Error ? error.message : t.error });
+      toastError(error);
     } finally {
       setTesting((current) => {
         const next = new Set(current);
@@ -114,7 +119,7 @@ export function IntegrationsView({
       toast({ tone: "success", title: fill(text.purged, { n: deleted }) });
       await refreshAgents();
     } catch (error) {
-      toast({ tone: "danger", title: error instanceof Error ? error.message : t.error });
+      toastError(error);
     }
   }
 
@@ -124,7 +129,7 @@ export function IntegrationsView({
       await revokeRegisteredAgent(agent.id);
       await refreshAgents();
     } catch (error) {
-      toast({ tone: "danger", title: error instanceof Error ? error.message : t.error });
+      toastError(error);
     }
   }
 

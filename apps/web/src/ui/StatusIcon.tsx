@@ -81,26 +81,3 @@ const TONE: Record<StatusKind, string> = {
   skipped: "text-faint",
   pending: "text-faint",
 };
-
-/** Run / step / row status → glyph. Unknown values read as pending. */
-export function statusKind(status: string | null | undefined): StatusKind {
-  switch (status) {
-    case "running":
-    case "active":
-    case "pending_run":
-      return "running";
-    case "success":
-    case "done":
-    case "ok":
-      return "success";
-    case "failed":
-    case "error":
-    case "err":
-      return "failed";
-    case "skipped":
-    case "not_run":
-      return "skipped";
-    default:
-      return "pending";
-  }
-}

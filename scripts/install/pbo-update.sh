@@ -68,10 +68,8 @@ pbo_run_migrations() {
     set +a
     cd "${PBO_DIR}/apps/api"
     PYTHONDONTWRITEBYTECODE=1 "${PBO_DIR}/.venv/bin/python" -c '
-from app.db.init import create_tables
 from app.db.migrate import run_migrations
 from app.db.session import engine
-create_tables()
 run_migrations(engine)
 '
   )

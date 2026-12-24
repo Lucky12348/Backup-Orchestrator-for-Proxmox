@@ -221,18 +221,18 @@ def agent_build_id(settings: AgentSettings) -> str | None:
     return build_of(Path(settings.repo_path))
 
 
-def post_heartbeat(settings: AgentSettings) -> None:
+def post_heartbeat(settings: AgentSettings, *, retry: bool = False) -> None:
     payload = {
         "hostname": settings.hostname,
         "agent_version": settings.agent_version,
         "build_id": agent_build_id(settings),
         "observed_at": current_timestamp(),
     }
-    post_json(settings, "/agent/heartbeat", payload, token=settings.reporting_token)
+    post_json(settings, "/agent/heartbeat", payload, token=settings.reporting_token, retry=retry)
     logger.info("Heartbeat sent for host %s", settings.hostname)
 
 
-def post_real_disk_report(settings: AgentSettings, *, track_hotplug: bool = False) -> None:
+def post_real_disk_report(settings: AgentSettings, *, track_hotplug: bool = False, retry: bool = False) -> None:
     disks = discover_real_disks(settings)
     payload: dict[str, Any] = {
         "hostname": settings.hostname,
@@ -254,7 +254,7 @@ def post_real_disk_report(settings: AgentSettings, *, track_hotplug: bool = Fals
         logger.warning("SMART read failed: %s", exc)
     for disk in disks:
         disk.pop("_device", None)
-    post_json(settings, "/agent/disks/report", payload, token=settings.reporting_token)
+    post_json(settings, "/agent/disks/report", payload, token=settings.reporting_token, retry=retry)
     logger.info("Real disk report sent for host %s with %s disks", settings.hostname, len(disks))
 
 
@@ -305,8 +305,9 @@ def sync_state(settings: AgentSettings, *, settle_seconds: float = 0.0) -> None:
     # (see agent/hotplug.py): settle first so a burst of events = one report.
     if settle_seconds > 0:
         hotplug.settle(settle_seconds)
-    post_heartbeat(settings)
-    post_real_disk_report(settings, track_hotplug=True)
+    # B61: the host may boot faster than the PBO container.
+    post_heartbeat(settings, retry=True)
+    post_real_disk_report(settings, track_hotplug=True, retry=True)
 
 
 def prepare_external_datastore_result(
@@ -2607,37 +2608,6 @@ def run_subprocess(command: list[str], timeout_seconds: float) -> SubprocessResu
     )
 
 
-def run_subprocess_with_cwd(command: list[str], cwd: Path, timeout_seconds: float) -> SubprocessResult:
-    try:
-        completed = subprocess.run(
-            command,
-            cwd=cwd,
-            check=False,
-            capture_output=True,
-            text=True,
-            timeout=timeout_seconds,
-        )
-    except FileNotFoundError as exc:
-        missing = command[0] if command else "<unknown>"
-        raise RuntimeError(f"Required command `{missing}` was not found in PATH.") from exc
-    except subprocess.TimeoutExpired as exc:
-        stdout = exc.stdout.strip() if isinstance(exc.stdout, str) else ""
-        stderr = exc.stderr.strip() if isinstance(exc.stderr, str) else ""
-        details = [f"Command timed out after {timeout_seconds} seconds: {redact_command(command)}"]
-        if stderr:
-            details.append(f"stderr: {stderr[:500]}")
-        if stdout:
-            details.append(f"stdout: {stdout[:500]}")
-        raise RuntimeError(" ".join(details)) from exc
-
-    return SubprocessResult(
-        command=command,
-        returncode=completed.returncode,
-        stdout=completed.stdout.strip(),
-        stderr=completed.stderr.strip(),
-    )
-
-
 def run_subprocess_streaming(
     command: list[str],
     timeout_seconds: float,
@@ -2953,13 +2923,6 @@ def _combined_command_output(result: SubprocessResult) -> str:
     return "\n".join(part for part in [result.stdout.strip(), result.stderr.strip()] if part).strip()
 
 
-def _only_pbs_services_block_mount(fuser_output: str) -> bool:
-    lines = [line for line in fuser_output.splitlines() if line.strip()]
-    if not lines:
-        return False
-    return all(_is_safe_pbs_fuser_line(line) for line in lines)
-
-
 def _is_safe_pbs_fuser_line(line: str) -> bool:
     stripped = line.strip()
     if not stripped:
@@ -2978,22 +2941,6 @@ def _is_safe_pbs_fuser_line(line: str) -> bool:
         "proxmox-backup-proxy.service",
     )
     return any(token in stripped for token in safe_tokens)
-
-
-def _fuser_process_lines(fuser_output: str) -> list[str]:
-    lines: list[str] = []
-    for raw_line in fuser_output.splitlines():
-        line = raw_line.strip().casefold()
-        if not line:
-            continue
-        if _is_fuser_header_line(line) or _is_fuser_mount_label_line(line):
-            continue
-        if _is_fuser_kernel_mount_line(line):
-            continue
-        tokens = line.split()
-        if _looks_like_fuser_process_line(tokens):
-            lines.append(line)
-    return lines
 
 
 def _is_fuser_header_line(line: str) -> bool:
@@ -3402,12 +3349,42 @@ def normalize_fingerprint(value: str) -> str:
     return ":".join(cleaned[index : index + 2] for index in range(0, len(cleaned), 2))
 
 
-def post_json(settings: AgentSettings, path: str, payload: dict[str, Any], token: str | None = None) -> None:
+# B61: pauses between the tries of a report while PBO cannot be reached (about
+# two minutes in all, within TimeoutStartSec of pbo-agent-report.service).
+REPORT_RETRY_DELAYS = (2, 3, 5, *[10] * 10)
+
+
+def _app_unreachable(exc: httpx.HTTPError) -> bool:
+    """No answer from PBO, or a reverse proxy answering while it is stopped."""
+    if isinstance(exc, httpx.HTTPStatusError):
+        return exc.response.status_code in (502, 503, 504)
+    return isinstance(exc, httpx.TransportError)
+
+
+def post_json(
+    settings: AgentSettings, path: str, payload: dict[str, Any], token: str | None = None, *, retry: bool = False
+) -> None:
     base_url = settings.api_base_url.rstrip("/")
     headers = {"X-Agent-Token": token} if token else None
+    delays = iter(REPORT_RETRY_DELAYS if retry else ())
     with httpx.Client(timeout=settings.timeout_seconds, verify=app_tls_verify(settings)) as client:
-        response = client.post(f"{base_url}{path}", json=payload, headers=headers)
-        response.raise_for_status()
+        while True:
+            try:
+                response = client.post(f"{base_url}{path}", json=payload, headers=headers)
+                response.raise_for_status()
+                return
+            except httpx.HTTPError as exc:
+                delay = next(delays, None)
+                if delay is None or not _app_unreachable(exc):
+                    raise
+                logger.warning("PBO cannot be reached (%s), next try in %s s.", _http_error_text(exc), delay)
+                time.sleep(delay)
+
+
+def _http_error_text(exc: httpx.HTTPError) -> str:
+    if isinstance(exc, httpx.HTTPStatusError):
+        return f"HTTP {exc.response.status_code}"
+    return str(exc) or type(exc).__name__
 
 
 def post_progress_callback(
@@ -3622,7 +3599,12 @@ def main() -> None:
         return
 
     if args.command == "sync-state":
-        sync_state(settings, settle_seconds=args.settle)
+        try:
+            sync_state(settings, settle_seconds=args.settle)
+        except httpx.HTTPError as exc:
+            # One line in the journal, no traceback: the timer tries again.
+            logger.error("Report not sent to PBO at %s: %s", settings.api_base_url, _http_error_text(exc))
+            raise SystemExit(1) from None
         return
 
     if args.command == "report-disks":

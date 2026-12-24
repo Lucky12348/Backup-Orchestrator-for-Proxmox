@@ -155,8 +155,3 @@ export function useRunMonitor(): RunMonitorValue {
   if (!value) throw new Error("useRunMonitor outside RunMonitorProvider");
   return value;
 }
-
-/** Optional variant for components that may render outside the shell (tests, wizard). */
-export function useOptionalRunMonitor(): RunMonitorValue | null {
-  return useContext(RunMonitorContext);
-}

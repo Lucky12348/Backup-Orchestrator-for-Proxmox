@@ -2,7 +2,6 @@ from pydantic import BaseModel, Field
 from datetime import datetime
 
 from app.schemas.base import UTCDateTimeModel
-from app.schemas.virtual_machine import VirtualMachineRead
 
 
 class ProxmoxStatusRead(UTCDateTimeModel):

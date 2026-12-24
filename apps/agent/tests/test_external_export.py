@@ -13,9 +13,7 @@ from agent.main import (
     _assert_safe_pbo_datastore_mount_path,
     _expected_pbo_datastore_mount_paths,
     _find_mount_source,
-    _fuser_process_lines,
     _is_safe_pbs_fuser_line,
-    _only_pbs_services_block_mount,
     bytes_to_gb,
     cleanup_external_export_objects_result,
     eject_dedicated_pbs_datastore_result,
@@ -481,10 +479,7 @@ class ExternalExportDatastoreCreateTests(TestCase):
             "                     backup    13053 F.... proxmox-backup-\n"
         )
 
-        self.assertEqual(len(_fuser_process_lines(output)), 1)
-        self.assertIn("proxmox-backup-", _fuser_process_lines(output)[0])
         self.assertTrue(all(_is_safe_pbs_fuser_line(line) for line in output.splitlines()))
-        self.assertTrue(_only_pbs_services_block_mount(output))
 
     def test_eject_busy_datastore_with_truncated_pbs_fuser_output_retries_umount(self):
         with tempfile.TemporaryDirectory() as temp_dir:

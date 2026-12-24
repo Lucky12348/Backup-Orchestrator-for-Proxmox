@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { useNow } from "../../ui/useNow";
+import { useReconnect } from "../../useConnection";
 import { CalendarClock, ChevronDown, HardDrive, Search, ShieldCheck, Trash2, Unplug, Wrench } from "lucide-react";
 import { Link, useLocation } from "react-router-dom";
 
@@ -76,6 +77,7 @@ export function ActivityView({ language, t, refreshKey, onCleanup, cleaning, fet
   useEffect(() => {
     void load();
   }, [load, refreshKey]);
+  useReconnect(() => void load());
 
   const stepTexts = useMemo(() => handoffStepTexts(t), [t]);
   const summary = (item: ActivityItem) => activitySummary(item, text.summary, language, stepTexts);

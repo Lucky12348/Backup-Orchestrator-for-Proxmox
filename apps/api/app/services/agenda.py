@@ -27,8 +27,10 @@ from sqlalchemy.orm import Session
 
 from app.models import ExternalBackupRun, ExternalDisk, ScheduledBackupEvent, ScheduledBackupRun, ScheduledBackupRunStatus
 from app.models.backup_run import BackupRunStatus
+from app.models.scheduled_backup import WITHDRAWN_RUN
 from app.services import pve_schedule, recurrence
 from app.services.disk_identity import disk_matches_serial
+from app.services.run_control import CANCELLED_STEP
 from app.services.run_log import run_kind
 
 logger = logging.getLogger(__name__)
@@ -54,6 +56,13 @@ _BACKUP_STATUS = {
     BackupRunStatus.SUCCESS: "success",
     BackupRunStatus.FAILED: "failed",
 }
+
+
+def _backup_status(run: ExternalBackupRun) -> str:
+    if run.status == BackupRunStatus.FAILED and run.current_step == CANCELLED_STEP:
+        return "cancelled"  # B59: the operator's choice, not a failure
+    return _BACKUP_STATUS.get(run.status, "running")
+
 
 _cache_lock = threading.Lock()
 _proxmox_cache: tuple[float, list[dict[str, Any]] | None, str | None] | None = None
@@ -120,12 +129,17 @@ def planned_items(db: Session, start: datetime, end: datetime, now: datetime, di
         kind = "monthly" if getattr(event.recurrence_type, "value", event.recurrence_type) == "monthly" else "external"
         occurrences = set(recurrence.expand(event, start, end)) if event.enabled else set()
         # "Run now" runs are not occurrences: show them where they happened.
-        extra = [run.scheduled_for for run in runs if run.event_id == event.id and start <= run.scheduled_for <= end]
+        # Those of a schedule since changed or disabled are not shown at their old time.
+        extra = [
+            run.scheduled_for
+            for run in runs
+            if run.event_id == event.id and start <= run.scheduled_for <= end and run.error != WITHDRAWN_RUN
+        ]
         for scheduled_for in sorted(occurrences | set(extra)):
             run = by_key.get((event.id, scheduled_for))
             backup = db.get(ExternalBackupRun, run.backup_run_id) if run and run.backup_run_id else None
             if backup is not None:
-                status = _BACKUP_STATUS.get(backup.status, "running")
+                status = _backup_status(backup)
                 starts_at = backup.started_at
                 ends_at = backup.finished_at or max(now, backup.started_at + timedelta(minutes=15))
             else:
@@ -156,7 +170,7 @@ def planned_items(db: Session, start: datetime, end: datetime, now: datetime, di
                     "disk_serial": serial,
                     "disk_label": _disk_label(disks, serial, event.disk_label_or_model if serial == event.disk_serial else None),
                     "progress_percent": backup.progress_percent if backup else None,
-                    "message": (backup.message if backup else (run.error if run else None)),
+                    "message": (backup.message if backup else (run.error if run and run.error != WITHDRAWN_RUN else None)),
                     "read_only": False,
                 }
             )
@@ -184,7 +198,7 @@ def manual_items(db: Session, start: datetime, end: datetime, now: datetime, lin
                 "ends_at": _iso(max(finished, run.started_at + timedelta(minutes=15))),
                 "scheduled_for": None,
                 "window_ends_at": None,
-                "status": _BACKUP_STATUS.get(run.status, "running"),
+                "status": _backup_status(run),
                 "event_id": None,
                 "planning_run_id": None,
                 "backup_run_id": run.id,

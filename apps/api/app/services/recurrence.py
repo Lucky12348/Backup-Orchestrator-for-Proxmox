@@ -20,7 +20,7 @@ clamped to the last day of shorter months (31 → 30 → 28/29).
 from __future__ import annotations
 
 import calendar
-from datetime import date, datetime, timedelta, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -180,7 +180,3 @@ def disk_serial_for(event: Any, scheduled_for: datetime) -> str:
     serials = rotation_serials(event)
     index = occurrence_index(event, scheduled_for)
     return serials[(index or 0) % len(serials)]
-
-
-def local_day(utc_naive: datetime, zone_name: str | None) -> date:
-    return to_local(utc_naive, _zone(zone_name)).date()

@@ -168,13 +168,6 @@ def complete_setup(db: Session) -> dict[str, Any]:
     return {**progress, "current_step": "done", "completed": True}
 
 
-def reset_setup_progress(db: Session) -> None:
-    row = _row(db)
-    if row is not None:
-        db.delete(row)
-        db.commit()
-
-
 # --- Host agent ---------------------------------------------------------------
 
 

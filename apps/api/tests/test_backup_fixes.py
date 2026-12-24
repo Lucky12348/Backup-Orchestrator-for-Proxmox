@@ -399,12 +399,28 @@ def test_api_url_opened_in_a_tab_is_authenticated(client):
     assert client.get("/api/v1/auth/me", headers=headers).status_code == 200
 
 
-def test_cross_site_writes_are_refused(client):
+@pytest.mark.parametrize(
+    ("site", "expected"),
+    [
+        ("same-origin", 200),
+        ("none", 200),
+        (None, 200),  # plain http://, old browser, curl: SameSite=Lax is the guard
+        ("same-site", 403),  # another app on the same domain gets the Lax cookie
+        ("cross-site", 403),
+        ("something-new", 403),
+    ],
+)
+def test_writes_only_from_this_origin(client, site, expected):
     assert client.post("/api/v1/setup/admin", json=ADMIN).status_code == 201
-    cross = client.put("/api/v1/auth/me/preferences", json={"language": "fr"}, headers={"Sec-Fetch-Site": "cross-site"})
-    assert cross.status_code == 403
-    same = client.put("/api/v1/auth/me/preferences", json={"language": "fr"}, headers={"Sec-Fetch-Site": "same-origin"})
-    assert same.status_code == 200
+    headers = {"Sec-Fetch-Site": site} if site else {}
+    assert client.put("/api/v1/auth/me/preferences", json={"language": "fr"}, headers=headers).status_code == expected
+
+
+def test_writes_work_behind_a_reverse_proxy(client):
+    """The proxy rewrites Host: the browser's label is what counts, not Origin == Host."""
+    assert client.post("/api/v1/setup/admin", json=ADMIN).status_code == 201
+    headers = {"Origin": "https://backup.example.org", "X-Forwarded-Host": "backup.example.org", "Sec-Fetch-Site": "same-origin"}
+    assert client.put("/api/v1/auth/me/preferences", json={"language": "fr"}, headers=headers).status_code == 200
 
 
 def test_readiness_codes_are_translated_by_the_ui():

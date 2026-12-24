@@ -390,6 +390,15 @@ cancel takes effect when the step ends); a preparation (wipe, datastore
 creation) always finishes first. Journal lines from before B55 keep the text
 they were written with.
 
+### 1.9 Real-use bugs, migrations, CI — Done — 2026-12-24 (B58–B61, B8, B10, B11)
+
+Plannings can be deleted, disabled or moved while a run waits (only a running
+one blocks); a cancelled run is shown as cancelled everywhere; one toast while
+PBO does not answer, then the data reloads; the agent's report retries at host
+boot. Every table is owned by Alembic (baseline tested on PostgreSQL in CI),
+ruff `E4,E7,E9,F` blocks the CI, writes from another site of the same domain
+are refused, a test covers a disk's whole journey, dead code removed.
+
 ## 2. CI/CD — Not started
 
 - No `.github/workflows` exists. Add a pipeline that at minimum lints and tests

@@ -232,7 +232,7 @@ pbo_setup_postgres() {
     return
   fi
   password="$(openssl rand -hex 24)"
-  if runuser -u postgres -- psql -tAc "SELECT 1 FROM pg_roles WHERE rolname='${PBO_USER}'" | grep -q 1; then
+  if grep -q 1 <<<"$(runuser -u postgres -- psql -tAc "SELECT 1 FROM pg_roles WHERE rolname='${PBO_USER}'")"; then
     runuser -u postgres -- psql -q -c "ALTER ROLE ${PBO_USER} WITH LOGIN PASSWORD '${password}'"
   else
     runuser -u postgres -- psql -q -c "CREATE ROLE ${PBO_USER} WITH LOGIN PASSWORD '${password}'"

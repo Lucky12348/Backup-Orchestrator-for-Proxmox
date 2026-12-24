@@ -39,7 +39,7 @@ def _every_hook(disk):
     notifications.run_finished(_run(id=11, verify_only=True, current_step="verify_failed"), disk)
     notifications.run_finished(_run(id=12, status="success", repair=True), disk)
     notifications.unsafe_removal(disk)
-    notifications.disk_to_plug(disk, "Weekly rotation", "19:37")
+    notifications.disk_to_plug(disk, "Weekly rotation", "19:37", occurrence="1:2026-11-18T18:37:00")
     notifications.rotation_missed(None, "Weekly rotation", disk_label="🟢 Rotation B", occurrence="3")
     notifications.backup_stale(disk, 12)
     notifications.disk_space(disk, 91, 455, 500)

@@ -346,7 +346,7 @@ export function itemActions(item: AgendaItem): ItemAction[] {
   const actions: ItemAction[] = [];
   if (item.status === "to_confirm" && item.planning_run_id) actions.push("confirm", "cancel");
   if (item.status === "running" && item.backup_run_id) actions.push("follow");
-  else if ((item.status === "success" || item.status === "failed") && item.backup_run_id) actions.push("report");
+  else if ((item.status === "success" || item.status === "failed" || item.status === "cancelled") && item.backup_run_id) actions.push("report");
   else if (item.event_id && (item.status === "planned" || item.status === "waiting_disk" || item.status === "missed")) actions.push("run_now");
   if (item.event_id) actions.push("edit");
   return actions;
@@ -355,23 +355,6 @@ export function itemActions(item: AgendaItem): ItemAction[] {
 // --- Planning form (create / edit dialog) ------------------------------------------------
 
 export type Recurrence = "once" | "daily" | "weekly" | "monthly";
-
-export interface PlanningForm {
-  title: string;
-  diskSerials: string[]; // rotation order
-  recurrence: Recurrence;
-  interval: number;
-  /** First occurrence, wall time in the planning zone. */
-  day: Day;
-  hour: number;
-  minute: number;
-  windowMinutes: number;
-  confirmation: boolean;
-  autoEject: boolean;
-  vmGroups: string[];
-  datastore: string;
-  enabled: boolean;
-}
 
 export interface EventLike {
   title: string;
@@ -386,115 +369,6 @@ export interface EventLike {
   window_duration_minutes: number;
   start_mode: "auto_on_disk_detected" | "manual_confirmation";
   auto_eject_after_success: boolean;
-}
-
-export function emptyForm(start: Date, tz: string, datastore: string): PlanningForm {
-  const p = zoned(start, tz);
-  return {
-    title: "",
-    diskSerials: [],
-    recurrence: "weekly",
-    interval: 1,
-    day: { y: p.y, m: p.m, d: p.d },
-    hour: p.h,
-    minute: p.min - (p.min % 15),
-    windowMinutes: 240,
-    confirmation: false,
-    autoEject: true,
-    vmGroups: [],
-    datastore,
-    enabled: true,
-  };
-}
-
-export function formFromEvent(event: EventLike, tz: string): PlanningForm {
-  const p = zoned(new Date(event.window_starts_at), tz);
-  const serials = event.rotation_disk_serials?.length ? event.rotation_disk_serials : [event.disk_serial];
-  const interval = Number((event.recurrence_config ?? {}).interval ?? 1) || 1;
-  return {
-    title: event.title,
-    diskSerials: [...serials],
-    recurrence: event.recurrence_type,
-    interval,
-    day: { y: p.y, m: p.m, d: p.d },
-    hour: p.h,
-    minute: p.min,
-    windowMinutes: event.window_duration_minutes,
-    confirmation: event.start_mode === "manual_confirmation",
-    autoEject: event.auto_eject_after_success,
-    vmGroups: [...(event.vm_groups ?? [])],
-    datastore: event.datastore,
-    enabled: event.enabled,
-  };
-}
-
-export type FormProblem = "title" | "disks" | "datastore" | "interval" | "window";
-
-export function formProblems(form: PlanningForm): FormProblem[] {
-  const problems: FormProblem[] = [];
-  if (!form.title.trim()) problems.push("title");
-  if (!form.diskSerials.length) problems.push("disks");
-  if (!form.datastore.trim()) problems.push("datastore");
-  if (!(form.interval >= 1 && form.interval <= 52)) problems.push("interval");
-  if (!(form.windowMinutes >= 15 && form.windowMinutes <= 7 * 24 * 60)) problems.push("window");
-  return problems;
-}
-
-/** Dialog → POST/PATCH /planning/events payload. The time is converted from the planning zone. */
-export function formToPayload(form: PlanningForm, tz: string) {
-  return {
-    title: form.title.trim(),
-    enabled: form.enabled,
-    disk_serial: form.diskSerials[0],
-    rotation_disk_serials: form.diskSerials,
-    vm_groups: form.vmGroups,
-    datastore: form.datastore.trim(),
-    recurrence_type: form.recurrence,
-    recurrence_config: form.recurrence === "once" ? null : { interval: form.interval },
-    timezone: tz,
-    window_starts_at: zonedToUtc(form.day, form.hour, form.minute, tz).toISOString(),
-    window_duration_minutes: form.windowMinutes,
-    start_mode: form.confirmation ? "manual_confirmation" : "auto_on_disk_detected",
-    auto_eject_after_success: form.autoEject,
-  } as const;
-}
-
-export interface SentenceTexts {
-  once: string; // "Le {date} à {time}"
-  daily: string; // "Chaque jour à {time}"
-  dailyN: string; // "Tous les {n} jours à {time}"
-  weekly: string; // "Chaque {weekday} à {time}"
-  weeklyN: string; // "Un {weekday} sur {n} à {time}"
-  monthly: string; // "Le {day} de chaque mois à {time}"
-  monthlyN: string; // "Le {day}, tous les {n} mois, à {time}"
-  onDisk: string; // ", sur {disk}"
-  rotation: string; // ", sur {disks} en alternance"
-  then: string; // " puis "
-}
-
-const pad = (value: number) => String(value).padStart(2, "0");
-
-/** « Chaque dimanche à 09:00, sur WD 4 To puis Toshiba 3 To en alternance ». */
-export function recurrenceSentence(form: PlanningForm, diskNames: readonly string[], texts: SentenceTexts, lang: Lang): string {
-  const time = `${pad(form.hour)}:${pad(form.minute)}`;
-  const weekday = weekdayName(weekdayOf(form.day), lang, "long");
-  const n = String(form.interval);
-  const date = `${form.day.d} ${monthName(form.day.m, lang)} ${form.day.y}`;
-  const template = {
-    once: texts.once,
-    daily: form.interval > 1 ? texts.dailyN : texts.daily,
-    weekly: form.interval > 1 ? texts.weeklyN : texts.weekly,
-    monthly: form.interval > 1 ? texts.monthlyN : texts.monthly,
-  }[form.recurrence];
-  const base = template
-    .replace("{time}", time)
-    .replace("{weekday}", weekday)
-    .replace("{n}", n)
-    .replace("{day}", String(form.day.d))
-    .replace("{date}", date);
-  if (!diskNames.length) return base;
-  if (diskNames.length === 1) return base + texts.onDisk.replace("{disk}", diskNames[0]);
-  return base + texts.rotation.replace("{disks}", diskNames.join(texts.then));
 }
 
 /** Click on an empty slot → creation pre-filled with that day and hour. */

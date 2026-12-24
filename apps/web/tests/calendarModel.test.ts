@@ -3,11 +3,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
-  emptyForm,
   feedUrl,
-  formFromEvent,
-  formProblems,
-  formToPayload,
   itemActions,
   itemTone,
   layoutDay,
@@ -16,14 +12,12 @@ import {
   nowMinutes,
   periodTitle,
   placeDay,
-  recurrenceSentence,
   stepAnchor,
   viewRange,
   visibleDays,
   zoned,
   zonedToUtc,
   type AgendaItem,
-  type SentenceTexts,
 } from "../src/views/planning/calendarModel.ts";
 
 const PARIS = "Europe/Paris";
@@ -120,55 +114,10 @@ test("colours by state and actions of the detail panel", () => {
   assert.deepEqual(itemActions(item()), ["run_now", "edit"]);
   assert.deepEqual(itemActions(item({ status: "running", backup_run_id: 4 })), ["follow", "edit"]);
   assert.deepEqual(itemActions(item({ status: "success", backup_run_id: 4 })), ["report", "edit"]);
+  assert.deepEqual(itemActions(item({ status: "cancelled", backup_run_id: 4 })), ["report", "edit"]);
   assert.deepEqual(itemActions(item({ status: "to_confirm", planning_run_id: 9 })), ["confirm", "cancel", "edit"]);
   assert.deepEqual(itemActions(item({ kind: "manual", event_id: null, status: "success", backup_run_id: 3 })), ["report"]);
   assert.deepEqual(itemActions(item({ kind: "proxmox", read_only: true })), []);
-});
-
-const FR: SentenceTexts = {
-  once: "Le {date} à {time}",
-  daily: "Chaque jour à {time}",
-  dailyN: "Tous les {n} jours à {time}",
-  weekly: "Chaque {weekday} à {time}",
-  weeklyN: "Un {weekday} sur {n} à {time}",
-  monthly: "Le {day} de chaque mois à {time}",
-  monthlyN: "Le {day}, tous les {n} mois, à {time}",
-  onDisk: ", sur {disk}",
-  rotation: ", sur {disks} en alternance",
-  then: " puis ",
-};
-
-test("recurrence sentence (mockup example)", () => {
-  const form = { ...emptyForm(new Date("2026-11-15T08:00:00Z"), PARIS, "main"), recurrence: "weekly" as const };
-  assert.equal(
-    recurrenceSentence(form, ["WD 4 To", "Toshiba 3 To"], FR, "fr"),
-    "Chaque dimanche à 09:00, sur WD 4 To puis Toshiba 3 To en alternance",
-  );
-  assert.equal(recurrenceSentence({ ...form, interval: 2 }, ["WD 4 To"], FR, "fr"), "Un dimanche sur 2 à 09:00, sur WD 4 To");
-  assert.equal(recurrenceSentence({ ...form, recurrence: "monthly" }, [], FR, "fr"), "Le 15 de chaque mois à 09:00");
-  assert.equal(recurrenceSentence({ ...form, recurrence: "once" }, [], FR, "fr"), "Le 15 novembre 2026 à 09:00");
-});
-
-test("dialog ⇄ API payload, in the planning zone", () => {
-  const form = {
-    ...emptyForm(new Date("2026-11-15T08:00:00Z"), PARIS, "main"),
-    title: "Rotation",
-    diskSerials: ["WD-A", "TOSH-B"],
-    interval: 2,
-    confirmation: true,
-    vmGroups: ["vm/100"],
-  };
-  assert.deepEqual(formProblems(form), []);
-  const payload = formToPayload(form, PARIS);
-  assert.equal(payload.window_starts_at, "2026-11-15T08:00:00.000Z");
-  assert.equal(payload.disk_serial, "WD-A");
-  assert.deepEqual(payload.rotation_disk_serials, ["WD-A", "TOSH-B"]);
-  assert.deepEqual(payload.recurrence_config, { interval: 2 });
-  assert.equal(payload.start_mode, "manual_confirmation");
-  assert.equal(payload.timezone, PARIS);
-  const back = formFromEvent({ ...payload, recurrence_type: "weekly", enabled: true } as never, PARIS);
-  assert.deepEqual([back.hour, back.minute, back.interval, back.diskSerials], [9, 0, 2, ["WD-A", "TOSH-B"]]);
-  assert.deepEqual(formProblems({ ...form, title: " ", diskSerials: [], interval: 60 }), ["title", "disks", "interval"]);
 });
 
 test("export URL keeps the token and adds the options", () => {

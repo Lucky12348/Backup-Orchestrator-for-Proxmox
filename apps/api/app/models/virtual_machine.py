@@ -1,7 +1,7 @@
 from datetime import datetime
 from enum import Enum
 
-from sqlalchemy import Boolean, DateTime, Enum as SqlEnum, Integer, String, UniqueConstraint
+from sqlalchemy import Boolean, DateTime, Enum as SqlEnum, Index, Integer, String, UniqueConstraint, text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.base import Base
@@ -16,6 +16,14 @@ class VirtualMachine(Base):
     __tablename__ = "virtual_machines"
     __table_args__ = (
         UniqueConstraint("source", "external_id", name="uq_virtual_machines_source_external_id"),
+        Index(
+            "ix_virtual_machines_source_external_id",
+            "source",
+            "external_id",
+            unique=True,
+            postgresql_where=text("external_id IS NOT NULL"),
+            sqlite_where=text("external_id IS NOT NULL"),
+        ),
     )
 
     id: Mapped[int] = mapped_column(primary_key=True)

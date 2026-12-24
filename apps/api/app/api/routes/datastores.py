@@ -31,11 +31,6 @@ def get_health(db: DbSession) -> dict:
     return datastore_health.read_health(db) or {"checked": False, "source": None, "disks": {}, "blocked_events": [], "datastores": []}
 
 
-@router.post("/health/check")
-def run_check(db: DbSession) -> dict:
-    return datastore_health.check(db)
-
-
 @router.put("/source")
 def choose_source(payload: SourceChoice, db: DbSession) -> dict:
     """"Choose another datastore": setting + plannings, then a new check."""

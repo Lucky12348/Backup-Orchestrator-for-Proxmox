@@ -6,7 +6,8 @@ import { AUTH_EXPIRED_EVENT } from "./api";
 import { AuthProvider, useAuth } from "./AuthContext";
 import { LoginPage } from "./pages/LoginPage";
 import { SETUP_PATH, reconfigureStep, setupRedirect } from "./setup/logic";
-import { AppShellV2, LegacyPage } from "./shell/AppShellV2";
+import { AppShellV2 } from "./shell/AppShellV2";
+import { ConnectionToast } from "./shell/ConnectionToast";
 import { NoticeToasts } from "./shell/NoticeToasts";
 import { DashboardView } from "./views/dashboard/DashboardView";
 import { DisksView } from "./views/disks/DisksView";
@@ -27,7 +28,9 @@ import { ErrorBanner } from "./components/ErrorBanner";
 import { LoadingBlock } from "./components/LoadingBlock";
 import { useAppData } from "./hooks/useAppData";
 import { translations, type Language } from "./i18n";
+import { errorText } from "./notices";
 import type { ExternalDisk } from "./types";
+import { useOnline } from "./useConnection";
 
 interface ConfirmState {
   title: string;
@@ -60,7 +63,6 @@ function AuthenticatedApp() {
     isSaving,
     proxmoxSyncing,
     pbsSyncing,
-    pbsInventoryByVmId,
     load,
     refresh,
     dismissNotice,
@@ -148,7 +150,7 @@ function AuthenticatedApp() {
       <div className="centered-shell">
         <section className="panel-card panel-narrow">
           <h1 className="page-title">{t.error}</h1>
-          {error ? <ErrorBanner dismissLabel={t.dismiss} message={error} /> : null}
+          {error ? <ErrorBanner dismissLabel={t.dismiss} message={errorText(error, t)} /> : null}
           <button className="action-button" onClick={() => void load()} type="button">
             {t.retry}
           </button>
@@ -161,6 +163,7 @@ function AuthenticatedApp() {
     <>
       <AppShellV2 language={language} onLanguageChange={handleLanguageChange} t={t} disks={data.disks} vms={data.vms}>
         {/* B26: no global banner, every notice is a toast. */}
+        <ConnectionToast t={t} />
         <NoticeToasts notices={notices} onShown={dismissNotice} t={t} />
 
         <CommandsProvider value={{ backup: handleExternalBackupRequest, eject: handleDiskEjectRequest, refresh }}>
@@ -308,10 +311,11 @@ function AppInner() {
   const navigate = useNavigate();
   // We need t for LoginPage — use default language here
   const t = translations[language];
+  const online = useOnline();
 
   const loading = (
     <div className="centered-shell">
-      <LoadingBlock label={t.loading} />
+      <LoadingBlock label={online ? t.loading : t.apiErrors.network} />
     </div>
   );
   const wizard = (

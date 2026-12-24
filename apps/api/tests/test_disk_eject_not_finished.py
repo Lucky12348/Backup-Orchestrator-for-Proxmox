@@ -6,7 +6,6 @@ from fastapi import HTTPException
 from sqlalchemy import create_engine, select
 from sqlalchemy.orm import Session
 
-from app.core.config import Settings
 from app.db.base import Base
 from app.models import BackupRunStatus, ExternalBackupRun, ExternalDisk
 from app.services.disk_eject import (

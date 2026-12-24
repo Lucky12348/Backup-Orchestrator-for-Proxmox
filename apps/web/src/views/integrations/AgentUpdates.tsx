@@ -3,7 +3,7 @@ import { ArrowUpCircle, Loader2 } from "lucide-react";
 
 import { getAgentUpdates, updateAgentNow, type AgentUpdatesOverview } from "../../api";
 import type { Language, TranslationDictionary } from "../../i18n";
-import { useToast } from "../../ui/toast";
+import { useErrorToast, useToast } from "../../ui/toast";
 import { StatusDot } from "../../ui/StatusDot";
 import { fill, formatWhen } from "../format";
 import { canUpdateNow, shortBuild, UPDATE_TONE } from "./integrationsModel";
@@ -30,6 +30,7 @@ export function AgentUpdates({
 }) {
   const text = t.integrationsV2.update;
   const { toast } = useToast();
+  const toastError = useErrorToast(t);
   const [overview, setOverview] = useState<AgentUpdatesOverview | null>(null);
   const [starting, setStarting] = useState<number | null>(null);
   const refresh = useCallback(() => load().then(setOverview, () => undefined), [load]);
@@ -50,8 +51,7 @@ export function AgentUpdates({
       await updateAgentNow(agentId);
       toast({ tone: "success", title: fill(text.started, { host }) });
     } catch (error) {
-      const code = (error as { code?: string }).code;
-      toast({ tone: "danger", title: (code && (text.errors as Record<string, string>)[code]) || (error instanceof Error ? error.message : String(error)) });
+      toastError(error, text.errors);
     } finally {
       setStarting(null);
       await refresh();

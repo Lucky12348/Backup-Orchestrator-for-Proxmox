@@ -69,15 +69,6 @@ export function previousStep(step: WizardStep, notificationsEnabled: boolean = N
   return index > 0 ? steps[index - 1] : null;
 }
 
-export function detectLanguage(languages: readonly string[] | undefined): WizardLanguage {
-  for (const language of languages ?? []) {
-    const code = language.toLowerCase().slice(0, 2);
-    if (code === "fr") return "fr";
-    if (code === "en") return "en";
-  }
-  return "en";
-}
-
 export function resolveTheme(preference: ThemePreference, systemPrefersDark: boolean): "light" | "dark" {
   if (preference === "system") return systemPrefersDark ? "dark" : "light";
   return preference;
@@ -134,14 +125,4 @@ export function secondsUntil(iso: string, now: number): number {
 export function formatCountdown(seconds: number): string {
   const minutes = Math.floor(seconds / 60);
   return `${minutes}:${String(seconds % 60).padStart(2, "0")}`;
-}
-
-export interface PbsCandidateLike {
-  vmid: number;
-  suggested_url: string | null;
-}
-
-/** URL to pre-fill for a selected VM (empty when nothing was detected). */
-export function suggestedPbsUrl(candidates: readonly PbsCandidateLike[], vmid: number | null): string {
-  return candidates.find((candidate) => candidate.vmid === vmid)?.suggested_url ?? "";
 }

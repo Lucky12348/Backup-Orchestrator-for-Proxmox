@@ -14,11 +14,11 @@ from app.models import (
     ExternalBackupRun,
     ExternalDisk,
     ScheduledBackupEvent,
-    ScheduledBackupRecurrenceType,
     ScheduledBackupRun,
     ScheduledBackupRunStatus,
     ScheduledBackupStartMode,
 )
+from app.models.scheduled_backup import WITHDRAWN_RUN
 from app.services import recurrence
 from app.services import notifications
 from app.services.disk_identity import (
@@ -30,10 +30,41 @@ from app.services.external_backups import (
     execute_external_backup_run,
     run_external_backup,
 )
+from app.services.run_control import CANCELLED_STEP
 
 logger = logging.getLogger(__name__)
 _scheduler_stop = threading.Event()
 _scheduler_thread: threading.Thread | None = None
+# One planning change at a time (single process): without it, a tick holding a
+# run it read as "pending" could start the backup of a planning being deleted.
+# Take it BEFORE reading the planning, commit before releasing it.
+planning_lock = threading.RLock()
+
+# Planned runs whose backup has not started: they disappear with their planning.
+NOT_STARTED_STATUSES = (
+    ScheduledBackupRunStatus.PENDING,
+    ScheduledBackupRunStatus.WAITING_FOR_DISK,
+    ScheduledBackupRunStatus.WAITING_FOR_CONFIRMATION,
+    ScheduledBackupRunStatus.WAITING_FOR_EXTERNAL_BACKUP,
+)
+# What decides when a planned run happens and with which disk.
+SCHEDULE_FIELDS = (
+    "recurrence_type",
+    "recurrence_config",
+    "timezone",
+    "window_starts_at",
+    "window_duration_minutes",
+    "disk_serial",
+    "rotation_disk_serials",
+)
+
+
+class PlanningRunActiveError(Exception):
+    """The planning cannot be deleted: its backup is running."""
+
+    def __init__(self, backup_run_id: int) -> None:
+        super().__init__("The backup of this planning is running.")
+        self.backup_run_id = backup_run_id
 
 
 def start_planning_scheduler(settings: Settings | None = None) -> None:
@@ -61,13 +92,12 @@ def stop_planning_scheduler() -> None:
 
 def scheduler_tick(now: datetime | None = None) -> None:
     current_time = now or datetime.utcnow()
-    with SessionLocal() as db:
+    with planning_lock, SessionLocal() as db:
         create_due_runs(db, current_time)
         process_runs(db, current_time)
 
 
 def create_due_runs(db: Session, now: datetime) -> None:
-    horizon = now + timedelta(hours=24)
     events = list(
         db.scalars(
             select(ScheduledBackupEvent).where(
@@ -77,9 +107,73 @@ def create_due_runs(db: Session, now: datetime) -> None:
         )
     )
     for event in events:
-        for occurrence in expand_occurrences(event, now - timedelta(hours=24), horizon):
-            _ensure_run(db, event, occurrence)
+        _ensure_runs(db, event, now, now + timedelta(hours=24))
     db.commit()
+
+
+def _ensure_runs(db: Session, event: ScheduledBackupEvent, now: datetime, until: datetime) -> None:
+    window = timedelta(minutes=event.window_duration_minutes)
+    for occurrence in expand_occurrences(event, now - timedelta(hours=24), until):
+        # A window already over when the planning was (re)scheduled or enabled
+        # was never this planning's: no "missed" run nor alert for it.
+        if occurrence + window >= event.updated_at:
+            _ensure_run(db, event, occurrence, now)
+
+
+def delete_planning(db: Session, event: ScheduledBackupEvent) -> None:
+    """Soft delete. The runs that have not started are cancelled in the same
+    transaction; only a running backup refuses (PlanningRunActiveError)."""
+    now = datetime.utcnow()
+    for run in db.scalars(
+        select(ScheduledBackupRun).where(
+            ScheduledBackupRun.event_id == event.id, ScheduledBackupRun.status == ScheduledBackupRunStatus.RUNNING
+        )
+    ):
+        _sync_linked_backup_state(db, event, run, now)  # finished since the last tick?
+        if run.status == ScheduledBackupRunStatus.RUNNING and run.backup_run_id is not None:
+            raise PlanningRunActiveError(run.backup_run_id)
+    withdraw_runs(db, event, now)
+    event.enabled = False
+    event.deleted_at = now
+    event.updated_at = now
+    db.add(event)
+    db.commit()
+
+
+def update_planning(db: Session, event: ScheduledBackupEvent, values: dict) -> None:
+    """Apply an edit. Disabled, or its schedule or disks changed: the runs
+    waiting for the old one are cancelled, the new ones created at once."""
+    now = datetime.utcnow()
+    before = (event.enabled, *(getattr(event, field) for field in SCHEDULE_FIELDS))
+    for field, value in values.items():
+        setattr(event, field, value)
+    event.updated_at = now
+    if before != (event.enabled, *(getattr(event, field) for field in SCHEDULE_FIELDS)):
+        withdraw_runs(db, event, now)
+        db.flush()  # the session does not autoflush: _ensure_run reads the runs back
+        if event.enabled:
+            _ensure_runs(db, event, now, now + timedelta(hours=24))
+    db.add(event)
+    db.commit()
+
+
+def withdraw_runs(db: Session, event: ScheduledBackupEvent, now: datetime) -> None:
+    for run in db.scalars(
+        select(ScheduledBackupRun).where(
+            ScheduledBackupRun.event_id == event.id, ScheduledBackupRun.status.in_(NOT_STARTED_STATUSES)
+        )
+    ):
+        _withdraw_run(db, event, run, now)
+
+
+def _withdraw_run(db: Session, event: ScheduledBackupEvent, run: ScheduledBackupRun, now: datetime) -> None:
+    run.status = ScheduledBackupRunStatus.CANCELLED
+    run.finished_at = now
+    run.updated_at = now
+    run.error = WITHDRAWN_RUN
+    db.add(run)
+    if run.reminder_sent_at is not None:  # maybe still held (quiet hours, daily summary)
+        notifications.withdraw_disk_to_plug(db, f"{event.id}:{run.scheduled_for.isoformat()}")
 
 
 def process_runs(db: Session, now: datetime) -> None:
@@ -87,27 +181,31 @@ def process_runs(db: Session, now: datetime) -> None:
         db.scalars(
             select(ScheduledBackupRun).where(
                 ScheduledBackupRun.status.in_(
-                    [
-                        ScheduledBackupRunStatus.PENDING,
-                        ScheduledBackupRunStatus.WAITING_FOR_DISK,
-                        ScheduledBackupRunStatus.WAITING_FOR_CONFIRMATION,
-                        ScheduledBackupRunStatus.WAITING_FOR_EXTERNAL_BACKUP,
-                        ScheduledBackupRunStatus.RUNNING,
-                    ]
+                    [*NOT_STARTED_STATUSES, ScheduledBackupRunStatus.RUNNING]
                 )
             )
         )
     )
     for run in runs:
         event = db.get(ScheduledBackupEvent, run.event_id)
-        if event is None or not event.enabled or event.deleted_at is not None:
+        if event is None:
+            continue
+        if not event.enabled or event.deleted_at is not None:
+            # A backup already running still ends; nothing else may start.
+            _sync_linked_backup_state(db, event, run, now)
+            if run.status in NOT_STARTED_STATUSES:
+                _withdraw_run(db, event, run, now)
             continue
         _process_run(db, event, run, now)
     db.commit()
 
 
 def handle_disk_detected(db: Session, disk: ExternalDisk, now: datetime | None = None) -> None:
-    current_time = now or datetime.utcnow()
+    with planning_lock:
+        _handle_disk_detected(db, disk, now or datetime.utcnow())
+
+
+def _handle_disk_detected(db: Session, disk: ExternalDisk, current_time: datetime) -> None:
     events = list(
         db.scalars(
             select(ScheduledBackupEvent).where(
@@ -118,8 +216,7 @@ def handle_disk_detected(db: Session, disk: ExternalDisk, now: datetime | None =
     )
     events = [event for event in events if _event_uses_disk(event, disk)]
     for event in events:
-        for occurrence in expand_occurrences(event, current_time - timedelta(hours=24), current_time + timedelta(hours=1)):
-            _ensure_run(db, event, occurrence)
+        _ensure_runs(db, event, current_time, current_time + timedelta(hours=1))
     db.commit()
 
     runs = list(
@@ -133,7 +230,7 @@ def handle_disk_detected(db: Session, disk: ExternalDisk, now: datetime | None =
     )
     for run in runs:
         event = db.get(ScheduledBackupEvent, run.event_id)
-        if event is None or event.deleted_at is not None or not _disk_matches_event_serial(disk, run_disk_serial(event, run)):
+        if event is None or not event.enabled or event.deleted_at is not None or not _disk_matches_event_serial(disk, run_disk_serial(event, run)):
             continue
         if not (run.window_starts_at <= current_time <= run.window_ends_at):
             continue
@@ -146,7 +243,7 @@ def handle_disk_detected(db: Session, disk: ExternalDisk, now: datetime | None =
 def confirm_planning_run(db: Session, run_id: int) -> ScheduledBackupRun:
     run = _get_run_or_raise(db, run_id)
     event = db.get(ScheduledBackupEvent, run.event_id)
-    if event is None:
+    if event is None or not event.enabled or event.deleted_at is not None:
         raise ValueError("Scheduled event not found.")
     now = datetime.utcnow()
     if run.status != ScheduledBackupRunStatus.WAITING_FOR_CONFIRMATION:
@@ -259,6 +356,7 @@ def _process_run(db: Session, event: ScheduledBackupEvent, run: ScheduledBackupR
             event.title,
             _local_time(event, run.window_starts_at),
             disk_label=_serial_label(db, serial),
+            occurrence=f"{event.id}:{run.scheduled_for.isoformat()}",
         )
         run.reminder_sent_at = now
 
@@ -374,7 +472,12 @@ def _start_run(
 
 
 def _sync_linked_backup_state(db: Session, event: ScheduledBackupEvent, run: ScheduledBackupRun, now: datetime) -> None:
-    if run.backup_run_id is None or run.status != ScheduledBackupRunStatus.RUNNING:
+    if run.status != ScheduledBackupRunStatus.RUNNING:
+        return
+    if run.backup_run_id is None:  # its backup run was deleted from the history (B29): result unknown
+        run.status = ScheduledBackupRunStatus.CANCELLED
+        run.finished_at = now
+        db.add(run)
         return
     backup_run = db.get(ExternalBackupRun, run.backup_run_id)
     if backup_run is None:
@@ -384,7 +487,12 @@ def _sync_linked_backup_state(db: Session, event: ScheduledBackupEvent, run: Sch
         run.updated_at = now
         db.add(run)
         return
-    run.status = ScheduledBackupRunStatus.SUCCESS if backup_run.status == BackupRunStatus.SUCCESS else ScheduledBackupRunStatus.FAILURE
+    if backup_run.status == BackupRunStatus.SUCCESS:
+        run.status = ScheduledBackupRunStatus.SUCCESS
+    elif backup_run.current_step == CANCELLED_STEP:  # B59: the operator's choice, not a failure
+        run.status = ScheduledBackupRunStatus.CANCELLED
+    else:
+        run.status = ScheduledBackupRunStatus.FAILURE
     run.finished_at = backup_run.finished_at or now
     run.error = backup_run.message if run.status == ScheduledBackupRunStatus.FAILURE else None
     event.last_status = run.status.value
@@ -392,7 +500,7 @@ def _sync_linked_backup_state(db: Session, event: ScheduledBackupEvent, run: Sch
     db.add_all([event, run])
 
 
-def _ensure_run(db: Session, event: ScheduledBackupEvent, occurrence: datetime) -> ScheduledBackupRun:
+def _ensure_run(db: Session, event: ScheduledBackupEvent, occurrence: datetime, now: datetime) -> ScheduledBackupRun:
     existing = db.scalar(
         select(ScheduledBackupRun)
         .where(
@@ -401,14 +509,27 @@ def _ensure_run(db: Session, event: ScheduledBackupEvent, occurrence: datetime) 
         )
         .limit(1)
     )
+    window_ends_at = occurrence + timedelta(minutes=event.window_duration_minutes)
     if existing is not None:
+        # Withdrawn by an edit, and planned again (re-enabled, other disk…).
+        # A run the operator cancelled stays cancelled.
+        if (
+            existing.status == ScheduledBackupRunStatus.CANCELLED
+            and existing.error == WITHDRAWN_RUN
+            and now <= window_ends_at
+        ):
+            existing.status = ScheduledBackupRunStatus.PENDING
+            existing.window_ends_at = window_ends_at
+            existing.disk_serial = recurrence.disk_serial_for(event, occurrence)
+            existing.disk_seen_at = existing.reminder_sent_at = existing.finished_at = existing.error = None
+            existing.updated_at = now
+            db.add(existing)
         return existing
-    now = datetime.utcnow()
     run = ScheduledBackupRun(
         event_id=event.id,
         scheduled_for=occurrence,
         window_starts_at=occurrence,
-        window_ends_at=occurrence + timedelta(minutes=event.window_duration_minutes),
+        window_ends_at=window_ends_at,
         status=ScheduledBackupRunStatus.PENDING,
         disk_serial=recurrence.disk_serial_for(event, occurrence),
         created_at=now,
@@ -485,14 +606,6 @@ def _scheduler_loop(interval_seconds: int) -> None:
             scheduler_tick()
         except Exception as exc:
             logger.warning("planning scheduler tick failed: %s", exc)
-
-
-def _days_in_month(year: int, month: int) -> int:
-    if month == 12:
-        next_month = datetime(year + 1, 1, 1)
-    else:
-        next_month = datetime(year, month + 1, 1)
-    return (next_month - timedelta(days=1)).day
 
 
 def _disk_for_serial(db: Session, serial: str) -> ExternalDisk | None:

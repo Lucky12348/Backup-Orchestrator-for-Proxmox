@@ -2,10 +2,10 @@ from datetime import datetime, timedelta
 from unittest import TestCase
 
 from fastapi import HTTPException
-from sqlalchemy import create_engine, select
+from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
 
-from app.api.routes.planning import create_event, delete_event, get_calendar_occurrences, list_events, update_event
+from app.api.routes.planning import create_event, delete_event, list_events, update_event
 from app.db.base import Base
 from app.models import (
     BackupRunStatus,
@@ -36,19 +36,6 @@ class PlanningEventTests(TestCase):
         Base.metadata.drop_all(self.engine)
         self.engine.dispose()
 
-    def test_cannot_delete_event_with_active_run(self):
-        event = _event()
-        self.session.add(event)
-        self.session.commit()
-        self.session.add(_run(event.id, ScheduledBackupRunStatus.WAITING_FOR_DISK))
-        self.session.commit()
-
-        with self.assertRaises(HTTPException) as raised:
-            delete_event(event.id, self.session)
-
-        self.assertEqual(raised.exception.status_code, 409)
-        self.assertEqual(raised.exception.detail, "Cannot delete event while a run is active. Cancel the run first.")
-
     def test_soft_delete_hides_event_and_keeps_runs(self):
         event = _event()
         self.session.add(event)
@@ -78,24 +65,6 @@ class PlanningEventTests(TestCase):
             [item.date().isoformat() for item in occurrences],
             ["2026-05-04", "2026-05-11", "2026-05-18", "2026-05-25"],
         )
-
-    def test_calendar_endpoint_expands_weekly_event_across_month(self):
-        event = _event(window_starts_at=datetime(2026, 5, 4, 1, 0, 0))
-        self.session.add(event)
-        self.session.commit()
-
-        occurrences = get_calendar_occurrences(
-            self.session,
-            start=datetime(2026, 5, 1).date(),
-            end=datetime(2026, 5, 31).date(),
-        )
-
-        self.assertEqual(
-            [item.window_starts_at.date().isoformat() for item in occurrences],
-            ["2026-05-04", "2026-05-11", "2026-05-18", "2026-05-25"],
-        )
-        self.assertEqual(occurrences[0].title, "Weekly backup")
-        self.assertEqual(occurrences[0].disk_serial, "USB-123")
 
     def test_delete_missing_event_returns_not_found_not_500(self):
         with self.assertRaises(HTTPException) as raised:

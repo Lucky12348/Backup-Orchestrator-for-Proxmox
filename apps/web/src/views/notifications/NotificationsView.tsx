@@ -18,10 +18,12 @@ import {
 import { cn } from "../../components/ui/utils";
 import type { Language, TranslationDictionary } from "../../i18n";
 import { ActionMenuButton, type MenuAction } from "../../ui/ActionMenu";
+import { useReconnect } from "../../useConnection";
 import { PageTitle } from "../../ui/PageTitle";
 import { StatusDot } from "../../ui/StatusDot";
 import { StatusIcon } from "../../ui/StatusIcon";
-import { useToast } from "../../ui/toast";
+import { useErrorToast, useToast } from "../../ui/toast";
+import { errorText } from "../../notices";
 import { useNow } from "../../ui/useNow";
 import { fill, formatTime, formatWhen } from "../format";
 import { input, primary, secondary } from "./ChannelForm";
@@ -53,6 +55,7 @@ export function NotificationsView({ language, t }: { language: Language; t: Tran
   const text = t.notificationsV2;
   const lang = language === "fr" ? "fr" : "en";
   const { toast } = useToast();
+  const toastError = useErrorToast(t);
   const now = useNow();
   const [catalog, setCatalog] = useState<NotificationCatalog | null>(null);
   const [channels, setChannels] = useState<NotificationChannel[] | null>(null);
@@ -74,8 +77,10 @@ export function NotificationsView({ language, t }: { language: Language; t: Tran
   }, [filters, page]);
 
   useEffect(() => {
-    loadChannels().catch((error) => toast({ tone: "danger", title: error instanceof Error ? error.message : t.error }));
-  }, [loadChannels, toast, t.error]);
+    loadChannels().catch(toastError);
+  }, [loadChannels, toastError]);
+
+  useReconnect(() => void Promise.all([loadChannels(), loadJournal()]).catch(() => undefined));
 
   useEffect(() => {
     loadJournal().catch(() => setJournal({ items: [], total: 0, offset: 0, limit: 25 }));
@@ -115,7 +120,7 @@ export function NotificationsView({ language, t }: { language: Language; t: Tran
       const result = await testNotificationChannel(channel.id);
       setTests((current) => ({ ...current, [channel.id]: result }));
     } catch (error) {
-      setTests((current) => ({ ...current, [channel.id]: { ok: false, error: error instanceof Error ? error.message : t.error } }));
+      setTests((current) => ({ ...current, [channel.id]: { ok: false, error: errorText(error, t) } }));
     }
     await loadJournal();
   }

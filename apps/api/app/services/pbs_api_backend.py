@@ -166,9 +166,6 @@ class PBSApiBackend:
             "capabilities": sorted(API_MODE_CAPABILITIES),
         }
 
-    def get_health(self) -> dict[str, Any]:
-        return self.get_version()
-
     def get(self, path: str, params: dict[str, Any] | None = None) -> HostAgentResult:
         raise self._unsupported("GET", path)
 

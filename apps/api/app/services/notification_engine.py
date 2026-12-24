@@ -439,7 +439,12 @@ def reschedule_channel(db: Session, channel: NotificationChannel, now: datetime 
 
 
 def cancel_channel_queue(db: Session, channel_id: int) -> None:
-    for delivery in db.scalars(select(NotificationDelivery).where(NotificationDelivery.channel_id == channel_id, NotificationDelivery.status.in_(("pending", "digest")))):
+    cancel_queued(db, NotificationDelivery.channel_id == channel_id)
+
+
+def cancel_queued(db: Session, condition: Any) -> None:
+    """The messages matching `condition` that still wait are not sent."""
+    for delivery in db.scalars(select(NotificationDelivery).where(condition, NotificationDelivery.status.in_(("pending", "digest")))):
         delivery.status = "cancelled"
         delivery.next_attempt_at = None
 

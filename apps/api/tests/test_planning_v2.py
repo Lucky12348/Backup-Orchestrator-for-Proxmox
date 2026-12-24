@@ -92,7 +92,7 @@ def test_rotation_alternates_disks_in_order(db):
     event = _event(db, rotation_disk_serials=["WD-A", "TOSH-B"])
     occurrences = recurrence.expand(event, datetime(2026, 11, 1), datetime(2026, 12, 10))
     assert [recurrence.disk_serial_for(event, moment) for moment in occurrences] == ["WD-A", "TOSH-B", "WD-A", "TOSH-B"]
-    run = _ensure_run(db, event, occurrences[1])
+    run = _ensure_run(db, event, occurrences[1], NOW)
     db.commit()
     assert run.disk_serial == "TOSH-B" and run_disk_serial(event, run) == "TOSH-B"
 

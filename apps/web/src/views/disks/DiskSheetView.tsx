@@ -20,14 +20,13 @@ import { cn } from "../../components/ui/utils";
 import { CloseButton } from "../../ui/CloseButton";
 import { StatusDot, type DotTone } from "../../ui/StatusDot";
 import type { Language, TranslationDictionary } from "../../i18n";
-import { ApiError } from "../../notices";
 import { openRunModal } from "../../runs/openRun";
 import type { ExternalBackupRun, ExternalDisk, ScheduledBackupEvent } from "../../types";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "../../components/ui/dialog";
 import { useNow } from "../../ui/useNow";
 import { useCommands } from "../commands";
 import { CapacityCard, DiskHistoryList } from "./DiskSheetParts";
-import { useToast } from "../../ui/toast";
+import { useErrorToast, useToast } from "../../ui/toast";
 import { formatBytes, usageParts } from "../../units";
 import { fill, formatDay, formatReadAt, formatTime, formatWhen } from "../format";
 import { ActionMenuButton } from "../../ui/ActionMenu";
@@ -64,12 +63,6 @@ export interface DiskSheetViewProps {
   language: Language;
   t: TranslationDictionary;
   onChanged: () => Promise<void> | void;
-}
-
-export function errorMessage(error: unknown, t: TranslationDictionary): string {
-  const errors = t.diskSheet.errors as Record<string, string>;
-  if (error instanceof ApiError && error.code && errors[error.code]) return errors[error.code];
-  return error instanceof Error ? error.message : t.error;
 }
 
 /** Whether a navigation asks for the identity panel: router state `{ editIdentity: true }`
@@ -177,6 +170,7 @@ function SheetHeader({
   const now = useNow();
   const commands = useCommands();
   const { toast } = useToast();
+  const toastError = useErrorToast(t);
   const actions = useDiskMenu(disk, t, runs);
   const panel = diskActions(disk, row.status);
   const usage = usageParts(disk.filesystem_used_gb, disk.filesystem_total_gb, language);
@@ -193,7 +187,7 @@ function SheetHeader({
       openRunModal(result.run_id);
       await onChanged();
     } catch (error) {
-      toast({ tone: "danger", title: errorMessage(error, t), diskId: disk.id });
+      toastError(error, t.diskSheet.errors, { diskId: disk.id });
     }
   }
   async function reactivate() {
@@ -202,7 +196,7 @@ function SheetHeader({
       toast({ tone: "success", title: fill(t.disksV2.action.reactivated, { name: disk.display_name }), diskId: disk.id });
       await onChanged();
     } catch (error) {
-      toast({ tone: "danger", title: errorMessage(error, t), diskId: disk.id });
+      toastError(error, t.diskSheet.errors, { diskId: disk.id });
     }
   }
   const indicators: { key: string; label: string; value: string; tone?: string }[] = [
@@ -296,7 +290,7 @@ function VerifyBanner({
   failed?: boolean;
 }) {
   const text = t.diskSheet.verify;
-  const { toast } = useToast();
+  const toastError = useErrorToast(t);
   const [busy, setBusy] = useState(false);
   async function verify() {
     setBusy(true);
@@ -305,7 +299,7 @@ function VerifyBanner({
       openRunModal(result.run_id);
       await onChanged();
     } catch (error) {
-      toast({ tone: "danger", title: errorMessage(error, t) });
+      toastError(error, t.diskSheet.errors);
     } finally {
       setBusy(false);
     }
@@ -316,7 +310,7 @@ function VerifyBanner({
       await dismissDiskVerify(disk.id);
       await onChanged();
     } catch (error) {
-      toast({ tone: "danger", title: errorMessage(error, t) });
+      toastError(error, t.diskSheet.errors);
     } finally {
       setBusy(false);
     }
@@ -341,7 +335,7 @@ function VerifyBanner({
 
 export function ContentsCard({ disk, t, language, initial }: { disk: ExternalDisk; t: TranslationDictionary; language: Language; initial?: DiskContents }) {
   const text = t.diskSheet;
-  const { toast } = useToast();
+  const toastError = useErrorToast(t);
   const [contents, setContents] = useState<DiskContents | null>(initial ?? null);
   const [busy, setBusy] = useState(false);
   useEffect(() => {
@@ -360,7 +354,7 @@ export function ContentsCard({ disk, t, language, initial }: { disk: ExternalDis
     try {
       setContents(await refreshDiskContents(disk.id));
     } catch (error) {
-      toast({ tone: "warning", title: errorMessage(error, t) });
+      toastError(error, t.diskSheet.errors, { tone: "warning" });
     } finally {
       setBusy(false);
     }
@@ -432,6 +426,7 @@ function IdentityPanel({
 }) {
   const text = t.diskSheet;
   const { toast } = useToast();
+  const toastError = useErrorToast(t);
   const fileRef = useRef<HTMLInputElement>(null);
   const nameInput = useRef<HTMLInputElement>(null);
   const [name, setName] = useState(disk.display_name);
@@ -458,7 +453,7 @@ function IdentityPanel({
       await onChanged();
       onClose();
     } catch (error) {
-      toast({ tone: "danger", title: errorMessage(error, t) });
+      toastError(error, t.diskSheet.errors);
     } finally {
       setBusy(false);
     }
@@ -475,7 +470,7 @@ function IdentityPanel({
       toast({ tone: "success", title: text.photoSaved });
       await onChanged();
     } catch (error) {
-      toast({ tone: "danger", title: errorMessage(error, t) });
+      toastError(error, t.diskSheet.errors);
     } finally {
       setBusy(false);
       if (fileRef.current) fileRef.current.value = "";
@@ -488,7 +483,7 @@ function IdentityPanel({
       toast({ tone: "success", title: text.photoRemoved });
       await onChanged();
     } catch (error) {
-      toast({ tone: "danger", title: errorMessage(error, t) });
+      toastError(error, t.diskSheet.errors);
     } finally {
       setBusy(false);
     }
@@ -618,6 +613,7 @@ function HealthCard({ disk, t, language }: { disk: ExternalDisk; t: TranslationD
 function RetentionCard({ disk, t, onChanged }: { disk: ExternalDisk; t: TranslationDictionary; onChanged: () => Promise<void> | void }) {
   const text = t.diskSheet;
   const { toast } = useToast();
+  const toastError = useErrorToast(t);
   const [form, setForm] = useState<RetentionForm>(() => retentionForm(disk.effective_retention));
   const [busy, setBusy] = useState(false);
   const payload = retentionPayload(form);
@@ -630,7 +626,7 @@ function RetentionCard({ disk, t, onChanged }: { disk: ExternalDisk; t: Translat
       toast({ tone: "success", title: text.saved });
       await onChanged();
     } catch (error) {
-      toast({ tone: "danger", title: errorMessage(error, t) });
+      toastError(error, t.diskSheet.errors);
     } finally {
       setBusy(false);
     }
@@ -660,6 +656,7 @@ function RetentionCard({ disk, t, onChanged }: { disk: ExternalDisk; t: Translat
 function ReminderCard({ t }: { t: TranslationDictionary }) {
   const text = t.diskSheet;
   const { toast } = useToast();
+  const toastError = useErrorToast(t);
   const [days, setDays] = useState<string>("");
   const [busy, setBusy] = useState(false);
   useEffect(() => {
@@ -674,7 +671,7 @@ function ReminderCard({ t }: { t: TranslationDictionary }) {
       await setRotationStaleDays(value);
       toast({ tone: "success", title: text.saved });
     } catch (error) {
-      toast({ tone: "danger", title: errorMessage(error, t) });
+      toastError(error, t.diskSheet.errors);
     } finally {
       setBusy(false);
     }

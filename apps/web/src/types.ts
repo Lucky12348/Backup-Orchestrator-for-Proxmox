@@ -2,7 +2,6 @@ export type VmType = "vm" | "ct";
 export type BackupRunStatus = "pending" | "running" | "success" | "failed";
 export type VmSource = "seed" | "proxmox";
 export type ExternalBackupMode = "dedicated" | "coexistence";
-export type DiskPreparationMode = "preserve_existing_data" | "dedicated_backup";
 
 export interface VirtualMachine {
   id: number;
@@ -165,17 +164,6 @@ export interface DiskPartition {
   mount_path?: string | null;
 }
 
-export interface DiskHandoffStatus {
-  disk_id: number;
-  serial_number: string;
-  handoff_status: string;
-  proxmox_usb_mapping: string | null;
-  pbs_handoff_slot: string | null;
-  pbs_visible: boolean;
-  pbs_device_path: string | null;
-  message: string;
-}
-
 export interface BackupRun {
   id: number;
   status: BackupRunStatus;
@@ -284,13 +272,6 @@ export interface PBSInventoryItem {
   protected: boolean;
 }
 
-export interface AgentHeartbeat {
-  id: number;
-  hostname: string;
-  agent_version: string;
-  observed_at: string;
-}
-
 export interface AgentStatus {
   connected: boolean;
   hostname: string | null;
@@ -386,26 +367,6 @@ export interface ExternalBackupRun {
   cancel_requested?: boolean;
   mode: ExternalBackupMode;
   created_at: string;
-}
-
-export interface DiskPreparationRun {
-  id: number;
-  disk_id: number;
-  mode: DiskPreparationMode;
-  status: BackupRunStatus;
-  started_at: string;
-  finished_at: string | null;
-  message: string | null;
-  mount_path: string | null;
-  filesystem_type: string | null;
-  created_at: string;
-}
-
-export interface SystemTime {
-  now_utc: string;
-  now_local: string;
-  timezone: string;
-  hostname: string;
 }
 
 export interface ComponentVersion {
@@ -515,41 +476,3 @@ export type ScheduledBackupEventPayload = Omit<
   | "created_at"
   | "updated_at"
 >;
-
-export interface ScheduledBackupCalendarOccurrence {
-  event_id: number;
-  occurrence_id: string;
-  scheduled_for: string;
-  title: string;
-  disk_serial: string;
-  disk_label: string | null;
-  window_starts_at: string;
-  window_ends_at: string;
-  status: ScheduledBackupRunStatus | null;
-  run_id: number | null;
-  start_mode: ScheduledBackupStartMode;
-  auto_eject_after_success: boolean;
-}
-
-
-
-
-// Host-local ntfy engine on the Proxmox host (/etc/ntfy-notif/templates.json).
-
-
-
-
-
-
-
-
-
-export interface ActivityEvent {
-  id: number;
-  created_at: string;
-  category: string;
-  action: string;
-  status: string;
-  summary: string;
-  details: Record<string, unknown> | null;
-}

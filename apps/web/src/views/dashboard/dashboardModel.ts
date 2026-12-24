@@ -4,6 +4,7 @@
 import { activeRunFor, diskUiStatus, type DiskLike, type DiskUiStatus, type RunLike, usagePercent } from "../disks/diskModel.ts";
 import { todoAlerts, type AlertLike } from "../disks/diskProfile.ts";
 import { runPercent } from "../../runs/runModel.ts";
+import { runTone, type RunTone } from "../../runs/runState.ts";
 
 export interface OverviewLike {
   total_vms: number;
@@ -173,7 +174,7 @@ export function todoItems(input: {
     items.push({ kind: "agent_offline", tone: "err", label: "", href: "/integrations" });
   }
   const last = [...input.runs].sort(byStartDesc)[0];
-  if (last && last.status === "failed" && input.now.getTime() - new Date(last.finished_at ?? last.started_at).getTime() < DAY_MS) {
+  if (last && runTone(last) === "err" && input.now.getTime() - new Date(last.finished_at ?? last.started_at).getTime() < DAY_MS) {
     items.push({ kind: "recent_failure", tone: "err", label: last.disk_name, href: "/activity" });
   }
   return items;
@@ -221,15 +222,13 @@ export function rotationDisks(disks: readonly DiskLike[], runs: readonly RunLike
     .slice(0, limit);
 }
 
-export type RunTone = "ok" | "err" | "run" | "off";
-
 export function recentRuns<R extends DashboardRun>(runs: readonly R[], limit = 5): { run: R; tone: RunTone }[] {
   return [...runs]
     .sort(byStartDesc)
     .slice(0, limit)
     .map((run) => ({
       run,
-      tone: run.status === "pending" || run.status === "running" ? "run" : run.status === "success" ? "ok" : run.current_step === "cancelled" ? "off" : "err",
+      tone: runTone(run),
     }));
 }
 

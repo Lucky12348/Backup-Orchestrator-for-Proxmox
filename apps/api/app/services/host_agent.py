@@ -64,10 +64,6 @@ class HostAgentClient:
         # the TLS handshake of every request, before the token is sent.
         self.fingerprint = fingerprint
 
-    def get_health(self) -> dict[str, Any]:
-        result = self._request("GET", "/health")
-        return result.payload
-
     def get_version(self) -> dict[str, Any]:
         result = self._request("GET", "/version")
         return result.payload

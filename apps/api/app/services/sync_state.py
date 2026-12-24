@@ -1,9 +1,6 @@
 from __future__ import annotations
 
 import logging
-
-logger = logging.getLogger(__name__)
-
 import threading
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
@@ -15,6 +12,8 @@ from app.core.config import Settings, get_settings
 from app.db.session import SessionLocal
 from app.services.pbs_sync import PBSSyncSummary, sync_pbs_inventory
 from app.services.proxmox_sync import ProxmoxSyncSummary, sync_proxmox_inventory
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass

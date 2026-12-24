@@ -63,7 +63,7 @@ class SettleTests(TestCase):
             posted = []
             # Three disks plugged together (one burst): discovered in one pass.
             with patch("agent.main.discover_real_disks", return_value=[disk("A"), disk("B"), disk("C")]), patch(
-                "agent.main.post_json", side_effect=lambda settings, path, payload, token=None: posted.append((path, payload))
+                "agent.main.post_json", side_effect=lambda settings, path, payload, **_: posted.append((path, payload))
             ), patch("agent.hotplug.settle") as settle:
                 sync_state(AgentSettings(hostname="pve"), settle_seconds=2.0)
             settle.assert_called_once_with(2.0)
@@ -77,7 +77,7 @@ class SettleTests(TestCase):
             hotplug.diff_and_store([disk("A")], None)
             posted = []
             with patch("agent.main.discover_real_disks", return_value=[disk("A")]), patch(
-                "agent.main.post_json", side_effect=lambda settings, path, payload, token=None: posted.append((path, payload))
+                "agent.main.post_json", side_effect=lambda settings, path, payload, **_: posted.append((path, payload))
             ):
                 sync_state(AgentSettings(hostname="pve"))
             report = next(payload for path, payload in posted if path == "/agent/disks/report")
