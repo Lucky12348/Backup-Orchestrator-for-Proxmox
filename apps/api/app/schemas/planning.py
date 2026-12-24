@@ -87,11 +87,18 @@ class ScheduledBackupEventRead(UTCDateTimeModel, ScheduledBackupEventBase):
     last_completed_at: datetime | None = None
     deleted_at: datetime | None = None
     next_occurrence_at: datetime | None = None
+    # What "Skip the next occurrence" cancels (the one waiting now, else the next).
+    skip_occurrence_at: datetime | None = None
+    last_backup_run_id: int | None = None
     active_run: "ScheduledBackupRunRead | None" = None
     created_at: datetime
     updated_at: datetime
 
     model_config = {"from_attributes": True}
+
+
+class ScheduledOccurrenceSkip(BaseModel):
+    scheduled_for: datetime
 
 
 class ScheduledBackupRunRead(UTCDateTimeModel):

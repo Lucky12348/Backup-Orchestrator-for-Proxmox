@@ -62,7 +62,9 @@ before(async () => {
         'export { DiskCopies } from "./src/views/resources/ResourcesView";',
         'export { DiskSheetView } from "./src/views/disks/DiskSheetView";',
         'export { DiskTag, DiskDirectoryProvider } from "./src/views/disks/DiskTag";',
-        'export { ActionMenuArea, ActionMenuButton } from "./src/ui/ActionMenu";',
+        'export { ActionMenuArea, ActionMenuButton, useContextMenu } from "./src/ui/ActionMenu";',
+        'export { PlanningList } from "./src/views/planning/PlanningList";',
+        'export { planningMenu } from "./src/views/planning/planningMenu";',
         'export { deleteScheduledBackupEvent, getOverview } from "./src/api";',
         'export { Routes, Route } from "react-router-dom";',
       ].join("\n"),
@@ -414,6 +416,71 @@ test("PlanningView: toolbar, views, calendars and the export button (FR)", () =>
   }
   assert.ok(markup.includes('data-period="week"'));
   assert.ok(markup.includes("Chargement du calendrier"));
+});
+
+// --- Phase 8.1: actions of a planning, "My plannings" ------------------------------------
+
+const planning = {
+  id: 1, title: "Rotation A", enabled: true, disk_serial: "WD-A", disk_label_or_model: null, rotation_disk_serials: ["WD-A", "TOSH-B"],
+  next_occurrence_at: "2026-12-24T08:00:00Z", skip_occurrence_at: "2026-12-24T08:00:00Z", last_backup_run_id: 7, active_run: null,
+};
+const planningDisks = [
+  { id: 1, serial_number: "WD-A", display_name: "WD 4 To", connected: true },
+  { id: 2, serial_number: "TOSH-B", display_name: "Toshiba", connected: false },
+];
+
+function planningActions(overrides = {}, disks: unknown[] = planningDisks, calls: unknown[] = []) {
+  const record = (name: string) => (...args: unknown[]) => calls.push([name, ...args.map((arg) => (typeof arg === "object" ? "event" : arg))]);
+  const commands = Object.fromEntries(["runNow", "edit", "duplicate", "skip", "openRun", "toggle", "remove"].map((name) => [name, record(name)]));
+  return ui.planningMenu({ ...planning, ...overrides }, { disks, tz: "Europe/Paris", lang: "fr", t: translations.fr, commands });
+}
+type Action = { key: string; label: string; hint?: string; disabled?: boolean; onSelect: () => void; confirm?: { title: string; description?: string } };
+const refused = (actions: Action[]) => Object.fromEntries(actions.filter((action) => action.disabled).map((action) => [action.key, action.hint]));
+
+test("planning menu: seven actions, each calls its command", () => {
+  const calls: unknown[] = [];
+  const actions: Action[] = planningActions({}, planningDisks, calls);
+  assert.deepEqual(actions.map((action) => action.label), [
+    "Lancer maintenant", "Modifier…", "Dupliquer…", "Sauter la prochaine occurrence", "Voir la dernière exécution", "Désactiver", "Supprimer",
+  ]);
+  assert.deepEqual(refused(actions), {});
+  const skip = actions[3];
+  assert.equal(skip.hint, "jeu. 24 déc. · 09:00");
+  assert.ok(skip.confirm?.description?.includes("jeu. 24 déc. · 09:00"));
+  assert.ok(actions[6].confirm);
+  for (const action of actions) action.onSelect();
+  assert.deepEqual(calls, [
+    ["runNow", "event"], ["edit", "event"], ["duplicate", "event"], ["skip", "event", "2026-12-24T08:00:00Z"], ["openRun", 7], ["toggle", "event"], ["remove", "event"],
+  ]);
+});
+
+test("planning menu: what is impossible is disabled, with the reason", () => {
+  assert.deepEqual(refused(planningActions({ enabled: false, skip_occurrence_at: null })), {
+    run_now: "La planification est inactive", skip: "La planification est inactive",
+  });
+  assert.deepEqual(refused(planningActions({ active_run: { status: "running" } })), { run_now: "Sa sauvegarde est en cours", delete: "Sa sauvegarde est en cours" });
+  assert.deepEqual(refused(planningActions({ active_run: { status: "waiting_for_disk" } }, [])), { run_now: "Branchez d’abord WD-A ou TOSH-B" });
+  assert.deepEqual(refused(planningActions({ skip_occurrence_at: null, last_backup_run_id: null })), {
+    skip: "Aucune occurrence à venir", last_run: "Aucune exécution pour l’instant",
+  });
+  assert.equal(planningActions({ enabled: false })[5].label, "Activer");
+});
+
+test("My plannings: name, date, disks, state and a visible menu button; useful when empty", () => {
+  const render = (events: unknown[], lang: "fr" | "en") =>
+    html(
+      inApp(
+        createElement(ui.PlanningList, {
+          events, tz: "Europe/Paris", lang, t: translations[lang], menuFor: () => planningActions(), onEdit: () => undefined, onCreate: () => undefined,
+        }),
+      ),
+    );
+  const markup = render([planning, { ...planning, id: 2, title: "Ancienne", enabled: false }], "fr");
+  for (const part of ["Mes planifications", "Rotation A", "jeu. 24 déc. · 09:00", "WD-A", "TOSH-B", "Active", "Inactive"]) assert.ok(markup.includes(part), part);
+  assert.equal(markup.match(/data-menu-button/g)?.length, 2);
+  assert.ok(markup.indexOf("Rotation A") < markup.indexOf("Ancienne"));
+  assert.ok(render([], "fr").includes("Créer une première planification"));
+  assert.ok(render([], "en").includes("Create a first planning"));
 });
 
 test("DetailCard: state, schedule, disk and actions (running → follow live)", () => {
@@ -907,4 +974,34 @@ test("inbox button and palette button render; cancel button only for a run that 
 test("settings page: centred at a readable width, also while loading (B57)", () => {
   const settings = html(inApp(createElement(ui.AuthProvider, null, createElement(ui.SettingsView, { language: "fr", t: translations.fr }))));
   assert.ok(settings.includes("data-settings-layout") && settings.includes("mx-auto") && settings.includes("max-w-[1120px]"));
+});
+
+test("long press (8.1): its end is not turned into a click that would close the menu", async () => {
+  let props: any;
+  const Probe = () => {
+    props = ui.useContextMenu([{ key: "edit", label: "Edit", onSelect: () => undefined }], "menu").props;
+    return null;
+  };
+  html(createElement(Probe));
+  const element = { closest: () => null };
+  const release = () => {
+    let prevented = false;
+    props.onTouchEnd({ cancelable: true, preventDefault: () => (prevented = true) });
+    return prevented;
+  };
+  const touch = () => props.onTouchStart({ target: element, currentTarget: element, touches: [{ clientX: 5, clientY: 5 }] });
+  const g = globalThis as any;
+  const before = g.window;
+  g.window = { setTimeout, clearTimeout };
+  try {
+    touch();
+    assert.equal(release(), false, "a tap stays a click");
+    touch();
+    await new Promise((resolve) => setTimeout(resolve, 620));
+    assert.equal(release(), true, "after a long press the browser must not click");
+    touch();
+    assert.equal(release(), false, "the next tap works again");
+  } finally {
+    g.window = before;
+  }
 });

@@ -10,6 +10,7 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent,
   type ReactNode,
+  type SyntheticEvent,
   type TouchEvent as ReactTouchEvent,
 } from "react";
 import { createPortal } from "react-dom";
@@ -41,6 +42,8 @@ export interface MenuAction {
   /** Asked before running (risky actions). */
   confirm?: { title: string; description?: string; confirmLabel: string };
 }
+
+const stop = (event: SyntheticEvent) => event.stopPropagation();
 
 type OpenAt = { x: number; y: number; returnFocus: HTMLElement | null };
 
@@ -91,6 +94,7 @@ function MenuPanel({ actions, label, at, onClose }: { actions: MenuAction[]; lab
   }
 
   function onKeyDown(event: ReactKeyboardEvent) {
+    event.stopPropagation();
     const disabled = actions.map((action) => Boolean(action.disabled));
     if (["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) {
       event.preventDefault();
@@ -107,7 +111,16 @@ function MenuPanel({ actions, label, at, onClose }: { actions: MenuAction[]; lab
       role="menu"
       aria-label={label}
       onKeyDown={onKeyDown}
-      onContextMenu={(event) => event.preventDefault()}
+      // React events cross the portal: without this, a click in the menu is also
+      // a click on what the menu belongs to (a calendar column creates a planning).
+      onClick={stop}
+      onMouseDown={stop}
+      onMouseMove={stop}
+      onTouchStart={stop}
+      onContextMenu={(event) => {
+        event.preventDefault();
+        event.stopPropagation();
+      }}
       style={{ left: position.left, top: position.top }}
       className="fixed z-[70] flex min-w-[220px] max-w-[min(320px,calc(100vw-16px))] flex-col gap-0.5 rounded-xl border border-solid border-border-strong bg-surface p-1.5 text-fg shadow-[0_16px_48px_rgba(0,0,0,0.45)] animate-fade-in"
       data-action-menu
@@ -179,10 +192,13 @@ export function useContextMenu(actions: MenuAction[], label: string) {
       event.preventDefault();
       event.stopPropagation();
       const rect = event.currentTarget.getBoundingClientRect();
-      menu.open({ x: rect.left + 16, y: rect.top + Math.min(rect.height, 40), returnFocus: event.currentTarget });
+      menu.open({ x: rect.left + 16, y: rect.top + Math.min(rect.height, 40), returnFocus: event.target as HTMLElement });
     },
     onTouchStart: (event: ReactTouchEvent<HTMLElement>) => {
       if (!menu.visible) return;
+      // An element inside has its own menu: a long press opens that one only.
+      const owner = (event.target as HTMLElement).closest("[data-context-menu]");
+      if (owner && owner !== event.currentTarget) return;
       const touch = event.touches[0];
       const target = event.currentTarget;
       pressed.current = false;
@@ -192,17 +208,15 @@ export function useContextMenu(actions: MenuAction[], label: string) {
         menu.open({ x: touch.clientX, y: touch.clientY, returnFocus: target });
       }, LONG_PRESS_MS);
     },
-    onTouchEnd: cancel,
+    // The browser may turn the end of a long press into mouse events: they would
+    // close the menu just opened, then click the element under the finger.
+    onTouchEnd: (event: ReactTouchEvent<HTMLElement>) => {
+      cancel();
+      if (pressed.current && event.cancelable) event.preventDefault();
+      pressed.current = false;
+    },
     onTouchMove: cancel,
     onTouchCancel: cancel,
-    // A long press must not also "click" the element under the finger.
-    onClickCapture: (event: ReactMouseEvent<HTMLElement>) => {
-      if (pressed.current) {
-        event.preventDefault();
-        event.stopPropagation();
-        pressed.current = false;
-      }
-    },
     "aria-haspopup": menu.visible ? ("menu" as const) : undefined,
     "data-context-menu": menu.visible ? "" : undefined,
   };

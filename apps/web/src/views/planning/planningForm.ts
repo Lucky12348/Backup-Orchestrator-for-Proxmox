@@ -1,7 +1,7 @@
 // Planning form (Phase 6c): three questions — When? On which disk(s)? What?
 // Sensible defaults, first occurrence computed, automatic name. Pure (node:test).
 
-import { addDays, addMonths, daysInMonth, today, weekdayName, zoned, zonedToUtc, type Day } from "./calendarModel.ts";
+import { addDays, addMonths, dayKey, daysInMonth, today, weekdayName, zoned, zonedToUtc, type Day } from "./calendarModel.ts";
 
 export type Lang = "fr" | "en";
 export type Preset = "weekly" | "biweekly" | "monthly" | "custom";
@@ -31,11 +31,13 @@ export interface PlanForm {
   verify: boolean;
   datastore: string;
   enabled: boolean;
+  /** Added from a day of the calendar: no occurrence before it. */
+  from?: Day;
   /** Edit: the first occurrence is kept while the schedule is unchanged (rotation order). */
   original?: { start: string; key: string };
 }
 
-export function newPlanForm(datastore: string, start?: { day: Day; hour: number }): PlanForm {
+export function newPlanForm(datastore: string, start?: { day: Day; hour: number; from?: boolean }): PlanForm {
   const weekday = start ? (new Date(Date.UTC(start.day.y, start.day.m - 1, start.day.d)).getUTCDay() + 6) % 7 : 6;
   return {
     title: "",
@@ -56,6 +58,7 @@ export function newPlanForm(datastore: string, start?: { day: Day; hour: number 
     verify: false,
     datastore,
     enabled: true,
+    ...(start?.from ? { from: start.day } : {}),
   };
 }
 
@@ -73,16 +76,17 @@ export function scheduleKey(form: PlanForm): string {
 
 const weekdayOf = (day: Day) => (new Date(Date.UTC(day.y, day.m - 1, day.d)).getUTCDay() + 6) % 7;
 
-/** The next date matching the schedule (later than now), in the planning zone. */
+/** The next date matching the schedule (later than now, not before `from`), in the planning zone. */
 export function firstOccurrence(form: PlanForm, now: Date, tz: string): Date {
   const { unit } = effective(form);
-  const start = today(now, tz);
+  const current = today(now, tz);
+  const start = form.from && dayKey(form.from) > dayKey(current) ? form.from : current;
   const at = (day: Day) => zonedToUtc(day, form.hour, form.minute, tz);
   if (unit === "monthly") {
     for (let offset = 0; offset < 3; offset += 1) {
       const month = addMonths({ ...start, d: 1 }, offset);
       const day = { ...month, d: Math.min(form.monthDay, daysInMonth(month.y, month.m)) };
-      if (at(day) > now) return at(day);
+      if (at(day) > now && dayKey(day) >= dayKey(start)) return at(day);
     }
   }
   for (let offset = 0; offset < 15; offset += 1) {

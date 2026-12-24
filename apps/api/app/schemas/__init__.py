@@ -25,6 +25,7 @@ from app.schemas.planning import (
     ScheduledBackupEventRead,
     ScheduledBackupEventUpdate,
     ScheduledBackupRunRead,
+    ScheduledOccurrenceSkip,
     UnplannedAssetRead,
 )
 from app.schemas.virtual_machine import VirtualMachineRead, VirtualMachineUpdate
@@ -51,6 +52,7 @@ __all__ = [
     "ScheduledBackupEventRead",
     "ScheduledBackupEventUpdate",
     "ScheduledBackupRunRead",
+    "ScheduledOccurrenceSkip",
     "ProxmoxStatusRead",
     "ProxmoxSyncRead",
     "ProxmoxBackupJobRead",

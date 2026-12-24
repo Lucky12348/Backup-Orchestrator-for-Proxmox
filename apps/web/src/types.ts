@@ -460,6 +460,9 @@ export interface ScheduledBackupEvent {
   last_triggered_at: string | null;
   last_completed_at: string | null;
   next_occurrence_at: string | null;
+  /** What "Skip the next occurrence" cancels: the one waiting now, else the next. */
+  skip_occurrence_at?: string | null;
+  last_backup_run_id?: number | null;
   active_run: ScheduledBackupRun | null;
   created_at: string;
   updated_at: string;
@@ -472,6 +475,8 @@ export type ScheduledBackupEventPayload = Omit<
   | "last_triggered_at"
   | "last_completed_at"
   | "next_occurrence_at"
+  | "skip_occurrence_at"
+  | "last_backup_run_id"
   | "active_run"
   | "created_at"
   | "updated_at"

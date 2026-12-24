@@ -15,12 +15,13 @@ import { fill } from "../format";
 import { DiskAvatar } from "../disks/DiskBits";
 import { CloseButton, DayPills } from "../resources/ProxmoxJobsSection";
 import { DAY_CODES, type DayCode } from "../resources/jobsModel";
-import { zoned } from "./calendarModel";
+import { momentLabel, zoned } from "./calendarModel";
 import {
   PRESETS,
   WINDOW_CHOICES,
   autoTitle,
   effective,
+  firstOccurrence,
   newPlanForm,
   planFormFromEvent,
   planPayload,
@@ -36,7 +37,7 @@ import {
 const AUTO_TEXTS = { en: translations.en.planningV2.form, fr: translations.fr.planningV2.form };
 
 /** "duplicate" (context menu): the event's settings in a new planning. */
-export type DialogState = { mode: "create"; start: Date } | { mode: "edit"; event: ScheduledBackupEvent } | { mode: "duplicate"; event: ScheduledBackupEvent };
+export type DialogState = { mode: "create"; start: Date; /** A day of the calendar was chosen: nothing before it. */ from?: boolean } | { mode: "edit"; event: ScheduledBackupEvent } | { mode: "duplicate"; event: ScheduledBackupEvent };
 
 const field = "rounded-lg border border-solid border-border-strong bg-bg px-3 py-2 text-sm text-fg outline-none focus:border-accent";
 
@@ -113,7 +114,7 @@ export function PlanningDialog({
       setForm({ ...copy, title: fill(text.copyOf, { title: state.event.title }), titleTouched: true });
     } else {
       const local = zoned(state.start, tz);
-      setForm(newPlanForm(defaultDatastore, { day: local, hour: local.h }));
+      setForm(newPlanForm(defaultDatastore, { day: { y: local.y, m: local.m, d: local.d }, hour: local.h, from: state.from }));
     }
     void loadDatastores().then(
       (result) => setDatastores(result.items),
@@ -429,6 +430,11 @@ export function PlanningDialog({
         <div className="flex flex-col gap-3 border-0 border-t border-solid border-border px-5 py-3.5">
           <DialogDescription id="planning-dialog-preview" className="m-0 rounded-md bg-accent/10 px-3 py-2 text-sm text-fg" data-preview="">
             {sentence}
+            {state.mode === "create" && !problems.includes("weekdays") ? (
+              <span className="mt-0.5 block text-xs text-muted" data-first-date>
+                {fill(text.firstDate, { date: momentLabel(firstOccurrence(form, fixedNow ?? new Date(), tz).toISOString(), tz, language) })}
+              </span>
+            ) : null}
           </DialogDescription>
           <div className="flex items-center gap-2">
             {editing ? (

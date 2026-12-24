@@ -10,6 +10,7 @@ dedicated random token (stored encrypted in `app_settings`, key
   (one-off events stay in UTC). `INTERVAL` = every N days/weeks/months.
   Monthly events on day 29-31 fall back to the last day of shorter months,
   which `BYMONTHDAY=28,…,d;BYSETPOS=-1` expresses exactly.
+  Occurrences skipped or cancelled by the operator are `EXDATE`s.
 * `history=true` adds the external backup runs of the last `history_days`.
 * `proxmox=true` adds the Proxmox VE backup jobs whose schedule is understood
   (services/pve_schedule.py), read only, in the app time zone.
@@ -28,7 +29,13 @@ from app.core.security import SecretDecryptionError, decrypt_value, encrypt_valu
 from app.models.app_setting import AppSetting
 from app.models.external_backup_run import ExternalBackupRun
 from app.models.external_disk import ExternalDisk
-from app.models.scheduled_backup import ScheduledBackupEvent, ScheduledBackupRecurrenceType
+from app.models.scheduled_backup import (
+    WITHDRAWN_RUN,
+    ScheduledBackupEvent,
+    ScheduledBackupRecurrenceType,
+    ScheduledBackupRun,
+    ScheduledBackupRunStatus,
+)
 from app.services import pve_schedule, recurrence
 
 CALENDAR_TOKEN_KEY = "meta.calendar_token"
@@ -138,7 +145,24 @@ def _local(value: datetime) -> str:
     return value.strftime("%Y%m%dT%H%M%S")
 
 
-def _event_lines(event: ScheduledBackupEvent, stamp: str) -> list[str]:
+def _skipped(db: Session, event: ScheduledBackupEvent) -> list[datetime]:
+    """Occurrences cancelled by the operator before they started."""
+    return [
+        run.scheduled_for
+        for run in db.scalars(
+            select(ScheduledBackupRun)
+            .where(
+                ScheduledBackupRun.event_id == event.id,
+                ScheduledBackupRun.status == ScheduledBackupRunStatus.CANCELLED,
+                ScheduledBackupRun.started_at.is_(None),
+            )
+            .order_by(ScheduledBackupRun.scheduled_for)
+        )
+        if run.error != WITHDRAWN_RUN
+    ]
+
+
+def _event_lines(event: ScheduledBackupEvent, stamp: str, skipped: list[datetime]) -> list[str]:
     start = event.window_starts_at
     end = start + timedelta(minutes=event.window_duration_minutes)
     description = [
@@ -149,6 +173,8 @@ def _event_lines(event: ScheduledBackupEvent, stamp: str) -> list[str]:
     if event.auto_eject_after_success:
         description.append("Éjection automatique après succès")
     rule = recurrence_rule(event)
+    if not rule and start in skipped:
+        return []
     zone = recurrence._zone(getattr(event, "timezone", None)).key
     if rule:
         local_start = _local_start(event)
@@ -171,6 +197,8 @@ def _event_lines(event: ScheduledBackupEvent, stamp: str) -> list[str]:
     ]
     if rule:
         lines.append(f"RRULE:{rule}")
+        tz = recurrence._zone(zone)
+        lines.extend(f"EXDATE;TZID={zone}:{_local(recurrence.to_local(moment, tz))}" for moment in skipped)
     lines.append("END:VEVENT")
     return lines
 
@@ -261,7 +289,7 @@ def build_calendar(
         .order_by(ScheduledBackupEvent.id)
     )
     for event in events:
-        lines.extend(_event_lines(event, stamp))
+        lines.extend(_event_lines(event, stamp, _skipped(db, event)))
     if include_history:
         days = max(1, min(history_days, MAX_HISTORY_DAYS))
         since = (now.astimezone(timezone.utc) if now.tzinfo else now).replace(tzinfo=None) - timedelta(days=days)

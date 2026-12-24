@@ -19,6 +19,7 @@ from app.schemas import (
     ScheduledBackupEventRead,
     ScheduledBackupEventUpdate,
     ScheduledBackupRunRead,
+    ScheduledOccurrenceSkip,
     UnplannedAssetRead,
 )
 from app.services.disk_eject import is_disk_auto_eject_eligible
@@ -34,14 +35,17 @@ from app.services.planning import (
 )
 from app.services.planning_scheduler import (
     NOT_STARTED_STATUSES,
+    OccurrenceNotSkippableError,
     PlanningRunActiveError,
     cancel_planning_run,
     confirm_planning_run,
     delete_planning,
-    next_occurrence,
     planning_lock,
     run_disk_serial,
     run_event_now,
+    skip_occurrence,
+    skippable_occurrence,
+    upcoming_occurrence,
     update_planning,
 )
 
@@ -251,6 +255,21 @@ def run_now(event_id: int, db: DbSession) -> ScheduledBackupRunRead:
     return _run_read(db, run)
 
 
+@router.post("/events/{event_id}/skip", response_model=ScheduledBackupEventRead)
+def skip_next(event_id: int, payload: ScheduledOccurrenceSkip, db: DbSession) -> ScheduledBackupEventRead:
+    """Cancel one occurrence (`skip_occurrence_at` of the planning)."""
+    scheduled_for = payload.scheduled_for
+    if scheduled_for.tzinfo is not None:
+        scheduled_for = scheduled_for.astimezone(timezone.utc).replace(tzinfo=None)
+    with planning_lock:
+        event = _live_event(db, event_id)
+        try:
+            skip_occurrence(db, event, scheduled_for)
+        except OccurrenceNotSkippableError as exc:
+            raise _coded(409, exc.code, str(exc)) from exc
+    return _event_read(db, event)
+
+
 @router.post("/runs/{run_id}/confirm", response_model=ScheduledBackupRunRead)
 def confirm_run(run_id: int, db: DbSession) -> ScheduledBackupRunRead:
     try:
@@ -279,13 +298,22 @@ def _event_read(db, event: ScheduledBackupEvent) -> ScheduledBackupEventRead:
             ScheduledBackupRun.event_id == event.id,
             ScheduledBackupRun.status.in_(ACTIVE_RUN_STATUSES),
         )
-        .order_by(ScheduledBackupRun.window_starts_at.asc())
+        # A running one first: it decides what can be done with the planning.
+        .order_by((ScheduledBackupRun.status != ScheduledBackupRunStatus.RUNNING), ScheduledBackupRun.window_starts_at.asc())
+        .limit(1)
+    )
+    last_backup_run_id = db.scalar(
+        select(ScheduledBackupRun.backup_run_id)
+        .where(ScheduledBackupRun.event_id == event.id, ScheduledBackupRun.backup_run_id.is_not(None))
+        .order_by(ScheduledBackupRun.started_at.desc(), ScheduledBackupRun.id.desc())
         .limit(1)
     )
     return ScheduledBackupEventRead(
         **{
             **event.__dict__,
-            "next_occurrence_at": next_occurrence(event, now),
+            "next_occurrence_at": upcoming_occurrence(db, event, now),
+            "skip_occurrence_at": skippable_occurrence(db, event, now),
+            "last_backup_run_id": last_backup_run_id,
             "active_run": _run_read(db, active_run) if active_run is not None else None,
         }
     )

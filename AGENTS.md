@@ -881,6 +881,35 @@ should reach them — and every call is additionally protected with an
   operator's and never changes. Changing the wording of `autoTitle` stops the
   names already saved from being recognised.
 
+## Planning page: menu, skip, empty slots, list (Phase 8.1)
+
+- **One menu**: `views/planning/planningMenu.ts` builds the seven actions
+  (start now, edit, duplicate, skip, last run, disable/enable, delete) for the
+  events of every view, the "+N" list and « Mes planifications »
+  (`PlanningList.tsx`). An action that cannot run is `disabled` with its reason
+  as `hint`. Never build a second list elsewhere.
+- **React events cross portals**: a click in a menu or a dialog also reaches the
+  React parents of the component that renders it. `MenuPanel`
+  (`ui/ActionMenu.tsx`) stops them; without that, each menu entry in Day and Week
+  view created a planning (the column's `onClick`). Render dialogs outside a
+  clickable parent, or stop the events the same way. After a long press,
+  `onTouchEnd` prevents the emulated click, which would close the menu.
+- **Skip**: `POST /planning/events/{id}/skip` `{scheduled_for}` →
+  `planning_scheduler.skip_occurrence`, under `planning_lock`: the occurrence is
+  stored as a CANCELLED planned run (`_withdraw_run(reason=None)`, its queued
+  message cancelled), so the scheduler never plans it again and the next ones
+  stay. 409 `planning_nothing_to_skip`, or `planning_occurrence_changed` when
+  `scheduled_for` is no longer the expected one (double click, stale page).
+  `ScheduledBackupEventRead.skip_occurrence_at` = what would be skipped (the one
+  waiting now, else the next). `upcoming_occurrence` ignores skipped ones. The
+  rotation order does not move. `calendar.ics` writes `EXDATE;TZID=…`.
+- **Empty slots**: `DayColumn` (click, right click, long press; keyboard: arrows
+  choose the hour, Enter creates, Shift+F10 = menu) and `MonthCell` (click =
+  09:00, `DEFAULT_HOUR`). The dialog gets `from`: the first occurrence is never
+  before the chosen day, shown as « Première sauvegarde ».
+- The time grid has a minimum width only with several days; its header and hours
+  share ONE horizontal scroller.
+
 ## Disk ↔ USB port (Phase 4.4, read before touching the USB passthrough)
 
 - The host agent reports, for each USB disk, its physical USB location read

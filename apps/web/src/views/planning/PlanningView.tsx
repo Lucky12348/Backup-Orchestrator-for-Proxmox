@@ -1,5 +1,5 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
-import { CalendarPlus, ChevronLeft, ChevronRight, CopyPlus, Download, Eye, PauseCircle, Pencil, Play, PlayCircle, Settings2, Share, Trash2 } from "lucide-react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from "react";
+import { CalendarPlus, ChevronLeft, ChevronRight, Download, Eye, Settings2, Share } from "lucide-react";
 import { useNavigate } from "react-router-dom";
 
 import {
@@ -11,6 +11,7 @@ import {
   getCalendarFeed,
   regenerateCalendarFeed,
   runScheduledBackupNow,
+  skipScheduledOccurrence,
   type AgendaResponse,
   type CalendarFeed,
 } from "../../api";
@@ -24,6 +25,7 @@ import { useToast } from "../../ui/toast";
 import { useReconnect } from "../../useConnection";
 import { fill } from "../format";
 import {
+  DEFAULT_HOUR,
   KINDS,
   VIEWS,
   dayKey,
@@ -34,6 +36,7 @@ import {
   hourLabel,
   itemsOn,
   layoutDay,
+  momentLabel,
   monthGrid,
   nowMinutes,
   periodTitle,
@@ -54,6 +57,8 @@ import {
   type Overflow,
   type Tone,
 } from "./calendarModel";
+import { PlanningList } from "./PlanningList";
+import { planningMenu, type PlanningCommands } from "./planningMenu";
 import { PlanningDialog, usePlanningErrorToast, type DialogState } from "./PlanningDialog";
 import { ActionMenuButton, useContextMenu, type MenuAction } from "../../ui/ActionMenu";
 import { DiskDot, DiskTag } from "../disks/DiskTag";
@@ -185,60 +190,66 @@ export function PlanningView(props: PlanningViewProps) {
   const selected = (agenda?.items ?? []).find((item) => item.id === selectedId) ?? null;
   const todayDay = today(now, tz);
 
-  function openCreate(start: Date) {
-    setDialog({ mode: "create", start });
+  function openCreate(start: Date, from = false) {
+    setDialog({ mode: "create", start, from });
+  }
+
+  const reload = async () => {
+    await Promise.all([load(), props.onChanged()]);
+  };
+  const guard = async (task: () => Promise<unknown>) => {
+    try {
+      await task();
+      await reload();
+    } catch (error) {
+      toastError(error);
+    }
+  };
+  const commands: PlanningCommands = {
+    runNow: (event) => guard(() => runNow(event.id)),
+    edit: (event) => setDialog({ mode: "edit", event }),
+    duplicate: (event) => setDialog({ mode: "duplicate", event }),
+    skip: (event, at) =>
+      guard(async () => {
+        await skipScheduledOccurrence(event.id, at);
+        toast({ tone: "success", title: fill(t.menu.event.skipped, { title: event.title, date: momentLabel(at, tz, lang) }) });
+      }),
+    openRun: openRunModal,
+    toggle: (event) =>
+      guard(async () => {
+        await updateScheduledBackupEvent(event.id, { enabled: !event.enabled } as never);
+        toast({ tone: "success", title: fill(event.enabled ? t.menu.event.disabled : t.menu.event.enabled, { title: event.title }) });
+      }),
+    remove: (event) =>
+      guard(async () => {
+        await deleteScheduledBackupEvent(event.id);
+        toast({ tone: "success", title: fill(t.menu.event.deleted, { title: event.title }) });
+        setSelectedId(null);
+      }),
+  };
+  const menuFor = (event: ScheduledBackupEvent) => planningMenu(event, { disks: props.disks, tz, lang, t, commands });
+
+  async function runNow(eventId: number) {
+    const run = await runScheduledBackupNow(eventId);
+    if (run.backup_run_id) {
+      toast({ tone: "success", title: text.runNowDone });
+      openRunModal(run.backup_run_id);
+      return;
+    }
+    // Not started: another backup is running, or the disk was just unplugged.
+    const waiting = run.status === "waiting_for_disk" ? "waiting_disk" : run.status === "waiting_for_external_backup" ? "waiting" : null;
+    toast(waiting ? { tone: "info", title: text.status[waiting] } : { tone: "danger", title: text.status.failed });
   }
 
   /** Phase 5h: right click / ⋯ / long press on an agenda event. */
   function eventMenu(item: AgendaItem): MenuAction[] {
-    const menu = t.menu.event;
     const event = props.events.find((candidate) => candidate.id === item.event_id);
     if (!event) {
       if (item.backup_run_id) return [{ key: "open", label: t.menu.run.open, icon: Eye, onSelect: () => openRunModal(item.backup_run_id as number) }];
-      if (item.kind === "proxmox") return [{ key: "job", label: menu.openJob, icon: Settings2, onSelect: () => navigate("/assets#proxmox-jobs") }];
+      if (item.kind === "proxmox") return [{ key: "job", label: t.menu.event.openJob, icon: Settings2, onSelect: () => navigate("/assets#proxmox-jobs") }];
       return [];
     }
-    const reload = async () => {
-      await Promise.all([load(), props.onChanged()]);
-    };
-    const guard = async (task: () => Promise<void>) => {
-      try {
-        await task();
-      } catch (error) {
-        toastError(error);
-      }
-    };
-    return [
-      { key: "run_now", label: menu.runNow, icon: Play, disabled: !event.enabled, onSelect: () => act(item, "run_now") },
-      { key: "edit", label: menu.edit, icon: Pencil, onSelect: () => setDialog({ mode: "edit", event }) },
-      { key: "duplicate", label: menu.duplicate, icon: CopyPlus, onSelect: () => setDialog({ mode: "duplicate", event }) },
-      {
-        key: "toggle",
-        label: event.enabled ? menu.disable : menu.enable,
-        icon: event.enabled ? PauseCircle : PlayCircle,
-        confirm: event.enabled ? { title: fill(menu.disableTitle, { title: event.title }), description: menu.disableText, confirmLabel: menu.disable } : undefined,
-        onSelect: () =>
-          guard(async () => {
-            await updateScheduledBackupEvent(event.id, { enabled: !event.enabled } as never);
-            toast({ tone: "success", title: fill(event.enabled ? menu.disabled : menu.enabled, { title: event.title }) });
-            await reload();
-          }),
-      },
-      {
-        key: "delete",
-        label: menu.delete,
-        icon: Trash2,
-        danger: true,
-        confirm: { title: t.planningV2.dialog.deleteTitle, description: t.planningV2.dialog.deleteText, confirmLabel: menu.delete },
-        onSelect: () =>
-          guard(async () => {
-            await deleteScheduledBackupEvent(event.id);
-            toast({ tone: "success", title: fill(menu.deleted, { title: event.title }) });
-            setSelectedId(null);
-            await reload();
-          }),
-      },
-    ];
+    return menuFor(event);
   }
 
   async function act(item: AgendaItem, action: ItemAction) {
@@ -259,11 +270,9 @@ export function PlanningView(props: PlanningViewProps) {
         await cancelScheduledBackupRun(item.planning_run_id);
         toast({ tone: "info", title: text.cancelDone });
       } else if (action === "run_now" && item.event_id) {
-        const run = await runScheduledBackupNow(item.event_id);
-        toast({ tone: "success", title: text.runNowDone });
-        if (run.backup_run_id) openRunModal(run.backup_run_id);
+        await runNow(item.event_id);
       }
-      await Promise.all([load(), props.onChanged()]);
+      await reload();
     } catch (error) {
       toastError(error);
     }
@@ -282,6 +291,16 @@ export function PlanningView(props: PlanningViewProps) {
           {text.newPlanning}
         </button>
         <MiniCalendar anchor={anchor} todayDay={todayDay} items={items} tz={tz} lang={lang} label={text.miniLabel} onPick={setAnchor} />
+        {selected ? <DetailCard item={selected} tz={tz} lang={lang} t={t} onAction={(action) => void act(selected, action)} /> : null}
+        <PlanningList
+          events={props.events}
+          tz={tz}
+          lang={lang}
+          t={t}
+          menuFor={menuFor}
+          onEdit={commands.edit}
+          onCreate={() => openCreate(slotStart(anchor, DEFAULT_HOUR, tz))}
+        />
         <div className="flex flex-col gap-1">
           <span className="px-1 pb-1.5 text-[13px] font-semibold">{text.calendars}</span>
           {KINDS.map((kind) => (
@@ -304,7 +323,6 @@ export function PlanningView(props: PlanningViewProps) {
             <span className="px-1 text-xs text-faint">{fill(text.proxmoxUnsupported, { jobs: agenda.proxmox_unsupported.join(", ") })}</span>
           ) : null}
         </div>
-        {selected ? <DetailCard item={selected} tz={tz} lang={lang} t={t} onAction={(action) => void act(selected, action)} /> : null}
       </div>
 
       <div className="order-1 flex min-w-0 flex-[999_1_560px] flex-col lg:order-2">
@@ -362,7 +380,7 @@ export function PlanningView(props: PlanningViewProps) {
               setAnchor(day);
               setView("day");
             }}
-            onEmptySlot={(day, hour) => openCreate(slotStart(day, hour, tz))}
+            onEmptySlot={(day, hour) => openCreate(slotStart(day, hour, tz), true)}
             emptyLabel={text.emptySlot}
             tzLabel={fill(text.timezone, { tz })}
             t={t}
@@ -384,6 +402,8 @@ export function PlanningView(props: PlanningViewProps) {
               setAnchor(day);
               setView("day");
             }}
+            onEmptyDay={(day) => openCreate(slotStart(day, DEFAULT_HOUR, tz), true)}
+            emptyLabel={text.emptySlot}
           />
         ) : null}
         {view === "year" ? (
@@ -535,107 +555,81 @@ function TimeGrid({
   }, []);
   // Readable minimum width per day column (3 side-by-side events stay legible).
   const columns = `56px repeat(${days.length}, minmax(${days.length > 1 ? 120 : 0}px, 1fr))`;
-  const [hover, setHover] = useState<{ day: string; hour: number } | null>(null);
   return (
-    <div className="flex min-w-0 flex-1 flex-col overflow-x-auto">
-      <div className="grid min-w-[520px] border-b border-solid border-border" style={{ gridTemplateColumns: columns }}>
-        <div className="self-end px-1.5 py-2 text-[10px] text-faint" title={tzLabel}>
-          {tz.split("/").pop()}
-        </div>
-        {days.map((day) => {
-          const isToday = sameDay(day, todayDay);
-          return (
-            <button
-              key={dayKey(day)}
-              type="button"
-              onClick={() => onPickDay(day)}
-              className="flex flex-col items-center gap-1 border-0 border-l border-solid border-border bg-transparent pb-2.5 pt-2 text-fg"
-            >
-              <span className={cn("text-[11px] font-medium uppercase", isToday ? "text-accent-text" : "text-faint")}>
-                {weekdayName(weekdayOf(day), lang, "short")}
-              </span>
-              <span className={cn("flex h-10 w-10 items-center justify-center rounded-full text-xl", isToday ? "bg-accent text-white" : "text-fg")}>
-                {day.d}
-              </span>
-            </button>
-          );
-        })}
-      </div>
-      <div ref={scroller} className="max-h-[calc(100vh-240px)] min-h-[420px] overflow-y-auto">
-        <div className="grid min-w-[520px]" style={{ gridTemplateColumns: columns }}>
-          <div className="flex flex-col">
-            {Array.from({ length: 24 }, (_, hour) => (
-              <div key={hour} className="h-[34px] -translate-y-1.5 pr-2 text-right text-[10px] text-faint">
-                {hour === 0 ? "" : `${String(hour).padStart(2, "0")}:00`}
-              </div>
-            ))}
+    <div className="min-w-0 flex-1 overflow-x-auto">
+      {/* The header and the hours scroll sideways together; one day always fits. */}
+      <div className="flex flex-col" style={{ minWidth: days.length > 1 ? 56 + 120 * days.length : undefined }}>
+        <div className="grid border-b border-solid border-border" style={{ gridTemplateColumns: columns }}>
+          <div className="self-end px-1.5 py-2 text-[10px] text-faint" title={tzLabel}>
+            {tz.split("/").pop()}
           </div>
           {days.map((day) => {
             const isToday = sameDay(day, todayDay);
-            const line = nowMinutes(now, day, tz);
-            const layout = layoutDay(items, day, tz);
             return (
-              <div
+              <button
                 key={dayKey(day)}
-                role="presentation"
-                title={emptyLabel}
-                data-day={dayKey(day)}
-                onClick={(event) => {
-                  const rect = event.currentTarget.getBoundingClientRect();
-                  onEmptySlot(day, Math.floor((event.clientY - rect.top) / HOUR_PX));
-                }}
-                onMouseMove={(event) => {
-                  if (event.target !== event.currentTarget) return setHover(null);
-                  const rect = event.currentTarget.getBoundingClientRect();
-                  const hour = Math.floor((event.clientY - rect.top) / HOUR_PX);
-                  if (hover?.day !== dayKey(day) || hover.hour !== hour) setHover({ day: dayKey(day), hour });
-                }}
-                onMouseLeave={() => setHover(null)}
-                className={cn("relative h-[816px] cursor-cell border-l border-solid border-border", isToday && "bg-accent/[0.04]")}
-                style={{ backgroundImage: "repeating-linear-gradient(to bottom, rgb(var(--pbo-border)) 0 1px, transparent 1px 34px)" }}
+                type="button"
+                onClick={() => onPickDay(day)}
+                className="flex flex-col items-center gap-1 border-0 border-l border-solid border-border bg-transparent pb-2.5 pt-2 text-fg"
               >
-                {hover?.day === dayKey(day) ? (
-                  <div
-                    className="pointer-events-none absolute left-0 right-0 flex items-start rounded-sm bg-accent/10 px-1.5 pt-0.5 text-[11px] font-medium text-accent-text"
-                    style={{ top: `${hover.hour * HOUR_PX}px`, height: `${HOUR_PX}px` }}
-                    data-hover-slot={hourLabel(hover.hour)}
-                  >
-                    {fill(addAtLabel, { time: hourLabel(hover.hour) })}
-                  </div>
-                ) : null}
-                {layout.overflow.map((group) => (
-                  <OverflowChip
-                    key={`more-${group.top}`}
-                    group={group}
-                    tz={tz}
-                    t={t}
-                    onSelect={onSelect}
-                  />
-                ))}
-                {layout.placed.map((entry) => (
-                  <EventChip
-                    key={entry.item.id}
-                    item={entry.item}
-                    tz={tz}
-                    t={t}
-                    selected={selectedId === entry.item.id}
-                    onSelect={() => onSelect(entry.item.id)}
-                    style={{
-                      top: `${(entry.top / 60) * HOUR_PX + 1}px`,
-                      height: `${Math.max(32, (entry.height / 60) * HOUR_PX - 2)}px`,
-                      left: `calc(${(entry.lane / entry.lanes) * 100}% + 3px)`,
-                      width: `calc(${100 / entry.lanes}% - 9px)`,
-                    }}
-                  />
-                ))}
-                {line !== null ? (
-                  <div className="pointer-events-none absolute left-0 right-0 h-0.5 bg-danger" style={{ top: `${(line / 60) * HOUR_PX}px` }} data-now-line="">
-                    <span className="absolute -left-1.5 -top-[5px] h-3 w-3 rounded-full bg-danger" />
-                  </div>
-                ) : null}
-              </div>
+                <span className={cn("text-[11px] font-medium uppercase", isToday ? "text-accent-text" : "text-faint")}>
+                  {weekdayName(weekdayOf(day), lang, "short")}
+                </span>
+                <span className={cn("flex h-10 w-10 items-center justify-center rounded-full text-xl", isToday ? "bg-accent text-white" : "text-fg")}>
+                  {day.d}
+                </span>
+              </button>
             );
           })}
+        </div>
+        <div ref={scroller} className="max-h-[calc(100vh-240px)] min-h-[420px] overflow-y-auto">
+          <div className="grid" style={{ gridTemplateColumns: columns }}>
+            <div className="flex flex-col">
+              {Array.from({ length: 24 }, (_, hour) => (
+                <div key={hour} className="h-[34px] -translate-y-1.5 pr-2 text-right text-[10px] text-faint">
+                  {hour === 0 ? "" : `${String(hour).padStart(2, "0")}:00`}
+                </div>
+              ))}
+            </div>
+            {days.map((day) => {
+              const line = nowMinutes(now, day, tz);
+              const layout = layoutDay(items, day, tz);
+              return (
+                <DayColumn key={dayKey(day)} day={day} isToday={sameDay(day, todayDay)} tz={tz} lang={lang} t={t} title={emptyLabel} addAtLabel={addAtLabel} onEmptySlot={onEmptySlot}>
+                  {layout.overflow.map((group) => (
+                    <OverflowChip
+                      key={`more-${group.top}`}
+                      group={group}
+                      tz={tz}
+                      t={t}
+                      onSelect={onSelect}
+                    />
+                  ))}
+                  {layout.placed.map((entry) => (
+                    <EventChip
+                      key={entry.item.id}
+                      item={entry.item}
+                      tz={tz}
+                      t={t}
+                      selected={selectedId === entry.item.id}
+                      onSelect={() => onSelect(entry.item.id)}
+                      style={{
+                        top: `${(entry.top / 60) * HOUR_PX + 1}px`,
+                        height: `${Math.max(32, (entry.height / 60) * HOUR_PX - 2)}px`,
+                        left: `calc(${(entry.lane / entry.lanes) * 100}% + 3px)`,
+                        width: `calc(${100 / entry.lanes}% - 9px)`,
+                      }}
+                    />
+                  ))}
+                  {line !== null ? (
+                    <div className="pointer-events-none absolute left-0 right-0 h-0.5 bg-danger" style={{ top: `${(line / 60) * HOUR_PX}px` }} data-now-line="">
+                      <span className="absolute -left-1.5 -top-[5px] h-3 w-3 rounded-full bg-danger" />
+                    </div>
+                  ) : null}
+                </DayColumn>
+              );
+            })}
+          </div>
         </div>
       </div>
     </div>
@@ -644,8 +638,137 @@ function TimeGrid({
 
 type Lang = Language;
 
+/** "Add a planning here" for an empty slot (Phase 8.1). */
+function useSlotMenu(start: Date, tz: string, lang: Lang, t: TranslationDictionary, onAdd: () => void) {
+  const moment = momentLabel(start.toISOString(), tz, lang);
+  return useContextMenu([{ key: "add", label: t.menu.event.addHere, icon: CalendarPlus, hint: moment, onSelect: onAdd }], fill(t.menu.label, { name: moment }));
+}
+
+interface DayColumnProps {
+  day: Day;
+  isToday: boolean;
+  tz: string;
+  lang: Lang;
+  t: TranslationDictionary;
+  title: string;
+  addAtLabel: string;
+  onEmptySlot: (day: Day, hour: number) => void;
+  children: ReactNode;
+}
+
+/** One day of the time grid. A click or Enter creates a planning at that hour,
+ * the context menu too; the arrows choose the hour from the keyboard. */
+function DayColumn({ day, isToday, tz, lang, t, title, addAtLabel, onEmptySlot, children }: DayColumnProps) {
+  /** Highlighted hour: under the pointer, or chosen with the arrows. */
+  const [slot, setSlot] = useState<{ hour: number; keyboard: boolean } | null>(null);
+  const [menuHour, setMenuHour] = useState(DEFAULT_HOUR);
+  const menu = useSlotMenu(slotStart(day, menuHour, tz), tz, lang, t, () => onEmptySlot(day, menuHour));
+  const root = useRef<HTMLDivElement | null>(null);
+  const mark = useRef<HTMLDivElement | null>(null);
+  const hourAt = (clientY: number) => Math.max(0, Math.min(23, Math.floor((clientY - (root.current?.getBoundingClientRect().top ?? 0)) / HOUR_PX)));
+  const keyboardSlot = (hour: number) => {
+    setMenuHour(hour);
+    setSlot({ hour, keyboard: true });
+  };
+
+  useEffect(() => {
+    if (slot?.keyboard) mark.current?.scrollIntoView({ block: "nearest" });
+  }, [slot]);
+
+  function onKeyDown(event: KeyboardEvent<HTMLElement>) {
+    if (event.target !== event.currentTarget) return;
+    const hour = slot?.hour ?? menuHour;
+    if (event.key === "ArrowUp" || event.key === "ArrowDown") {
+      event.preventDefault();
+      keyboardSlot(Math.max(0, Math.min(23, hour + (event.key === "ArrowUp" ? -1 : 1))));
+    } else if (event.key === "Enter" || event.key === " ") {
+      event.preventDefault();
+      onEmptySlot(day, hour);
+    } else menu.props.onKeyDown(event);
+  }
+
+  return (
+    <>
+      <div
+        ref={root}
+        {...menu.props}
+        role="group"
+        tabIndex={0}
+        aria-label={momentLabel(slotStart(day, slot?.hour ?? menuHour, tz).toISOString(), tz, lang)}
+        title={title}
+        data-day={dayKey(day)}
+        onClick={(event) => onEmptySlot(day, hourAt(event.clientY))}
+        onContextMenu={(event) => {
+          setMenuHour(hourAt(event.clientY));
+          menu.props.onContextMenu(event);
+        }}
+        onTouchStart={(event) => {
+          setMenuHour(hourAt(event.touches[0].clientY));
+          menu.props.onTouchStart(event);
+        }}
+        onKeyDown={onKeyDown}
+        onFocus={(event) => {
+          if (event.target === event.currentTarget && event.currentTarget.matches(":focus-visible")) keyboardSlot(menuHour);
+        }}
+        onBlur={() => setSlot(null)}
+        onMouseMove={(event) => {
+          if (event.target !== event.currentTarget) return setSlot(null);
+          const hour = hourAt(event.clientY);
+          if (slot?.hour !== hour || slot.keyboard) setSlot({ hour, keyboard: false });
+        }}
+        onMouseLeave={() => setSlot(null)}
+        className={cn(
+          "relative h-[816px] cursor-cell border-l border-solid border-border outline-none focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent",
+          isToday && "bg-accent/[0.04]",
+        )}
+        style={{ backgroundImage: "repeating-linear-gradient(to bottom, rgb(var(--pbo-border)) 0 1px, transparent 1px 34px)" }}
+      >
+        {slot ? (
+          <div
+            ref={mark}
+            aria-live={slot.keyboard ? "polite" : undefined}
+            className="pointer-events-none absolute left-0 right-0 flex items-start rounded-sm bg-accent/10 px-1.5 pt-0.5 text-[11px] font-medium text-accent-text"
+            style={{ top: `${slot.hour * HOUR_PX}px`, height: `${HOUR_PX}px` }}
+            data-hover-slot={hourLabel(slot.hour)}
+          >
+            {fill(addAtLabel, { time: hourLabel(slot.hour) })}
+          </div>
+        ) : null}
+        {children}
+      </div>
+      {menu.panel}
+    </>
+  );
+}
+
+interface MonthCellProps {
+  day: Day;
+  tz: string;
+  lang: Lang;
+  t: TranslationDictionary;
+  title: string;
+  className: string;
+  onAdd: () => void;
+  children: ReactNode;
+}
+
+/** One day of the month view: a click on its empty part creates a planning at
+ * 09:00. From the keyboard, Shift+F10 on the day number opens the same menu. */
+function MonthCell({ day, tz, lang, t, title, className, onAdd, children }: MonthCellProps) {
+  const menu = useSlotMenu(slotStart(day, DEFAULT_HOUR, tz), tz, lang, t, onAdd);
+  return (
+    <>
+      <div {...menu.props} data-day={dayKey(day)} title={title} onClick={onAdd} className={className}>
+        {children}
+      </div>
+      {menu.panel}
+    </>
+  );
+}
+
 /** "+N" chip of an hour crowded with more than MAX_LANES events: opens their list. */
 function OverflowChip({ group, tz, t, onSelect }: { group: Overflow; tz: string; t: TranslationDictionary; onSelect: (id: string) => void }) {
+  const [open, setOpen] = useState(false);
   return (
     <div
       className="absolute z-[1]"
@@ -656,8 +779,17 @@ function OverflowChip({ group, tz, t, onSelect }: { group: Overflow; tz: string;
       }}
       onClick={(event) => event.stopPropagation()}
       onMouseMove={(event) => event.stopPropagation()}
+      onTouchStart={(event) => event.stopPropagation()}
+      onContextMenu={(event) => {
+        // The list first: each of its events has its own menu.
+        event.preventDefault();
+        event.stopPropagation();
+        setOpen(true);
+      }}
     >
       <Popover
+        open={open}
+        onOpenChange={setOpen}
         label={t.planningV2.moreTitle}
         placement="bottom-end"
         className="w-[260px] p-1.5"
@@ -668,16 +800,17 @@ function OverflowChip({ group, tz, t, onSelect }: { group: Overflow; tz: string;
           <ul className="m-0 flex list-none flex-col gap-1 p-0">
             {group.items.map((item) => (
               <li key={item.id}>
-                <button
-                  type="button"
-                  onClick={() => {
+                <EventChip
+                  item={item}
+                  tz={tz}
+                  t={t}
+                  compact
+                  selected={false}
+                  onSelect={() => {
                     close();
                     onSelect(item.id);
                   }}
-                  className={cn("w-full truncate rounded-md border-0 px-2 py-1.5 text-left text-xs font-medium hover:brightness-110", TONE_CLASS[itemTone(item)])}
-                >
-                  {timeOf(item.starts_at, tz)} {itemLabel(item, t)}
-                </button>
+                />
               </li>
             ))}
           </ul>
@@ -697,9 +830,13 @@ function MonthGrid({
   moreLabel,
   onSelect,
   onPickDay,
+  onEmptyDay,
+  emptyLabel,
   t,
 }: {
   t: TranslationDictionary;
+  onEmptyDay: (day: Day) => void;
+  emptyLabel: string;
   anchor: Day;
   items: AgendaItem[];
   tz: string;
@@ -721,15 +858,28 @@ function MonthGrid({
         const dayItems = itemsOn(items, day, tz);
         const isToday = sameDay(day, todayDay);
         return (
-          <div
+          <MonthCell
             key={dayKey(day)}
-            data-day={dayKey(day)}
-            className={cn("flex min-h-[128px] min-w-0 flex-col gap-[3px] border-l border-t border-solid border-border p-1.5", day.m !== anchor.m && "opacity-45")}
+            day={day}
+            tz={tz}
+            lang={lang}
+            t={t}
+            title={emptyLabel}
+            onAdd={() => onEmptyDay(day)}
+            className={cn(
+              "flex min-h-[128px] min-w-0 cursor-cell flex-col gap-[3px] border-l border-t border-solid border-border p-1.5 hover:bg-accent/[0.04]",
+              day.m !== anchor.m && "opacity-45",
+            )}
           >
             <button
               type="button"
-              onClick={() => onPickDay(day)}
+              onClick={(event) => {
+                event.stopPropagation();
+                onPickDay(day);
+              }}
+              title={momentLabel(slotStart(day, 0, tz).toISOString(), tz, lang).split(" · ")[0]}
               className={cn("h-[26px] w-[26px] self-center rounded-full border-0 text-xs font-medium", isToday ? "bg-accent text-white" : "bg-transparent text-fg hover:bg-hover")}
+              data-day-number
             >
               {day.d}
             </button>
@@ -737,11 +887,18 @@ function MonthGrid({
               <EventChip key={item.id} item={item} tz={tz} t={t} compact selected={selectedId === item.id} onSelect={() => onSelect(item.id)} />
             ))}
             {dayItems.length > 3 ? (
-              <button type="button" onClick={() => onPickDay(day)} className="border-0 bg-transparent px-1.5 text-left text-[11px] text-muted hover:text-fg">
+              <button
+                type="button"
+                onClick={(event) => {
+                  event.stopPropagation();
+                  onPickDay(day);
+                }}
+                className="border-0 bg-transparent px-1.5 text-left text-[11px] text-muted hover:text-fg"
+              >
                 {fill(moreLabel, { n: dayItems.length - 3 })}
               </button>
             ) : null}
-          </div>
+          </MonthCell>
         );
       })}
     </div>
@@ -873,6 +1030,7 @@ export function DetailCard({
   const statusText = item.status === "running" && item.progress_percent != null ? `${text.status.running} · ${Math.round(item.progress_percent)} %` : text.status[item.status];
   const actions = itemActions(item);
   const menu = useContext(EventMenuContext)(item);
+  const noStart = menu.find((entry) => entry.key === "run_now" && entry.disabled)?.hint;
   return (
     <section aria-label={text.detail} className="flex flex-col gap-2 rounded-xl border border-solid border-border bg-surface p-3.5" data-detail={item.id}>
       <span className="flex items-center gap-2">
@@ -899,8 +1057,10 @@ export function DetailCard({
               key={action}
               type="button"
               onClick={() => onAction(action)}
+              disabled={action === "run_now" && Boolean(noStart)}
+              title={action === "run_now" ? noStart : undefined}
               className={cn(
-                "rounded-[7px] px-2.5 py-1.5 text-xs font-medium hover:brightness-110",
+                "rounded-[7px] disabled:cursor-not-allowed disabled:opacity-45 px-2.5 py-1.5 text-xs font-medium hover:brightness-110",
                 index === 0 && action !== "edit" ? "border-0 bg-accent text-white" : "border border-solid border-border bg-subtle text-fg",
               )}
             >

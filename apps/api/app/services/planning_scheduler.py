@@ -67,6 +67,14 @@ class PlanningRunActiveError(Exception):
         self.backup_run_id = backup_run_id
 
 
+class OccurrenceNotSkippableError(Exception):
+    """`code`: planning_nothing_to_skip | planning_occurrence_changed."""
+
+    def __init__(self, code: str, message: str) -> None:
+        super().__init__(message)
+        self.code = code
+
+
 def start_planning_scheduler(settings: Settings | None = None) -> None:
     current_settings = settings or get_settings()
     if not current_settings.planning_scheduler_enabled:
@@ -166,14 +174,60 @@ def withdraw_runs(db: Session, event: ScheduledBackupEvent, now: datetime) -> No
         _withdraw_run(db, event, run, now)
 
 
-def _withdraw_run(db: Session, event: ScheduledBackupEvent, run: ScheduledBackupRun, now: datetime) -> None:
+def _withdraw_run(
+    db: Session, event: ScheduledBackupEvent, run: ScheduledBackupRun, now: datetime, reason: str | None = WITHDRAWN_RUN
+) -> None:
     run.status = ScheduledBackupRunStatus.CANCELLED
     run.finished_at = now
     run.updated_at = now
-    run.error = WITHDRAWN_RUN
+    run.error = reason
     db.add(run)
     if run.reminder_sent_at is not None:  # maybe still held (quiet hours, daily summary)
         notifications.withdraw_disk_to_plug(db, f"{event.id}:{run.scheduled_for.isoformat()}")
+
+
+def _open_occurrences(db: Session, event: ScheduledBackupEvent, after: datetime) -> list[datetime]:
+    """Occurrences from `after` on that may still start a backup: neither
+    started, finished nor cancelled by the operator."""
+    closed = {
+        run.scheduled_for
+        for run in db.scalars(
+            select(ScheduledBackupRun).where(ScheduledBackupRun.event_id == event.id, ScheduledBackupRun.scheduled_for >= after)
+        )
+        if run.status not in NOT_STARTED_STATUSES
+        and not (run.status == ScheduledBackupRunStatus.CANCELLED and run.error == WITHDRAWN_RUN)
+    }
+    return [item for item in expand_occurrences(event, after, after + timedelta(days=370)) if item not in closed]
+
+
+def upcoming_occurrence(db: Session, event: ScheduledBackupEvent, now: datetime) -> datetime | None:
+    """The next date a backup is planned for (a skipped one does not count)."""
+    return next(iter(_open_occurrences(db, event, now)), None)
+
+
+def skippable_occurrence(db: Session, event: ScheduledBackupEvent, now: datetime) -> datetime | None:
+    """What "Skip the next occurrence" cancels: the one waiting now (for its
+    disk, a confirmation…), else the next one. None when disabled."""
+    if not event.enabled or event.deleted_at is not None:
+        return None
+    return next(iter(_open_occurrences(db, event, now - timedelta(minutes=event.window_duration_minutes))), None)
+
+
+def skip_occurrence(db: Session, event: ScheduledBackupEvent, scheduled_for: datetime, now: datetime | None = None) -> ScheduledBackupRun:
+    """Cancel ONE occurrence, the others stay planned. `scheduled_for` = the one
+    the operator saw: a double click or an old page never skips the next too."""
+    now = now or datetime.utcnow()
+    expected = skippable_occurrence(db, event, now)
+    if expected is None:
+        raise OccurrenceNotSkippableError("planning_nothing_to_skip", "This planning has no occurrence to skip.")
+    if expected != scheduled_for:
+        raise OccurrenceNotSkippableError("planning_occurrence_changed", "The next occurrence is no longer this one.")
+    run = _ensure_run(db, event, expected, now)
+    # No WITHDRAWN_RUN: like the operator's Cancel, the scheduler never plans it again.
+    _withdraw_run(db, event, run, now, reason=None)
+    db.commit()
+    db.refresh(run)
+    return run
 
 
 def process_runs(db: Session, now: datetime) -> None:
@@ -304,7 +358,7 @@ def _run_now_serial(db: Session, event: ScheduledBackupEvent, now: datetime) -> 
     for serial in recurrence.rotation_serials(event):
         if _get_present_disk(db, serial) is not None:
             return serial
-    upcoming = next_occurrence(event, now)
+    upcoming = upcoming_occurrence(db, event, now)
     return recurrence.disk_serial_for(event, upcoming) if upcoming else event.disk_serial
 
 
@@ -312,10 +366,6 @@ def group_filter_for(vm_groups: list[str] | None) -> list[str] | None:
     """["vm/100", "ct/101"] → PBS sync `group-filter` values; None = everything."""
     groups = [str(item).strip() for item in (vm_groups or []) if str(item).strip()]
     return [f"group:{group}" for group in groups] or None
-
-
-def next_occurrence(event: ScheduledBackupEvent, after: datetime) -> datetime | None:
-    return next(iter(expand_occurrences(event, after, after + timedelta(days=370))), None)
 
 
 def expand_occurrences(event: ScheduledBackupEvent, range_start: datetime, range_end: datetime) -> list[datetime]:

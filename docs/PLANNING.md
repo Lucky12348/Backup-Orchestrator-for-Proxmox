@@ -41,6 +41,48 @@ Runs move through these states:
 
 PBO will not start a scheduled backup outside its planned window unless an admin clicks `Run now`.
 
+## Planning Page
+
+### Menu of a planning
+
+Right click, long press (touch screens), Shift+F10 or the Menu key on an event
+opens its menu, in Day, Week and Month views, in the "+N" list of a crowded hour,
+and on each line of **My plannings**, which also has a visible "…" button.
+
+- **Start now**: needs the disk plugged in and no other backup running.
+- **Edit**, **Duplicate**
+- **Skip the next occurrence**: see below.
+- **See the last run**: opens the run of the last backup.
+- **Disable** / **Enable**
+- **Delete**: refused while a backup of this planning is running.
+
+An action that is not possible is greyed out, with the reason under its name.
+
+### Skipping one occurrence
+
+Only the date shown in the menu is cancelled: the one waiting for its disk or
+your confirmation, otherwise the next one. The following dates stay planned and,
+with a rotation, keep their disks. The skipped date stays in the calendar as
+cancelled and is left out of the iCal feed. A skip cannot be undone; use
+**Start now** or a one-off planning to back up anyway.
+
+API: `POST /api/v1/planning/events/{id}/skip` with `{"scheduled_for": "…"}`, the
+`skip_occurrence_at` value of the event. It answers 409
+`planning_nothing_to_skip` when nothing is left to skip, and
+`planning_occurrence_changed` when that date is no longer the next one.
+
+### Adding a planning from the calendar
+
+Click an empty slot, or right click it and choose **Add a planning here**: the
+date and time are filled in (09:00 in Month view). A click on the day number
+still opens that day. From the keyboard in Day and Week views, focus a day,
+choose the hour with the arrows, then press Enter.
+
+### My plannings
+
+The left column lists every planning with its name, next date, disk and state. A
+click opens it for editing.
+
 ## Disk Matching
 
 Scheduled backups match disks by exact serial only. Display names and models are shown for operators, but they are not used to start a backup.

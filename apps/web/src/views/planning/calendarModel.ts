@@ -187,6 +187,12 @@ export function weekdayName(weekday: number, lang: Lang, style: "long" | "short"
 
 const capitalize = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 
+/** "jeu. 24 déc. · 09:00", in the planning zone. */
+export function momentLabel(iso: string, tz: string, lang: Lang): string {
+  const p = zoned(new Date(iso), tz);
+  return `${weekdayName(p.weekday, lang)} ${p.d} ${monthName(p.m, lang, "short")} · ${String(p.h).padStart(2, "0")}:${String(p.min).padStart(2, "0")}`;
+}
+
 /** "15 – 21 nov. 2026", "lundi 16 novembre 2026", "Novembre 2026", "2026". */
 export function periodTitle(view: CalendarView, anchor: Day, lang: Lang): string {
   if (view === "year") return String(anchor.y);
@@ -351,6 +357,24 @@ export function itemActions(item: AgendaItem): ItemAction[] {
   if (item.event_id) actions.push("edit");
   return actions;
 }
+
+// --- "My plannings" (Phase 8.1) ------------------------------------------------------------
+
+/** Disks of a planning, in the order of the rotation. */
+export function rotationOf(event: { disk_serial: string; rotation_disk_serials?: string[] | null }): string[] {
+  return event.rotation_disk_serials?.length ? event.rotation_disk_serials : [event.disk_serial];
+}
+
+type Listed = { title: string; enabled: boolean; next_occurrence_at: string | null };
+
+/** Active first, by next date (without a date last); then the inactive ones by name. */
+export function sortPlannings<T extends Listed>(events: readonly T[]): T[] {
+  const key = (event: T) => (event.enabled ? event.next_occurrence_at ?? "9998" : "9999");
+  return [...events].sort((a, b) => key(a).localeCompare(key(b)) || a.title.localeCompare(b.title, undefined, { numeric: true }));
+}
+
+/** Hour of a planning added from a day of the month view. */
+export const DEFAULT_HOUR = 9;
 
 // --- Planning form (create / edit dialog) ------------------------------------------------
 

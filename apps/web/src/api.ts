@@ -255,6 +255,11 @@ export function runScheduledBackupNow(eventId: number) {
   return request<ScheduledBackupRun>(`/planning/events/${eventId}/run-now`, { method: "POST" });
 }
 
+/** Cancels ONE occurrence (`skip_occurrence_at`), refused when it is no longer the next one. */
+export function skipScheduledOccurrence(eventId: number, scheduledFor: string) {
+  return request<ScheduledBackupEvent>(`/planning/events/${eventId}/skip`, { method: "POST", body: JSON.stringify({ scheduled_for: scheduledFor }) });
+}
+
 export function confirmScheduledBackupRun(runId: number) {
   return request<ScheduledBackupRun>(`/planning/runs/${runId}/confirm`, { method: "POST" });
 }
