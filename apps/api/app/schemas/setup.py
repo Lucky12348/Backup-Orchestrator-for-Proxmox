@@ -16,6 +16,8 @@ class SetupStatusRead(BaseModel):
 class SetupProgressRead(BaseModel):
     current_step: str
     completed: bool
+    # "direct": the wizard has no PBS step.
+    backup_mode: str = "pbs"
     data: dict[str, Any] = {}
     updated_at: datetime | None = None
 

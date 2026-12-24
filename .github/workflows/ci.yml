@@ -44,6 +44,32 @@ jobs:
       - name: Tests
         run: python -m pytest -q
 
+  # Mode "direct" for real: loop device, GPT, LUKS2, ext4, mounts by systemd.
+  # Needs root and systemd as PID 1, which the runner has.
+  direct-disk:
+    name: direct disk (root, LUKS2, ext4)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq cryptsetup-bin dmsetup e2fsprogs fdisk python3-venv
+          # The simulated SCSI disk of the "pulled out" test; that test is
+          # skipped when the runner's kernel has no such modules.
+          sudo apt-get install -y -qq "linux-modules-extra-$(uname -r)" || true
+          sudo modprobe -a target_core_file tcm_loop || true
+
+      - name: Install
+        run: |
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install -e apps/agent pytest httpx
+
+      - name: Tests
+        run: sudo PBO_REQUIRE_DIRECT_DISK=1 "$RUNNER_TEMP/venv/bin/python" -m pytest -q -rs -p no:cacheprovider apps/agent/tests/test_direct_disk_root.py
+
   # The migrations on the database the installs really use (SQLite is more
   # permissive): new database, v0.1.0 schema, schema before the baseline.
   migrations:

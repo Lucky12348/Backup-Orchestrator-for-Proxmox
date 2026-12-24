@@ -14,6 +14,7 @@ import {
   type DiskDecision,
   type ExternalBackupReadiness,
 } from "../../api";
+import { useBackupMode } from "../../backupMode";
 import { cn } from "../../components/ui/utils";
 import { StatusDot } from "../../ui/StatusDot";
 import type { Language, TranslationDictionary } from "../../i18n";
@@ -28,6 +29,7 @@ import { usageParts } from "../../units";
 import { runPercent } from "../../runs/runModel";
 import { fill, formatSize, formatWhen } from "../format";
 import { DiskAvatar, PbsConfigNotice, VerifyNowButton } from "./DiskBits";
+import { DirectPanel, useDiskState } from "./DirectPanel";
 import { DiskHistoryList } from "./DiskSheetParts";
 import { alertsFor, COLOR_CLASS, diskColor, diskSecondary, launchState } from "./diskProfile";
 import { useDiskMenu } from "./diskMenu";
@@ -78,9 +80,9 @@ export interface DisksViewProps {
 }
 
 /** A disk's state as « ● text » (docs/DESIGN.md); the name stays the export used everywhere. */
-export function StatusPill({ status, label }: { status: DiskUiStatus; label: string }) {
+export function StatusPill({ status, label, tone = STATUS_TONE[status], busy = status === "running" }: { status: DiskUiStatus; label: string; tone?: Tone; busy?: boolean }) {
   return (
-    <StatusDot tone={STATUS_TONE[status]} pulse={status === "running"} data-status={status}>
+    <StatusDot tone={tone} pulse={busy} data-status={status}>
       {label}
     </StatusDot>
   );
@@ -252,11 +254,11 @@ function capacityLine(row: DiskRow<ExternalDisk>, language: Language, t: Transla
   return "";
 }
 
-function noteText(row: DiskRow<ExternalDisk>, t: TranslationDictionary, language: Language): string {
+function noteText(row: DiskRow<ExternalDisk>, t: TranslationDictionary, language: Language, summary: string, rejectText: (disk: ExternalDisk, reason: string) => string): string {
   const reason = rejectReason(row.disk);
-  if (row.status === "rejected" && reason) return rejectText(row.disk, reason, t, language);
+  if (row.status === "rejected" && reason) return rejectText(row.disk, reason);
   if (row.status === "running" && row.run) return `${t.disksV2.status.running} · ${Math.floor(runPercent(row.run as never))} %`;
-  return t.disksV2.summary[row.status];
+  return summary;
 }
 
 export function DiskCard({
@@ -279,13 +281,17 @@ export function DiskCard({
   t: TranslationDictionary;
 }) {
   const { disk, status } = row;
-  const tone = TONE[STATUS_TONE[status]];
+  const mode = useBackupMode();
+  const state = useDiskState(t)(disk, status);
+  const rejectText = useRejectText(t, language);
+  const tone = TONE[state.tone];
   const usage = usagePercent(disk);
   const color = diskColor(disk.color);
   const usageBar = usage !== null && usage >= 90 ? "bg-danger" : usage !== null && usage >= 80 ? "bg-warning" : tone.bar;
   const tags = [
     status === "new" || status === "approved" || status === "running" ? t.disksV2.tagPlugged : null,
-    disk.trusted ? t.disksV2.status.approved : null,
+    // Direct mode: the state says it (to prepare, ready, mounted…).
+    disk.trusted && mode === "pbs" ? t.disksV2.status.approved : null,
     disk.pbs_datastore_name ?? null,
   ].filter((tag): tag is string => Boolean(tag));
   const actions = useDiskMenu(disk, t, runs);
@@ -315,7 +321,7 @@ export function DiskCard({
           <span className="truncate text-sm font-semibold">{disk.display_name}</span>
           <span className="truncate text-xs text-faint">{diskSecondary(disk)}</span>
         </div>
-        <StatusPill status={status} label={t.disksV2.status[status]} />
+        <StatusPill status={status} label={state.label} tone={state.tone} busy={state.busy} />
       </div>
       <div className="flex w-full flex-col gap-1.5">
         <div className="flex gap-2 text-xs text-muted">
@@ -335,7 +341,7 @@ export function DiskCard({
           {line.text}
         </span>
       ) : (
-        <span className={cn("text-[13px]", tone.note)}>{noteText(row, t, language)}</span>
+        <span className={cn("text-[13px]", tone.note)}>{noteText(row, t, language, state.summary, rejectText)}</span>
       )}
       {tags.length ? (
         // Plain text (5i): badges are kept for exceptions.
@@ -377,10 +383,11 @@ export function cardLine(alerts: readonly DiskAlert[], t: TranslationDictionary)
   return { code: top.code, text: `${fill(badges[top.code] ?? top.code, params)}${more}`, danger: top.level === "danger" };
 }
 
-function useReadiness(disk: ExternalDisk, status: DiskUiStatus, runs: ExternalBackupRun[]) {
+function useReadiness(disk: ExternalDisk, status: DiskUiStatus, runs: ExternalBackupRun[], enabled: boolean) {
   const [readiness, setReadiness] = useState<ExternalBackupReadiness | undefined>(undefined);
   const key = `${disk.id}:${status}:${disk.trusted}:${runs.filter((run) => run.status === "pending" || run.status === "running").length}`;
   useEffect(() => {
+    if (!enabled) return undefined;
     let cancelled = false;
     setReadiness(undefined);
     getExternalBackupReadiness(disk.id).then(
@@ -435,8 +442,12 @@ export function DiskDetail({
   const detailed = alerts.filter((alert) => !alert.code.startsWith("pbs_") && alert.code !== "verify_recommended");
   const now = useNow();
   const when = (iso: string | null) => formatWhen(iso, language, now, t.dashboardV2);
-  const actions = diskActions(disk, status);
-  const readiness = useReadiness(disk, status, runs);
+  const mode = useBackupMode();
+  const state = useDiskState(t)(disk, status);
+  const rejectText = useRejectText(t, language);
+  const actions = diskActions(disk, status, mode);
+  const readiness = useReadiness(disk, status, runs, mode === "pbs");
+  const direct = mode === "direct" ? disk.direct_disk : null;
   const reason = rejectReason(disk);
   const location = disk.usb_location;
   const technical: [string, string | null | undefined][] = [
@@ -447,7 +458,9 @@ export function DiskDetail({
     [text.field.usbPort, location?.port_id],
     [text.field.filesystem, disk.filesystem_type],
     [text.field.datastore, disk.pbs_datastore_name],
-    [text.field.handoff, disk.handoff_status],
+    [text.field.handoff, mode === "pbs" ? disk.handoff_status : null],
+    [t.direct.storage, direct?.storage_id],
+    [t.direct.encryption, direct && direct.state !== "unprepared" ? (direct.encrypted ? t.direct.encrypted : t.direct.notEncrypted) : null],
     [text.field.slot, disk.pbs_handoff_slot],
     [text.field.lastSeen, disk.last_seen_at ? when(disk.last_seen_at) : null],
     [text.field.id, String(disk.id)],
@@ -458,7 +471,7 @@ export function DiskDetail({
       <div className="flex flex-col gap-1 border-b border-solid border-border p-4">
         <span className="text-xs text-faint">{text.selected}</span>
         <span className="text-[17px] font-semibold">{disk.display_name}</span>
-        <span className="text-[13px] text-muted">{text.summary[status]}</span>
+        <span className="text-[13px] text-muted">{state.summary}</span>
         {status !== "new" ? (
           <Link to={`/disks/${disk.id}`} className="mt-1 flex w-fit items-center gap-1 text-[13px] font-medium text-accent-text no-underline hover:underline">
             {t.diskSheet.open}
@@ -467,7 +480,7 @@ export function DiskDetail({
         ) : null}
       </div>
 
-      {disk.verify_recommended ? (
+      {mode === "pbs" && disk.verify_recommended ? (
         <div className="border-0 border-b border-solid border-border p-4" data-verify-recommended>
           <div className="flex flex-col gap-2.5 rounded-md bg-warning/15 p-3 text-[13px] leading-[1.45] text-warning-text">
             <span className="flex gap-2.5">
@@ -507,12 +520,21 @@ export function DiskDetail({
         </ul>
       ) : null}
 
-      {status === "new" ? <ApprovalFlow disk={disk} t={t} language={language} onChanged={onChanged} /> : null}
+      {mode === "direct" ? (
+        <DirectPanel disk={disk} status={status} language={language} t={t} />
+      ) : status === "new" ? (
+        <ApprovalFlow disk={disk} t={t} language={language} onChanged={onChanged} />
+      ) : null}
+      {mode === "direct" && status === "new" && !state.busy ? (
+        <div className="border-0 border-b border-solid border-border p-4">
+          <NotThisDisk disk={disk} t={t} onChanged={onChanged} />
+        </div>
+      ) : null}
 
       {status === "rejected" && reason ? (
         <div className="border-b border-solid border-border p-4">
           <div className="rounded-md bg-danger/15 p-3 text-[13px] leading-[1.45] text-danger-text">
-            {rejectText(disk, reason, t, language)}
+            {rejectText(disk, reason)}
           </div>
         </div>
       ) : null}
@@ -549,12 +571,12 @@ export function DiskDetail({
                     key={action}
                     type="button"
                     className={secondary}
-                    disabled={status === "running" || ejecting}
-                    title={status === "running" ? t.menu.disk.ejectRunningHint : undefined}
+                    disabled={state.busy || ejecting}
+                    title={state.busy ? (mode === "direct" ? t.direct.summary.busy : t.menu.disk.ejectRunningHint) : undefined}
                     onClick={() => onEject(disk)}
                   >
                     <Unplug className="h-4 w-4" />
-                    {status === "running" ? text.action.ejectAfter : text.action.eject}
+                    {status === "running" && mode === "pbs" ? text.action.ejectAfter : text.action.eject}
                   </button>
                 );
               case "replug":
@@ -642,9 +664,12 @@ function ReactivateButton({ disk, t, onChanged }: { disk: ExternalDisk; t: Trans
 }
 
 /** "Too small: 16 GiB, a PBS datastore needs at least 32 GiB." (size next to the minimum). */
-function rejectText(disk: ExternalDisk, reason: string, t: TranslationDictionary, language: Language): string {
-  const template = t.disksV2.rejectReason[reason as keyof typeof t.disksV2.rejectReason] ?? "";
-  return fill(template, { min: disk.min_size_gb ?? 32, size: formatSize(disk.capacity_gb, language) });
+function useRejectText(t: TranslationDictionary, language: Language): (disk: ExternalDisk, reason: string) => string {
+  const mode = useBackupMode();
+  return (disk, reason) => {
+    const template = mode === "direct" && reason === "too_small" ? t.direct.tooSmall : (t.disksV2.rejectReason[reason as keyof typeof t.disksV2.rejectReason] ?? "");
+    return fill(template, { min: disk.min_size_gb ?? 32, size: formatSize(disk.capacity_gb, language) });
+  };
 }
 
 /** Phase 5g: a disk under the minimum size, approved after reading the risk and typing its name. */
@@ -662,6 +687,7 @@ function ApproveAnyway({
   const text = t.disksV2.approval;
   const { toast } = useToast();
   const toastError = useErrorToast(t);
+  const mode = useBackupMode();
   const [typed, setTyped] = useState("");
   const [busy, setBusy] = useState(false);
   const ok = nameConfirmed(disk, typed);
@@ -681,7 +707,7 @@ function ApproveAnyway({
   return (
     <div className="flex flex-col gap-2.5 rounded-md bg-warning/15 p-3 text-[13px] leading-[1.45] text-warning-text" data-approve-anyway>
       <b>{text.anywayTitle}</b>
-      <span>{fill(text.anywayRisk, { size: formatSize(disk.capacity_gb, language), min: disk.min_size_gb ?? 32 })}</span>
+      <span>{fill(mode === "direct" ? t.direct.anywayRisk : text.anywayRisk, { size: formatSize(disk.capacity_gb, language), min: disk.min_size_gb ?? 32 })}</span>
       <label className="flex flex-col gap-1 text-fg">
         <span className="text-xs text-muted">{fill(text.typeName, { name: disk.display_name })}</span>
         <input
@@ -824,18 +850,26 @@ export function ApprovalFlow({
       >
         {text.approve}
       </button>
-      <div className="flex gap-2">
-        <DecisionButton disk={disk} decision="ignore" label={text.ignore} toastText={text.ignoredToast} t={t} onChanged={onChanged} />
-        <DecisionButton
-          disk={disk}
-          decision="reject"
-          label={text.alwaysReject}
-          toastText={text.rejectedToast}
-          t={t}
-          onChanged={onChanged}
-          confirmFirst={{ title: text.rejectConfirmTitle, description: text.rejectConfirmText }}
-        />
-      </div>
+      <NotThisDisk disk={disk} t={t} onChanged={onChanged} />
+    </div>
+  );
+}
+
+/** A new disk that is not for backups: ignored until its next plug, or always rejected. */
+function NotThisDisk({ disk, t, onChanged }: { disk: ExternalDisk; t: TranslationDictionary; onChanged: () => Promise<void> | void }) {
+  const text = t.disksV2.approval;
+  return (
+    <div className="flex gap-2">
+      <DecisionButton disk={disk} decision="ignore" label={text.ignore} toastText={text.ignoredToast} t={t} onChanged={onChanged} />
+      <DecisionButton
+        disk={disk}
+        decision="reject"
+        label={text.alwaysReject}
+        toastText={text.rejectedToast}
+        t={t}
+        onChanged={onChanged}
+        confirmFirst={{ title: text.rejectConfirmTitle, description: text.rejectConfirmText }}
+      />
     </div>
   );
 }

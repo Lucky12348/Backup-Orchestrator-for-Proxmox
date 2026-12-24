@@ -26,9 +26,11 @@ against the PVE source (`PVE/API2/Backup.pm`, `PVE/API2/Hardware/USB.pm`,
 | `Sys.Audit` | `GET /cluster/status` (Integrations › Proxmox status); `GET /cluster/backup`, `GET /cluster/backup/{id}` (backup jobs list, planning coverage) | `perm / Sys.Audit` |
 | `Sys.Modify` | `GET /nodes/{node}/hardware/usb` (find the USB disk before passthrough, `disk_handoff.py`); `POST /cluster/backup`, `PUT/DELETE /cluster/backup/{id}` (create / edit / delete vzdump jobs from the UI) | `perm / Sys.Modify` |
 | `VM.Audit` | `GET /nodes/{node}/qemu`, `GET /nodes/{node}/lxc` (inventory sync; PVE only lists guests with `VM.Audit`), `GET /nodes/{node}/qemu/{vmid}/config` | `perm /vms/{vmid} VM.Audit` |
-| `Datastore.Allocate` | vzdump jobs: PVE checks it on `/storage/<job storage>` when a job is created or its storage changed | `Backup.pm: assert_param_permission_create/update` |
+| `Datastore.Allocate` | vzdump jobs: PVE checks it on `/storage/<job storage>` when a job is created or its storage changed. Direct mode (docs/DIRECT_MODE.md): `GET /storage` (find the storage of a disk), `POST /storage` (create it), `PUT /storage/{id}` (enable, disable); only storages PBO created, `services/direct_storage.py` | `Backup.pm: assert_param_permission_create/update`; `Storage/Config.pm: perm /storage Datastore.Allocate` |
 | `VM.Backup` | `POST /nodes/{node}/vzdump` with a job's parameters: "Run now" on a Proxmox backup job (`services/pve_job_runs.py`, same call as PVE's own "Run now" button); followed with `GET /nodes/{node}/tasks/{upid}/status` (the token reads its own tasks) | `perm /vms/{vmid} VM.Backup` (checked per guest) |
 | `Datastore.AllocateSpace` | the same vzdump writes its archive to the job's storage | `perm /storage/<job storage> Datastore.AllocateSpace` |
+
+The direct mode needs no privilege of its own. It uses none of the PBS access below.
 
 A token provisioned before Phase 5h.1 lacks the last two: "Run now" answers
 `pve_permission_missing` with the command that adds them without re-creating

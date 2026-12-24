@@ -25,6 +25,7 @@ import httpx
 import uvicorn
 
 from agent import __version__, hotplug, smart
+from agent.direct_disk import is_own_mapping, is_own_mount
 from agent.usb_location import list_usb_devices, usb_location
 
 
@@ -83,6 +84,8 @@ AGENT_CAPABILITIES = {
     "self-update",
     # B49: re-enumerate an ejected USB disk without unplugging it.
     "disk-reactivate",
+    # Mode "direct": a backup disk kept on the host (agent/direct_disk.py).
+    "direct-disk",
 }
 
 
@@ -1458,7 +1461,10 @@ def is_candidate_disk(device: dict[str, Any]) -> bool:
 
 
 def get_exclusion_reason(device: dict[str, Any], udev_props: dict[str, str]) -> str | None:
-    partitions = flatten_partitions(device.get("children", []))
+    # The encrypted volume and the mount PBO itself opened on this disk (mode
+    # "direct") do not make it a system disk: it must stay in the reports.
+    serial = disk_serial_number(device, udev_props)
+    partitions = [part for part in flatten_partitions(device.get("children", [])) if not is_own_mapping(part, serial)]
     filesystem_markers = {
         part.get("fstype")
         for part in [device, *partitions]
@@ -1467,7 +1473,7 @@ def get_exclusion_reason(device: dict[str, Any], udev_props: dict[str, str]) -> 
     mountpoints = {
         part.get("mountpoint")
         for part in [device, *partitions]
-        if isinstance(part.get("mountpoint"), str) and part.get("mountpoint")
+        if isinstance(part.get("mountpoint"), str) and part.get("mountpoint") and not is_own_mount(part.get("mountpoint"), serial)
     }
     all_device_names = {device_name(device), *(device_name(part) for part in partitions)}
 

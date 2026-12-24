@@ -43,7 +43,7 @@ def initialize_storage() -> None:
     run_migrations(engine)
     with SessionLocal() as db:
         import_settings_from_env(db, os.environ)
-        ensure_backup_mode(db)
+        ensure_backup_mode(db, os.environ)
         ensure_pbs_mode(db)
         bootstrap_admin_from_env(db, os.environ)
         migrate_legacy_ntfy(db, os.environ)  # Phase 5j: one channel from the old ntfy settings

@@ -27,6 +27,7 @@ import {
 } from "lucide-react";
 import { useNavigate } from "react-router-dom";
 
+import { useBackupMode } from "../backupMode";
 import { startDiskVerify } from "../api";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "../components/ui/dialog";
 import { cn } from "../components/ui/utils";
@@ -168,6 +169,7 @@ export function CommandPalette({
     };
   }, []);
 
+  const mode = useBackupMode();
   const entries = useMemo<PaletteEntry[]>(() => {
     const result: PaletteEntry[] = [];
     const pages: [string, string][] = [
@@ -198,7 +200,7 @@ export function CommandPalette({
     const lang = language === "fr" ? "fr" : "en";
     for (const disk of disks) {
       const status = diskUiStatus(disk, runs);
-      const actions = diskActions(disk, status);
+      const actions = diskActions(disk, status, mode);
       const name = disk.display_name || disk.serial_number;
       const keywords = [disk.serial_number, disk.model_name, disk.pbs_datastore_name].filter(Boolean).join(" ");
       result.push({ id: `disk:${disk.id}`, group: "disks", label: name, hint: [disk.model_name, disk.serial_number].filter(Boolean).join(" · "), keywords, target: { kind: "navigate", to: `/disks/${disk.id}` }, diskId: disk.id });
@@ -248,7 +250,7 @@ export function CommandPalette({
     return result;
     // `now` only formats run hints; recomputing on every render is not needed.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [disks, vms, runs, language, t]);
+  }, [disks, vms, runs, language, mode, t]);
 
   const sections = useMemo(() => searchPalette(entries, query), [entries, query]);
   const flat = flatten(sections);

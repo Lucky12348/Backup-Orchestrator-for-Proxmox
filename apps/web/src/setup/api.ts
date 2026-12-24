@@ -68,6 +68,7 @@ export interface PbsSummary {
 }
 
 export interface SetupProgress {
+  backup_mode?: "pbs" | "direct";
   current_step: WizardStep;
   completed: boolean;
   data: { pve?: PveSummary; pbs?: PbsSummary; [key: string]: unknown };

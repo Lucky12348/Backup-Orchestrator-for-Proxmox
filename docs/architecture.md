@@ -79,7 +79,7 @@ afterwards (`BACKUP_MODE`, shown in Settings › About):
 | Mode | Where the disk is | Who copies | State |
 | --- | --- | --- | --- |
 | `pbs` | handed to the PBS VM (USB passthrough) | PBS, onto a removable datastore | available, every installation |
-| `direct` | stays on the Proxmox host | vzdump, full backups | planned |
+| `direct` | stays on the Proxmox host | vzdump, full backups | experimental: the disk is managed, no backup yet (DIRECT_MODE.md) |
 
 `PBS_MODE` (`api` or `agent`) is something else: how PBO drives PBS inside the
 `pbs` mode.
@@ -95,7 +95,8 @@ engines/base.py        BackupEngine: what a run needs
         |
         +-- engines/pbs.py    PbsEngine -> disk_handoff, external_backup_execution,
         |                     post_sync, repair_run, disk_eject, passthrough_watch
-        +-- direct            no engine yet: 409 backup_mode_not_available
+        +-- engines/direct.py DirectEngine -> direct_disks, direct_storage
+                              (a backup answers 409 backup_mode_not_available)
 ```
 
 The common code calls the engine in this order:
@@ -111,6 +112,29 @@ Between two steps the common code checks whether the run was cancelled or the
 disk pulled out. A cancelled run goes to `release_cancelled`, then `end_run`.
 Outside a run, the engine also answers `readiness`, `eject`, `read_contents`,
 `disk_pulled`, and runs the background `watch` of the disks in use.
+
+### Direct mode: a disk on the Proxmox host
+
+```text
+browser            makes the recovery key, shows it once
+   |  POST /disks/{id}/direct/{prepare,mount,recovery-key}, /disks/{id}/eject
+   v
+direct_disks.py    operations followed over SSE, PBO's key (encrypted), state
+   |                              |
+   |  /direct-disk/*              |  Proxmox API: storage pbo-<id>
+   v                              v
+host agent                     direct_storage.py
+direct_disk.py     refusals, content, GPT, LUKS2, ext4
+   |  systemd-mount, systemctl stop
+   v
+PID 1              mounts /mnt/pbo/<id> in the namespace of the host
+```
+
+The agent holds every guard about the disk; the app holds the keys, the storage
+and what the user sees. The agent never mounts by itself: its service has a
+private mount namespace that Proxmox does not see. Before any write, the app
+stores the UUIDs the disk is going to have and its key, so an interrupted
+preparation can always go on. Details: DIRECT_MODE.md.
 
 ## Proxmox Integration
 

@@ -8,6 +8,7 @@ from app.api.routes import (
     calendar,
     backup_runs,
     events,
+    direct_disks,
     disks,
     external_backups,
     datastores,
@@ -48,6 +49,7 @@ protected_router.include_router(calendar.router)
 protected_router.include_router(assets.router)
 protected_router.include_router(vms.router)
 protected_router.include_router(disks.router)
+protected_router.include_router(direct_disks.router)
 protected_router.include_router(external_backups.router)
 protected_router.include_router(backup_runs.router)
 protected_router.include_router(datastores.router)

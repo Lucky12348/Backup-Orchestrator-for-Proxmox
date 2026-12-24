@@ -161,8 +161,9 @@ export function visibleRows<D extends DiskLike>(rows: readonly DiskRow<D>[], tab
 
 export type DiskAction = "backup" | "follow" | "eject" | "replug" | "rescan" | "unreject" | "approveAnyway" | "hide" | "unhide" | "reactivate";
 
-/** Buttons of the detail panel, in order. The approval flow (new disk) is separate. */
-export function diskActions(disk: DiskLike, status: DiskUiStatus): DiskAction[] {
+/** Buttons of the detail panel, in order. The approval flow (new disk) is separate,
+ *  and so are the direct mode's own actions (directModel.directActions). */
+export function diskActions(disk: DiskLike, status: DiskUiStatus, mode: "pbs" | "direct" = "pbs"): DiskAction[] {
   // Phase 5h.1: any disk plugged in and not ejected can be ejected (handed to
   // PBS: unmount + off the VM + sleep; on the host only: sleep).
   const plugged = Boolean(disk.connected);
@@ -170,7 +171,7 @@ export function diskActions(disk: DiskLike, status: DiskUiStatus): DiskAction[] 
     case "running":
       return ["follow", "eject"];
     case "approved":
-      return ["backup", "eject", "rescan"];
+      return mode === "direct" ? ["eject", "rescan"] : ["backup", "eject", "rescan"];
     case "ejected":
       // B49: re-enumerated by the host agent instead of a physical unplug.
       return ["reactivate", "replug", "rescan"];

@@ -1,0 +1,399 @@
+"""Mode "direct" for real: a loop device, GPT, LUKS2, ext4, systemd.
+
+Needs root, systemd as PID 1, loop devices and device-mapper: skipped otherwise.
+CI runs it with sudo and PBO_REQUIRE_DIRECT_DISK=1 (a skip is then a failure).
+
+Only the identity of the disk is made up, since a loop device has neither a
+serial number nor a USB port; every command runs for real."""
+
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import subprocess
+import sys
+import textwrap
+import time
+import uuid
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).parent))
+
+from agent.direct_disk import DirectDiskError, DirectDisks, Paths, Volume, disk_key  # noqa: E402
+
+TOOLS = ("losetup", "sfdisk", "wipefs", "blkid", "lsblk", "cryptsetup", "mkfs.ext4", "debugfs", "systemd-mount", "systemd-run", "udevadm")
+KEY = "0f" * 32
+RECOVERY = "ABCDE-FGHJK-MNPQR-STVWX-YZ012-34567-89ABC-DEFGH"
+NEW_RECOVERY = "ZZZZZ-FGHJK-MNPQR-STVWX-YZ012-34567-89ABC-DEFGH"
+SIZE = 1536 * 1024**2
+
+
+def _missing() -> str | None:
+    if os.name != "posix" or os.geteuid() != 0:
+        return "needs root"
+    absent = [tool for tool in TOOLS if shutil.which(tool) is None]
+    if absent:
+        return f"missing: {', '.join(absent)}"
+    if not Path("/run/systemd/system").is_dir():
+        return "systemd is not PID 1"
+    if not Path("/dev/mapper/control").exists() or not Path("/dev/loop-control").exists():
+        return "no loop devices or device-mapper"
+    return None
+
+
+REASON = _missing()
+if REASON and os.environ.get("PBO_REQUIRE_DIRECT_DISK") == "1":
+    raise RuntimeError(f"The direct mode tests must run here: {REASON}")
+pytestmark = pytest.mark.skipif(REASON is not None, reason=REASON or "")
+
+
+class LoopDisks(DirectDisks):
+    """Presents one loop device as a USB disk with a serial number."""
+
+    def __init__(self, device: str, serial: str, root: Path) -> None:
+        for folder in ("pve/qemu-server", "pve/lxc"):
+            (root / folder).mkdir(parents=True, exist_ok=True)
+        super().__init__(paths=Paths(pve=root / "pve", state=root / "state"), background=False, spin_down=lambda _path: {})
+        self.device, self.serial = device, serial
+
+    def _inventory(self):
+        nodes = [node for node in super()._inventory() if node["path"] == self.device]
+        return [{**node, "type": "disk", "kname": "sd-test", "serial": self.serial} for node in nodes]
+
+    def _usb(self, _name):
+        return {"port_id": "2-3", "vendor_id": "1058", "product_id": "25a3"}
+
+    def _udev(self, _name):
+        return {}
+
+
+def sh(*argv: str, **kwargs) -> str:
+    done = subprocess.run(argv, capture_output=True, text=True, check=False, timeout=300, **kwargs)
+    assert done.returncode == 0, f"{argv}: {done.stderr or done.stdout}"
+    return done.stdout.strip()
+
+
+def attach(image: Path) -> str:
+    device = sh("losetup", "--find", "--show", "--partscan", str(image))
+    sh("udevadm", "settle", "--timeout=10")
+    return device
+
+
+def host_mounts() -> str:
+    return Path("/proc/1/mountinfo").read_text(encoding="utf-8")
+
+
+@pytest.fixture
+def disk(tmp_path):
+    image = tmp_path / "disk.img"
+    with open(image, "wb") as handle:
+        handle.truncate(SIZE)
+    serial = f"PBOTEST{uuid.uuid4().hex[:10].upper()}"
+    device = attach(image)
+    disks = LoopDisks(device, serial, tmp_path)
+    disks.image = image
+    yield disks
+    path = f"/mnt/pbo/{disk_key(serial)}"
+    subprocess.run(["umount", "-l", path], capture_output=True, check=False)
+    subprocess.run(["cryptsetup", "close", f"pbo-{disk_key(serial)}"], capture_output=True, check=False)
+    subprocess.run(["losetup", "-d", disks.device], capture_output=True, check=False)
+    subprocess.run(["chattr", "-i", path], capture_output=True, check=False)
+    subprocess.run(["rmdir", path], capture_output=True, check=False)
+
+
+def new_volume(encrypted: bool) -> Volume:
+    return Volume(str(uuid.uuid4()), str(uuid.uuid4()), str(uuid.uuid4()) if encrypted else None)
+
+
+def done(result: dict) -> dict:
+    assert result["operation"]["status"] == "done", result["operation"]
+    return result["operation"]["result"]
+
+
+def failed(result: dict) -> str:
+    assert result["operation"]["status"] == "failed", result["operation"]
+    return result["operation"]["error_code"]
+
+
+@pytest.mark.parametrize("encrypted", [True, False], ids=["LUKS2", "clear"])
+def test_a_whole_life(disk, encrypted):
+    volume = new_volume(encrypted)
+    key = KEY if encrypted else None
+    path = Path(f"/mnt/pbo/{disk_key(disk.serial)}")
+
+    empty = disk.state(disk.serial, volume, describe=True)
+    assert empty["refusals"] == [] and empty["content"]["empty"], empty
+
+    assert done(disk.prepare(disk.serial, volume, key=key, recovery_key=RECOVERY if encrypted else None)) == {"recovery_set": encrypted}
+    assert disk.state(disk.serial, volume)["volume_found"]
+    done(disk.mount(disk.serial, volume, key=key))
+    state = disk.state(disk.serial, volume)
+    assert state["mounted"] and state["usage"]["total_bytes"] > 0
+    assert {"nodev", "nosuid", "noexec"} <= set(state["options"])
+    assert str(path) in host_mounts() and (path / "dump").is_dir()
+    (path / "dump" / "file").write_text("kept", encoding="utf-8")
+
+    # In use: named, never forced.
+    with open(path / "dump" / "file", encoding="utf-8"):
+        user = subprocess.Popen(["sleep", "60"], cwd=path / "dump")
+        time.sleep(0.3)
+        busy = disk.unmount(disk.serial)["operation"]
+        user.kill()
+        user.wait()
+    assert busy["error_code"] == "disk_in_use"
+    assert {"pid": user.pid, "name": "sleep"} in busy["params"]["users"]
+    assert str(path) in host_mounts()
+
+    done(disk.unmount(disk.serial))
+    assert str(path) not in host_mounts()
+    assert not Path(f"/dev/mapper/pbo-{disk_key(disk.serial)}").exists()
+    # Nothing can write on the system disk while the backup disk is away.
+    if "i" in subprocess.run(["lsattr", "-d", str(path)], capture_output=True, text=True, check=False).stdout.split(" ")[0]:
+        with pytest.raises(OSError):
+            (path / "stray").write_text("x", encoding="utf-8")
+
+    # Preparing again with the same identifiers keeps the data.
+    done(disk.prepare(disk.serial, volume, key=key))
+    done(disk.mount(disk.serial, volume, key=key))
+    assert (path / "dump" / "file").read_text(encoding="utf-8") == "kept"
+    done(disk.unmount(disk.serial))
+
+
+def test_an_encrypted_disk_opens_without_pbo_with_the_recovery_key(disk, tmp_path):
+    """The procedure of docs/DIRECT_MODE.md, before and after a new recovery key."""
+    volume = new_volume(True)
+    done(disk.prepare(disk.serial, volume, key=KEY, recovery_key=RECOVERY))
+    partition = disk.find(disk.serial).partition(volume.partuuid)["path"]
+
+    def opens(passphrase: str) -> bool:
+        command = ["cryptsetup", "open", "--test-passphrase", partition]
+        return subprocess.run(command, input=passphrase + "\n", text=True, capture_output=True, check=False).returncode == 0
+
+    assert opens(RECOVERY) and not opens(NEW_RECOVERY)
+    done(disk.replace_recovery_key(disk.serial, volume, key=KEY, recovery_key=NEW_RECOVERY))
+    assert opens(NEW_RECOVERY) and not opens(RECOVERY)
+    assert disk._key_slots(partition) == [0, 2]
+    assert failed(disk.mount(disk.serial, volume, key="ee" * 32)) == "key_rejected"
+
+    target = tmp_path / "by-hand"
+    target.mkdir()
+    sh("cryptsetup", "open", partition, "pbo-by-hand", input=NEW_RECOVERY + "\n")
+    try:
+        sh("mount", "-o", "ro", "/dev/mapper/pbo-by-hand", str(target))
+        sh("umount", str(target))
+    finally:
+        sh("cryptsetup", "close", "pbo-by-hand")
+
+
+def test_data_is_described_and_an_old_datastore_is_recognised(disk, tmp_path):
+    sh("sfdisk", "--quiet", disk.device, input="label: gpt\nstart=1MiB, name=old\n")
+    sh("udevadm", "settle", "--timeout=10")
+    sh("mkfs.ext4", "-q", "-L", "ARCHIVE", f"{disk.device}p1")
+    folder = tmp_path / "old"
+    folder.mkdir()
+    sh("mount", f"{disk.device}p1", str(folder))
+    volume = new_volume(True)
+    try:
+        with pytest.raises(DirectDiskError) as caught:
+            disk.prepare(disk.serial, volume, key=KEY, erase="0" * 64)
+        assert caught.value.error_code == "mounted"
+        (folder / "rotation-a" / ".chunks").mkdir(parents=True)
+    finally:
+        sh("umount", str(folder))
+    sh("udevadm", "settle", "--timeout=10")
+    with pytest.raises(DirectDiskError) as caught:
+        disk.prepare(disk.serial, volume, key=KEY)
+    assert caught.value.error_code == "disk_has_data"
+    content = caught.value.params["content"]
+    assert content["pbs_datastore"] and content["items"][0]["label"] == "ARCHIVE"
+    done(disk.prepare(disk.serial, volume, key=KEY, erase=content["content_id"]))
+
+
+def test_unknown_bytes_and_swap(disk):
+    with open(disk.device, "r+b") as device:
+        device.write(b"not a filesystem")
+    content = disk.state(disk.serial, describe=True)["content"]
+    assert [item["kind"] for item in content["items"]] == ["unknown"]
+    sh("mkswap", disk.device)
+    codes = [item["code"] for item in disk.state(disk.serial, describe=True)["refusals"]]
+    assert "swap" in codes
+
+
+class ScsiDisk:
+    """A SCSI disk of the kernel (LIO, tcm_loop) that can really be pulled out."""
+
+    CONFIG = Path("/sys/kernel/config/target")
+
+    def __init__(self, image: Path, serial: str) -> None:
+        self.serial = serial
+        self.core = self.CONFIG / "core" / "fileio_77" / "pbo"
+        self.fabric = self.CONFIG / "loopback" / "naa.50014051b2c3d4e5"
+        self.lun = self.fabric / "tpgt_1" / "lun" / "lun_0"
+        before = self._hosts()
+        self.core.mkdir(parents=True)
+        (self.core / "control").write_text(f"fd_dev_name={image},fd_dev_size={SIZE}")
+        (self.core / "enable").write_text("1")
+        (self.core / "wwn" / "vpd_unit_serial").write_text(serial)
+        self.lun.mkdir(parents=True)
+        (self.fabric / "tpgt_1" / "nexus").write_text("naa.50014051b2c3d4e6")
+        (self.lun / "pbo").symlink_to(self.core)
+        self.host = (self._hosts() - before).pop()
+        self.name = self._wait()
+
+    @staticmethod
+    def _hosts() -> set[str]:
+        return {entry.name for entry in Path("/sys/class/scsi_host").iterdir()}
+
+    def _disks(self) -> set[str]:
+        return {entry.name for entry in Path("/sys/block").iterdir() if f"/{self.host}/" in os.path.realpath(entry)}
+
+    def _wait(self) -> str:
+        for _ in range(50):
+            sh("udevadm", "settle", "--timeout=10")
+            for name in self._disks():
+                if self.serial in sh("lsblk", "-dno", "SERIAL", f"/dev/{name}"):  # udev has seen it
+                    return name
+            time.sleep(0.2)
+        raise AssertionError("the SCSI disk did not appear")
+
+    def pull(self) -> None:
+        Path(f"/sys/block/{self.name}/device/delete").write_text("1")
+        sh("udevadm", "settle", "--timeout=10")
+
+    def plug(self) -> None:
+        Path(f"/sys/class/scsi_host/{self.host}/scan").write_text("- - -")
+        self.name = self._wait()
+
+    def remove(self) -> None:
+        (self.lun / "pbo").unlink()
+        for folder in (self.lun, self.fabric / "tpgt_1", self.fabric, self.core, self.core.parent):
+            folder.rmdir()
+
+
+@pytest.mark.parametrize("encrypted", [True, False], ids=["LUKS2", "clear"])
+def test_a_disk_really_pulled_out_leaves_nothing_behind(tmp_path, encrypted):
+    """The disk leaves the bus while it is mounted and a file is open on it."""
+    if not Path("/sys/module/tcm_loop").is_dir() or not Path("/sys/module/target_core_file").is_dir():
+        pytest.skip("needs: modprobe target_core_file tcm_loop")
+    image = tmp_path / "disk.img"
+    with open(image, "wb") as handle:
+        handle.truncate(SIZE)
+    serial = f"PBOSCSI{uuid.uuid4().hex[:10].upper()}"
+    disk = ScsiDisk(image, serial)
+    path = f"/mnt/pbo/{disk_key(serial)}"
+
+    class Disks(LoopDisks):
+        """Found by its real serial number; only the USB port is made up."""
+
+        def _inventory(self):
+            return DirectDisks._inventory(self)
+
+        def _udev(self, name):
+            return DirectDisks._udev(self, name)
+
+    disks = Disks("", serial, tmp_path)
+    volume = new_volume(encrypted)
+    key = KEY if encrypted else None
+    try:
+        done(disks.prepare(serial, volume, key=key))
+        done(disks.mount(serial, volume, key=key))
+        with open(f"{path}/dump/open", "w", encoding="utf-8") as handle:
+            handle.write("being written")
+            handle.flush()
+            disk.pull()
+            state = disks.state(serial, volume)
+            assert state["dead"] and not state["present"] and not state["mounted"], state
+            assert done(disks.unmount(serial)) == {"pulled": True}
+            assert path not in host_mounts()
+            try:
+                handle.truncate(0)
+            except OSError:
+                pass
+        # The last file is closed: the kernel drops the encrypted volume by itself.
+        for _ in range(50):
+            if not disks.state(serial, volume)["dead"]:
+                break
+            time.sleep(0.2)
+        assert disks.state(serial, volume)["dead"] is False
+        assert disks._mapping(f"pbo-{disk_key(serial)}") is None
+
+        # Pulled out again while mounted, then plugged back: mounting cleans first.
+        disk.plug()
+        done(disks.mount(serial, volume, key=key))
+        disk.pull()
+        disk.plug()
+        # Without encryption, systemd unmounts by itself when the device goes.
+        assert disks.state(serial, volume)["dead"] is encrypted
+        done(disks.mount(serial, volume, key=key))
+        assert host_mounts().count(f" {path} ") == 1
+        assert (Path(path) / "dump").is_dir()
+        done(disks.unmount(serial))
+    finally:
+        subprocess.run(["umount", "-l", path], capture_output=True, check=False)
+        subprocess.run(["cryptsetup", "close", f"pbo-{disk_key(serial)}"], capture_output=True, check=False)
+        disk.remove()
+        subprocess.run(["chattr", "-i", path], capture_output=True, check=False)
+        subprocess.run(["rmdir", path], capture_output=True, check=False)
+
+
+SERVICE_SCRIPT = """
+import json, os, subprocess, sys
+sys.path[:0] = {paths!r}
+from pathlib import Path
+from agent.direct_disk import Volume
+from test_direct_disk_root import LoopDisks
+
+private = os.readlink("/proc/self/ns/mnt") != os.readlink("/proc/1/ns/mnt")
+# Negative control: what a mount made by the service itself gives.
+os.makedirs({control!r}, exist_ok=True)
+subprocess.run(["mount", "-t", "tmpfs", "tmpfs", {control!r}], check=True)
+seen_here = {control!r} in Path("/proc/self/mountinfo").read_text()
+seen_by_host = {control!r} in Path("/proc/1/mountinfo").read_text()
+subprocess.run(["umount", {control!r}], check=True)
+
+disks = LoopDisks({device!r}, {serial!r}, Path({root!r}))
+result = disks.mount({serial!r}, Volume(*{volume!r}))
+print(json.dumps({{"private": private, "control": [seen_here, seen_by_host], "operation": result["operation"]}}))
+"""
+
+
+def test_a_mount_from_a_private_tmp_service_is_visible_to_the_host(disk, tmp_path):
+    """The proof asked of this phase: the code runs inside a service with
+    PrivateTmp=yes and NoNewPrivileges=yes like pbo-agent.service, and the
+    result is read from this process, which lives in the namespace of the host.
+
+    The negative control shows why it matters: in the same service, a plain
+    `mount` succeeds and the host sees nothing."""
+    volume = new_volume(False)
+    done(disk.prepare(disk.serial, volume))
+    path = f"/mnt/pbo/{disk_key(disk.serial)}"
+    source = str(Path(__file__).resolve().parents[1] / "src")
+    script = textwrap.dedent(SERVICE_SCRIPT).format(
+        paths=[source, str(Path(__file__).parent), *[entry for entry in sys.path if entry]],
+        control="/mnt/pbo-control",
+        device=disk.device,
+        serial=disk.serial,
+        root=str(tmp_path),
+        volume=(volume.partuuid, volume.fs_uuid, volume.luks_uuid),
+    )
+    runner = Path("/var/lib/pbo-direct-test.py")  # /tmp is private in the service
+    runner.write_text(script, encoding="utf-8")
+    try:
+        command = ["systemd-run", "--quiet", "--wait", "--pipe", "--collect", "-p", "PrivateTmp=yes", "-p", "NoNewPrivileges=yes"]
+        output = sh(*command, "-p", f"BindPaths={tmp_path}", sys.executable, str(runner))
+    finally:
+        runner.unlink()
+        shutil.rmtree("/mnt/pbo-control", ignore_errors=True)
+    report = json.loads(output.splitlines()[-1])
+    assert report["private"] is True
+    assert report["control"] == [True, False]
+    assert report["operation"]["status"] == "done", report
+
+    assert os.readlink("/proc/self/ns/mnt") == os.readlink("/proc/1/ns/mnt")
+    assert os.path.ismount(path)
+    assert f" {path} " in host_mounts()
+    done(disk.unmount(disk.serial))
+    assert not os.path.ismount(path)

@@ -339,16 +339,40 @@ def import_settings_from_env(db: Session, environ: Mapping[str, str]) -> list[st
     return imported
 
 
-def ensure_backup_mode(db: Session) -> str:
-    """Persist BACKUP_MODE once. Every install is "pbs" for now; it is stored so
-    that a later default can never move an existing install to another mode."""
+EXPERIMENTAL_DIRECT_ENV = "PBO_EXPERIMENTAL_DIRECT"
+
+
+def ensure_backup_mode(db: Session, environ: Mapping[str, str] | None = None) -> str:
+    """Persist BACKUP_MODE once, "pbs" by default; it is stored so that a later
+    default can never move an existing install to another mode.
+
+    Tests only: PBO_EXPERIMENTAL_DIRECT=1 chooses "direct" until the first-run
+    wizard is finished. It never comes back, and an install already in use never
+    leaves "pbs"."""
     row = db.get(AppSetting, "BACKUP_MODE")
-    if row is not None and row.value:
-        return row.value
-    db.merge(AppSetting(key="BACKUP_MODE", value=BACKUP_MODE_PBS, is_secret=False))
+    stored = row.value if row is not None else None
+    wanted = BACKUP_MODE_DIRECT if (environ or {}).get(EXPERIMENTAL_DIRECT_ENV, "").strip() == "1" else BACKUP_MODE_PBS
+    if stored == BACKUP_MODE_DIRECT or stored and (wanted == stored or not _is_new_install(db)):
+        return stored
+    mode = wanted if _is_new_install(db) else BACKUP_MODE_PBS
+    db.merge(AppSetting(key="BACKUP_MODE", value=mode, is_secret=False))
     db.commit()
     invalidate_settings_cache()
-    return BACKUP_MODE_PBS
+    if mode == BACKUP_MODE_DIRECT:
+        logger.warning("Backup mode \"direct\" chosen by %s: experimental, it cannot be changed afterwards.", EXPERIMENTAL_DIRECT_ENV)
+    return mode
+
+
+def _is_new_install(db: Session) -> bool:
+    """The wizard is not finished, and nothing shows an earlier use."""
+    from app.models import ExternalBackupRun, ExternalDisk
+    from app.services.setup_wizard import setup_completed
+
+    imported = db.get(AppSetting, ENV_IMPORT_MARKER_KEY)
+    if setup_completed(db) or (imported is not None and imported.value):
+        return False
+    used = select(ExternalDisk.id).where(ExternalDisk.prepared_as_pbs_datastore.is_(True)).limit(1)
+    return db.scalar(used) is None and db.scalar(select(ExternalBackupRun.id).limit(1)) is None
 
 
 def ensure_pbs_mode(db: Session) -> str:

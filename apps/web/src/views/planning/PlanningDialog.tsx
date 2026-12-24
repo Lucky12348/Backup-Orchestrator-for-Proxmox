@@ -3,6 +3,7 @@ import { ArrowDown, ArrowUp, Check, ChevronRight } from "lucide-react";
 
 import { createScheduledBackupEvent, deleteScheduledBackupEvent, getDatastores, updateScheduledBackupEvent, type SourceDatastore } from "../../api";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "../../components/ui/dialog";
+import { useBackupMode } from "../../backupMode";
 import { cn } from "../../components/ui/utils";
 import { translations, type Language, type TranslationDictionary } from "../../i18n";
 import { ApiError } from "../../notices";
@@ -95,7 +96,9 @@ export function PlanningDialog({
   now?: Date;
   loadDatastores?: typeof getDatastores;
 }) {
-  const text = t.planningV2.form;
+  // Direct mode: no source datastore to choose nor to name.
+  const direct = useBackupMode() === "direct";
+  const text = direct ? { ...t.planningV2.form, allGuests: t.direct.allGuests } : t.planningV2.form;
   const { toast } = useToast();
   const toastError = usePlanningErrorToast(t);
   const confirm = useConfirm();
@@ -116,11 +119,12 @@ export function PlanningDialog({
       const local = zoned(state.start, tz);
       setForm(newPlanForm(defaultDatastore, { day: { y: local.y, m: local.m, d: local.d }, hour: local.h, from: state.from }));
     }
+    if (direct) return;
     void loadDatastores().then(
       (result) => setDatastores(result.items),
       () => setDatastores([]),
     );
-  }, [state, tz, defaultDatastore, loadDatastores]);
+  }, [state, tz, defaultDatastore, direct, loadDatastores]);
 
   const approved = useMemo(() => disks.filter((disk) => disk.trusted && !disk.reject_reason), [disks]);
   const guests = useMemo(
@@ -363,7 +367,7 @@ export function PlanningDialog({
                     </label>
                   ))}
                 </div>
-                <span className="text-xs text-faint">{t.planningV2.dialog.vmsApiOnly}</span>
+                {direct ? null : <span className="text-xs text-faint">{t.planningV2.dialog.vmsApiOnly}</span>}
                 <button type="button" className="self-start border-0 bg-transparent p-0 text-[13px] text-accent-text hover:underline" onClick={() => update({ allGuests: true, vmGroups: [] })}>
                   {text.backToAll}
                 </button>
@@ -397,6 +401,8 @@ export function PlanningDialog({
                 <input type="checkbox" className="m-0 h-4 w-4" checked={form.autoEject} onChange={(event) => update({ autoEject: event.target.checked })} />
                 {t.planningV2.dialog.autoEject}
               </label>
+              {direct ? null : (
+              <>
               <label className="flex cursor-pointer items-start gap-2 text-sm">
                 <input type="checkbox" className="m-0 mt-0.5 h-4 w-4" checked={form.verify} onChange={(event) => update({ verify: event.target.checked })} />
                 <span className="flex flex-col">
@@ -417,6 +423,8 @@ export function PlanningDialog({
                 {datastores && !sourceKnown && form.datastore ? <span className="text-xs text-warning-text">{text.datastoreUnknown}</span> : null}
                 {show("datastore") ? <span className="text-xs text-danger-text">{text.problem.datastore}</span> : null}
               </label>
+              </>
+              )}
               {editing ? (
                 <label className="flex cursor-pointer items-center gap-2 text-sm">
                   <input type="checkbox" className="m-0 h-4 w-4" checked={form.enabled} onChange={(event) => update({ enabled: event.target.checked })} />

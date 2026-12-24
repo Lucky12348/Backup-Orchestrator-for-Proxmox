@@ -8,7 +8,7 @@ import logging
 
 from fastapi import APIRouter, HTTPException, Request, Response, status
 
-from app.api.dependencies import DbSession
+from app.api.dependencies import DbSession, PbsOnly
 from app.auth import SessionInfo, start_session
 from app.core.timezones import InvalidTimezoneError, validate_timezone
 from app.schemas.setup import (
@@ -163,7 +163,7 @@ def provision_pve(db: DbSession) -> PveProvisionRead:
 # --- Step 4: PBS (automatic) -----------------------------------------------------
 
 
-@router.get("/pbs/candidates", response_model=PbsCandidatesRead)
+@router.get("/pbs/candidates", response_model=PbsCandidatesRead, dependencies=[PbsOnly])
 def get_pbs_candidates(db: DbSession) -> PbsCandidatesRead:
     try:
         return PbsCandidatesRead(**setup_wizard.pbs_candidates(db))
@@ -171,7 +171,7 @@ def get_pbs_candidates(db: DbSession) -> PbsCandidatesRead:
         raise _setup_error(exc) from None
 
 
-@router.get("/pbs/detect", response_model=PbsDetectRead)
+@router.get("/pbs/detect", response_model=PbsDetectRead, dependencies=[PbsOnly])
 def detect_pbs(vmid: int, db: DbSession) -> PbsDetectRead:
     """Pre-fill the PBS address of the chosen VM (no guest agent needed)."""
     if not 100 <= vmid <= 999_999_999:
@@ -182,7 +182,7 @@ def detect_pbs(vmid: int, db: DbSession) -> PbsDetectRead:
         raise _setup_error(exc) from None
 
 
-@router.post("/pbs/fingerprint", response_model=PbsFingerprintRead)
+@router.post("/pbs/fingerprint", response_model=PbsFingerprintRead, dependencies=[PbsOnly])
 def get_pbs_fingerprint(payload: PbsFingerprintRequest) -> PbsFingerprintRead:
     try:
         return PbsFingerprintRead(**setup_wizard.pbs_fingerprint(payload.api_url))
@@ -190,7 +190,7 @@ def get_pbs_fingerprint(payload: PbsFingerprintRequest) -> PbsFingerprintRead:
         raise _setup_error(exc) from None
 
 
-@router.post("/pbs/provision", response_model=PbsProvisionRead)
+@router.post("/pbs/provision", response_model=PbsProvisionRead, dependencies=[PbsOnly])
 def provision_pbs(payload: PbsProvisionRequest, request: Request, db: DbSession) -> PbsProvisionRead:
     client_key = request.client.host if request.client else "unknown"
     limiter = setup_wizard.pbs_provision_limiter
@@ -222,7 +222,7 @@ def provision_pbs(payload: PbsProvisionRequest, request: Request, db: DbSession)
     return PbsProvisionRead(**setup_wizard.store_pbs_access(db, result, pbs_vmid=payload.pbs_vm_id))
 
 
-@router.get("/pbs/datastores", response_model=PbsDatastoresRead)
+@router.get("/pbs/datastores", response_model=PbsDatastoresRead, dependencies=[PbsOnly])
 def get_pbs_datastores(db: DbSession) -> PbsDatastoresRead:
     """Re-list the datastores with the stored token ("Refresh the list")."""
     try:
@@ -231,7 +231,7 @@ def get_pbs_datastores(db: DbSession) -> PbsDatastoresRead:
         raise _setup_error(exc) from None
 
 
-@router.put("/pbs/datastore")
+@router.put("/pbs/datastore", dependencies=[PbsOnly])
 def put_pbs_datastore(payload: PbsDatastoreSelect, db: DbSession) -> dict:
     try:
         return setup_wizard.select_pbs_datastore(db, payload.datastore.strip())
@@ -271,7 +271,7 @@ def test_proxmox(payload: ConnectionProbeRequest, db: DbSession) -> ProxmoxProbe
     return ProxmoxProbeRead.model_validate(result, from_attributes=True)
 
 
-@router.post("/pbs/test", response_model=PbsProbeRead)
+@router.post("/pbs/test", response_model=PbsProbeRead, dependencies=[PbsOnly])
 def test_pbs(payload: ConnectionProbeRequest, db: DbSession) -> PbsProbeRead:
     try:
         result = probe_pbs(
@@ -311,7 +311,7 @@ def save_proxmox(payload: ProxmoxSetupUpdate, db: DbSession) -> SetupStatusRead:
     return get_setup_status(db)
 
 
-@router.put("/pbs", response_model=SetupStatusRead)
+@router.put("/pbs", response_model=SetupStatusRead, dependencies=[PbsOnly])
 def save_pbs(payload: PbsSetupUpdate, db: DbSession) -> SetupStatusRead:
     try:
         values = {

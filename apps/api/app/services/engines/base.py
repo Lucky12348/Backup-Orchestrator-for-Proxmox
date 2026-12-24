@@ -19,6 +19,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
+from fastapi import HTTPException, status
 from sqlalchemy.orm import Session
 
 from app.models import ExternalBackupRun, ExternalDisk
@@ -26,6 +27,14 @@ from app.models import ExternalBackupRun, ExternalDisk
 if TYPE_CHECKING:
     from app.services.external_backup_execution import ExternalBackupExecutionStep
     from app.services.external_backups import ExternalBackupPlan
+
+
+class BackupModeNotAvailable(HTTPException):
+    code = "backup_mode_not_available"
+
+    def __init__(self, mode: str) -> None:
+        self.message = f"Not available in the backup mode of this installation ({mode})."
+        super().__init__(status_code=status.HTTP_409_CONFLICT, detail={"code": self.code, "message": self.message})
 
 
 class VerifyFailed(RuntimeError):
@@ -52,6 +61,10 @@ class RunContext:
 
 
 class BackupEngine(ABC):
+    # What the common code and the routes ask about a mode, instead of its name.
+    uses_pbs = True
+    backups_available = True
+
     # --- before a run -----------------------------------------------------------------
     @abstractmethod
     def readiness(self, db: Session, disk: ExternalDisk) -> dict[str, Any]:

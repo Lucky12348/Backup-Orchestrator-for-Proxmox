@@ -332,6 +332,15 @@ export function useAppData() {
     return () => window.clearInterval(intervalId);
   }, [hasActiveExternalBackup, liveConnected]);
 
+  // Direct mode: same fallback for an operation on a disk (prepare, mount…).
+  const hasDirectOperation = data?.disks.some((disk) => disk.direct_disk?.operation?.status === "running") ?? false;
+  useEffect(() => {
+    if (!hasDirectOperation || liveConnected) return undefined;
+    const intervalId = window.setInterval(() => scheduleRefresh("disks"), 2000);
+    return () => window.clearInterval(intervalId);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [hasDirectOperation, liveConnected]);
+
   async function runProxmoxSync(successMessage: string) {
     setProxmoxSyncing(true);
 

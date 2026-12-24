@@ -3,12 +3,31 @@ from typing import Annotated
 from fastapi import Depends
 from sqlalchemy.orm import Session
 
+from app.core.config import get_settings
 from app.db.session import get_db
-from app.services.engines import get_engine
+from app.services.engines import BackupModeNotAvailable, get_engine
 
 
 DbSession = Annotated[Session, Depends(get_db)]
 
-# Route that acts on a disk without a run: 409 `backup_mode_not_available` first
-# when the backup mode of the installation has no engine yet.
-EngineAvailable = Depends(get_engine)
+
+# Route that belongs to one backup mode: 409 `backup_mode_not_available` first in
+# the other one, before anything is read or touched.
+def _pbs_only() -> None:
+    if not get_engine().uses_pbs:
+        raise BackupModeNotAvailable(get_settings().backup_mode)
+
+
+def _direct_only() -> None:
+    if get_engine().uses_pbs:
+        raise BackupModeNotAvailable(get_settings().backup_mode)
+
+
+def _backups_available() -> None:
+    if not get_engine().backups_available:
+        raise BackupModeNotAvailable(get_settings().backup_mode)
+
+
+PbsOnly = Depends(_pbs_only)
+DirectOnly = Depends(_direct_only)
+BackupsAvailable = Depends(_backups_available)

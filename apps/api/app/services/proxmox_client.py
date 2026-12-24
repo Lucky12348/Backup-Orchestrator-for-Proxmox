@@ -138,6 +138,17 @@ class ProxmoxClient:
     def delete_backup_job(self, job_id: str) -> Any:
         return self._delete(f"cluster/backup/{quote(job_id, safe='')}")
 
+    def list_storages(self) -> list[dict]:
+        data = self._get("storage")
+        return data if isinstance(data, list) else []
+
+    def create_storage(self, data: Mapping[str, Any]) -> Any:
+        return self._post("storage", data=data)
+
+    def update_storage(self, storage_id: str, data: Mapping[str, Any]) -> Any:
+        return self._put(f"storage/{quote(storage_id, safe='')}", data=data)
+
+
 def flatten_pve_property_value(value: Any) -> Any:
     """Re-flatten a PVE "property string" field back to its `key=value,...`
     wire format.

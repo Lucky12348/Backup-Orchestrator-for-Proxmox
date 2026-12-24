@@ -73,6 +73,8 @@ class ExternalDiskRead(UTCDateTimeModel):
     damaged_snapshots: list[dict] | None = None
     unsafe_removal_at: datetime | None = None
     contents_cached_at: datetime | None = None
+    # BACKUP_MODE=direct (models/direct_disk.py `public`): None until PBO writes on the disk.
+    direct_disk: dict | None = None
 
 
 class ExternalDiskDecision(BaseModel):

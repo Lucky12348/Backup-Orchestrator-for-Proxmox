@@ -5,7 +5,7 @@ from datetime import datetime, timezone
 from fastapi import APIRouter, HTTPException, Query, status
 from sqlalchemy import select
 
-from app.api.dependencies import DbSession, EngineAvailable
+from app.api.dependencies import BackupsAvailable, DbSession
 from app.models import (
     ExternalDisk,
     ScheduledBackupEvent,
@@ -245,7 +245,7 @@ def list_runs(db: DbSession) -> list[ScheduledBackupRunRead]:
     return [_run_read(db, run) for run in runs]
 
 
-@router.post("/events/{event_id}/run-now", response_model=ScheduledBackupRunRead, dependencies=[EngineAvailable])
+@router.post("/events/{event_id}/run-now", response_model=ScheduledBackupRunRead, dependencies=[BackupsAvailable])
 def run_now(event_id: int, db: DbSession) -> ScheduledBackupRunRead:
     try:
         with planning_lock:
@@ -270,7 +270,7 @@ def skip_next(event_id: int, payload: ScheduledOccurrenceSkip, db: DbSession) ->
     return _event_read(db, event)
 
 
-@router.post("/runs/{run_id}/confirm", response_model=ScheduledBackupRunRead, dependencies=[EngineAvailable])
+@router.post("/runs/{run_id}/confirm", response_model=ScheduledBackupRunRead, dependencies=[BackupsAvailable])
 def confirm_run(run_id: int, db: DbSession) -> ScheduledBackupRunRead:
     try:
         with planning_lock:

@@ -12,6 +12,7 @@ import {
   type IntegrationKey,
   type RegisteredAgent,
 } from "../../api";
+import { useBackupMode } from "../../backupMode";
 import { cn } from "../../components/ui/utils";
 import type { Language, TranslationDictionary } from "../../i18n";
 import { AgentStep } from "../../setup/steps/AgentStep";
@@ -28,6 +29,9 @@ import { fill, formatWhen } from "../format";
 import { AgentUpdates } from "./AgentUpdates";
 import { integrationState, splitAgents, type IntegrationState } from "./integrationsModel";
 
+const KEYS: readonly IntegrationKey[] = ["pve", "pbs", "agent"];
+/** BACKUP_MODE=direct: no PBS. */
+const DIRECT_KEYS: readonly IntegrationKey[] = ["pve", "agent"];
 const ICON: Record<IntegrationKey, typeof Server> = { pve: Server, pbs: Database, agent: Bot };
 const DOT: Record<IntegrationState, string> = { ok: "bg-success", down: "bg-danger", unconfigured: "bg-faint", checking: "bg-warning animate-soft-pulse" };
 const button = "flex items-center gap-1.5 rounded-lg border border-solid border-border bg-subtle px-3 py-1.5 text-[13px] font-medium text-fg hover:brightness-110 disabled:opacity-50";
@@ -58,6 +62,7 @@ export function IntegrationsView({
   onDatastoreChanged,
 }: IntegrationsViewProps) {
   const [choosing, setChoosing] = useState(false);
+  const keys = useBackupMode() === "direct" ? DIRECT_KEYS : KEYS;
   const text = t.integrationsV2;
   const { toast } = useToast();
   const toastError = useErrorToast(t);
@@ -139,8 +144,8 @@ export function IntegrationsView({
         <PageTitle tip={text.info}>{text.title}</PageTitle>
       </div>
 
-      <div className="grid gap-5 lg:grid-cols-3">
-        {(["pve", "pbs", "agent"] as const).map((key) => (
+      <div className={cn("grid gap-5", keys.length === 3 ? "lg:grid-cols-3" : "lg:grid-cols-2")}>
+        {keys.map((key) => (
           <IntegrationCard
             key={key}
             integration={key}

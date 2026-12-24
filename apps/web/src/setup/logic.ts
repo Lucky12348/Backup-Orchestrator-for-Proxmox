@@ -8,8 +8,9 @@ export const ALL_WIZARD_STEPS = ["admin", "agent", "pve", "pbs", "notifications"
 export type WizardStep = (typeof ALL_WIZARD_STEPS)[number];
 export const NOTIFICATIONS_STEP_ENABLED = true;
 
-export function visibleSteps(notificationsEnabled: boolean = NOTIFICATIONS_STEP_ENABLED): WizardStep[] {
-  return ALL_WIZARD_STEPS.filter((step) => step !== "notifications" || notificationsEnabled);
+/** `direct`: BACKUP_MODE=direct has no PBS to connect (Phase 8.3). */
+export function visibleSteps(notificationsEnabled: boolean = NOTIFICATIONS_STEP_ENABLED, direct = false): WizardStep[] {
+  return ALL_WIZARD_STEPS.filter((step) => (step !== "notifications" || notificationsEnabled) && (step !== "pbs" || !direct));
 }
 
 /** Steps shown in the indicator. */
@@ -43,28 +44,30 @@ export function reconfigureStep(pathname: string): ReconfigurableStep | null {
 export function normalizeStep(
   value: string | null | undefined,
   notificationsEnabled: boolean = NOTIFICATIONS_STEP_ENABLED,
+  direct = false,
 ): WizardStep {
-  const steps = visibleSteps(notificationsEnabled) as string[];
+  const steps = visibleSteps(notificationsEnabled, direct) as string[];
   if (steps.includes(value ?? "")) return value as WizardStep;
+  if (direct && value === "pbs") return nextStep("pve", notificationsEnabled, true) ?? "done";
   // A hidden step stored server-side (feature switched off) resumes on Done's side.
   return value === "notifications" ? "pbs" : "agent";
 }
 
-export function stepIndex(step: WizardStep, notificationsEnabled: boolean = NOTIFICATIONS_STEP_ENABLED): number {
-  return visibleSteps(notificationsEnabled).indexOf(step);
+export function stepIndex(step: WizardStep, notificationsEnabled: boolean = NOTIFICATIONS_STEP_ENABLED, direct = false): number {
+  return visibleSteps(notificationsEnabled, direct).indexOf(step);
 }
 
 /** Step after `step` among the visible ones (null after Done). */
-export function nextStep(step: WizardStep, notificationsEnabled: boolean = NOTIFICATIONS_STEP_ENABLED): WizardStep | null {
-  const steps = visibleSteps(notificationsEnabled);
+export function nextStep(step: WizardStep, notificationsEnabled: boolean = NOTIFICATIONS_STEP_ENABLED, direct = false): WizardStep | null {
+  const steps = visibleSteps(notificationsEnabled, direct);
   const index = steps.indexOf(step);
   return index >= 0 && index < steps.length - 1 ? steps[index + 1] : null;
 }
 
 /** Back target, or null when going back makes no sense (account created, setup done). */
-export function previousStep(step: WizardStep, notificationsEnabled: boolean = NOTIFICATIONS_STEP_ENABLED): WizardStep | null {
+export function previousStep(step: WizardStep, notificationsEnabled: boolean = NOTIFICATIONS_STEP_ENABLED, direct = false): WizardStep | null {
   if (step === "admin" || step === "agent" || step === "done") return null;
-  const steps = visibleSteps(notificationsEnabled);
+  const steps = visibleSteps(notificationsEnabled, direct);
   const index = steps.indexOf(step);
   return index > 0 ? steps[index - 1] : null;
 }

@@ -101,6 +101,13 @@ def _agent(settings: Any) -> dict[str, Any]:
     return {**base, "ok": True, "code": None, "version": version, "latency_ms": latency, "node": hostname, "message": None}
 
 
+def keys() -> tuple[str, ...]:
+    """The systems this installation talks to."""
+    from app.services.engines import get_engine
+
+    return KEYS if get_engine().uses_pbs else tuple(key for key in KEYS if key != "pbs")
+
+
 CHECKS: dict[str, Callable[[Any], dict[str, Any]]] = {"pve": _pve, "pbs": _pbs, "agent": _agent}
 
 
@@ -114,4 +121,4 @@ def check_all() -> list[dict[str, Any]]:
 
     settings = get_settings()
     with ThreadPoolExecutor(max_workers=len(KEYS)) as pool:
-        return list(pool.map(lambda key: check(key, settings), KEYS))
+        return list(pool.map(lambda key: check(key, settings), keys()))

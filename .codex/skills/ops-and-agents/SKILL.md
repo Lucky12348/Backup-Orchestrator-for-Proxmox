@@ -31,6 +31,7 @@ Respect these operational rules:
 
 - Treat agent ports `8090` and `8091` as restricted surfaces.
 - Preserve `X-Agent-Token` authentication on all privileged HTTP actions.
+- `apps/agent/src/agent/direct_disk.py`: mounts go through PID 1 (`systemd-mount`), never a direct `mount`; its refusals cannot be lifted (`docs/DIRECT_MODE.md`).
 - Assume disk preparation, partitioning, mounting, USB passthrough, and PBS datastore work are safety-critical.
 - Confirm whether a change affects the Proxmox host agent, the PBS agent, or both.
 

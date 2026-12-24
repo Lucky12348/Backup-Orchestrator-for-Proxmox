@@ -9,10 +9,12 @@ import type { ExternalDisk } from "../types";
 export interface Commands {
   backup: (disk: ExternalDisk) => void;
   eject: (disk: ExternalDisk) => void;
+  /** Direct mode (Phase 8.3): opens the preparation or the recovery key dialog. */
+  direct: (dialog: "prepare" | "recoveryKey", disk: ExternalDisk) => void;
   refresh: () => Promise<void> | void;
 }
 
-const noop: Commands = { backup: () => undefined, eject: () => undefined, refresh: () => undefined };
+const noop: Commands = { backup: () => undefined, eject: () => undefined, direct: () => undefined, refresh: () => undefined };
 const CommandsContext = createContext<Commands>(noop);
 
 export function CommandsProvider({ value, children }: { value: Commands; children: ReactNode }) {

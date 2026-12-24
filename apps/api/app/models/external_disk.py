@@ -102,12 +102,19 @@ class ExternalDisk(Base):
     damaged_snapshots: Mapped[list | None] = mapped_column(JSON, nullable=True)
 
     assignments = relationship("DiskAssignment", back_populates="disk", cascade="all, delete-orphan")
+    # BACKUP_MODE=direct only (models/direct_disk.py).
+    direct = relationship("DirectDisk", back_populates="disk", uselist=False, lazy="selectin", passive_deletes="all")
 
     @property
     def status(self) -> str:
         from app.services.disk_events import disk_status
 
         return disk_status(self)
+
+    @property
+    def direct_disk(self) -> dict | None:
+        """State of a disk kept on the Proxmox host, without its keys."""
+        return self.direct.public() if self.direct is not None else None
 
     @property
     def reject_reason(self) -> str | None:

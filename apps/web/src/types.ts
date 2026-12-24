@@ -132,6 +132,64 @@ export interface ExternalDisk {
   damaged_snapshots?: DamagedSnapshot[] | null;
   unsafe_removal_at?: string | null;
   contents_cached_at?: string | null;
+  /** BACKUP_MODE=direct (Phase 8.3): the disk on the Proxmox host; null until PBO wrote on it. */
+  direct_disk?: DirectDiskInfo | null;
+}
+
+export interface DirectIssue {
+  code: string;
+  message: string;
+  params?: Record<string, unknown>;
+}
+
+export interface DirectOperation {
+  kind: "prepare" | "mount" | "recovery_key" | "clean" | "eject";
+  status: "running" | "done" | "failed";
+  step: string;
+  started_at: string;
+  finished_at?: string;
+  code?: string;
+  message?: string;
+  params?: Record<string, unknown>;
+  run_id?: number;
+}
+
+export interface DirectDiskInfo {
+  state: "unprepared" | "ready" | "locked" | "mounted";
+  encrypted: boolean;
+  recovery_set: boolean;
+  volume_missing: boolean;
+  resumable: boolean;
+  storage_id: string | null;
+  storage_enabled: boolean;
+  storage_error: string | null;
+  operation: DirectOperation | null;
+}
+
+export interface DirectContentItem {
+  kind: "partition" | "pbo_disk" | "pbs_datastore" | "encrypted" | "partition_table" | "filesystem" | "unknown";
+  part: number | null;
+  type: string | null;
+  label: string | null;
+  size_bytes: number;
+}
+
+export interface DirectContent {
+  empty: boolean;
+  items: DirectContentItem[];
+  pbs_datastore: boolean;
+  /** Exactly this content: what a request to erase must carry. */
+  content_id: string;
+}
+
+export interface DirectInspection {
+  present: boolean;
+  device: string | null;
+  size_bytes: number | null;
+  refusals: DirectIssue[];
+  content: DirectContent | null;
+  cryptsetup: boolean;
+  resume: { encrypted: boolean } | null;
 }
 
 export interface DamagedSnapshot {
@@ -387,6 +445,7 @@ export interface ComponentVersion {
 export interface SystemVersion {
   /** "api": PBS through its REST API (no PBS agent), "agent": legacy PBS agent. */
   pbs_mode?: "api" | "agent";
+  backup_mode?: "pbs" | "direct";
   api: ComponentVersion;
   web: ComponentVersion;
   proxmox_agent: ComponentVersion;

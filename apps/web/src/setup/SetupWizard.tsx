@@ -14,8 +14,7 @@ import {
   NOTIFICATIONS_STEP_ENABLED,
   previousStep,
   resolveTheme,
-  stepIndex,
-  WIZARD_STEPS,
+  visibleSteps,
   type ReconfigurableStep,
   type ThemePreference,
   type WizardStep,
@@ -96,7 +95,9 @@ export function SetupWizard({
     if (authStatus === "authenticated") void load();
   }, [authStatus, load]);
 
-  const step: WizardStep = reconfigure ?? (authStatus === "needs-setup" ? "admin" : normalizeStep(progress?.current_step));
+  const direct = progress?.backup_mode === "direct";
+  const steps = visibleSteps(NOTIFICATIONS_STEP_ENABLED, direct);
+  const step: WizardStep = reconfigure ?? (authStatus === "needs-setup" ? "admin" : normalizeStep(progress?.current_step, NOTIFICATIONS_STEP_ENABLED, direct));
 
   const goTo = useCallback(async (target: WizardStep) => {
     if (reconfigure) {
@@ -122,7 +123,7 @@ export function SetupWizard({
 
   const back = () => {
     if (reconfigure) return onFinished("/integrations");
-    const target = previousStep(step);
+    const target = previousStep(step, NOTIFICATIONS_STEP_ENABLED, direct);
     if (target) void goTo(target);
   };
 
@@ -152,8 +153,8 @@ export function SetupWizard({
             </div>
           </header>
 
-          <Stepper current={step} labels={text.steps} ariaLabel={text.stepsLabel} />
-          <p className="mb-4 mt-6 text-[13px] text-faint">{text.stepOf(stepIndex(step) + 1, WIZARD_STEPS.length)}</p>
+          <Stepper steps={steps} current={step} labels={text.steps} ariaLabel={text.stepsLabel} />
+          <p className="mb-4 mt-6 text-[13px] text-faint">{text.stepOf(steps.indexOf(step) + 1, steps.length)}</p>
 
           <Card className={cn("overflow-hidden shadow-sm transition-opacity", moving && "pointer-events-none opacity-60")}>
             {loading ? (
@@ -177,7 +178,7 @@ export function SetupWizard({
                     saved={progress?.data.pve}
                     onSaved={(summary) => mergeData("pve", summary)}
                     onBack={back}
-                    onNext={() => void goTo("pbs")}
+                    onNext={() => void goTo(nextStep("pve", NOTIFICATIONS_STEP_ENABLED, direct) ?? "done")}
                   />
                 ) : null}
                 {step === "pbs" ? (
@@ -228,11 +229,11 @@ function LanguageSwitch({ value, onChange, label }: { value: UiLanguage; onChang
   );
 }
 
-function Stepper({ current, labels, ariaLabel }: { current: WizardStep; labels: Record<WizardStep, string>; ariaLabel: string }) {
-  const currentIndex = stepIndex(current);
+function Stepper({ steps, current, labels, ariaLabel }: { steps: readonly WizardStep[]; current: WizardStep; labels: Record<WizardStep, string>; ariaLabel: string }) {
+  const currentIndex = steps.indexOf(current);
   return (
     <ol className="flex items-center gap-2" aria-label={ariaLabel}>
-      {WIZARD_STEPS.map((step, index) => {
+      {steps.map((step, index) => {
         const done = index < currentIndex || current === "done";
         const active = index === currentIndex && current !== "done";
         return (
@@ -250,7 +251,7 @@ function Stepper({ current, labels, ariaLabel }: { current: WizardStep; labels: 
             <span className={cn("hidden truncate text-[13px] sm:block", active ? "font-medium text-fg" : "text-faint")}>
               {labels[step]}
             </span>
-            {index < WIZARD_STEPS.length - 1 ? (
+            {index < steps.length - 1 ? (
               <span className={cn("h-px min-w-3 flex-1", index < currentIndex ? "bg-accent" : "bg-border")} />
             ) : null}
           </li>

@@ -261,6 +261,11 @@ def ingest_agent_disk_report(db: Session, payload: AgentDiskReportCreate) -> lis
         from app.services.disk_presence import EJECTED, run_reached_datastore
         from app.services.passthrough_watch import is_present
 
+        if disk.direct is not None and disk.direct.mounted and not disk.direct.is_ejecting():
+            # BACKUP_MODE=direct: gone while mounted on the host, whatever is left of its USB device.
+            pulled_disks.append(disk)
+            continue
+
         usb_there = is_present(disk, report_devices)
         active = disk_guards.active_run_for(db, disk.id) if disk.id is not None else None
         was_usable = bool(disk.connected) and not is_ejected(disk)
@@ -310,7 +315,7 @@ def ingest_agent_disk_report(db: Session, payload: AgentDiskReportCreate) -> lis
 
             get_engine().disk_pulled(db, disk)
         except Exception:
-            logger.exception("Could not handle disk %s pulled out while handed to PBS", disk.id)
+            logger.exception("Could not handle disk %s pulled out while in use", disk.id)
 
     for smart_disk, smart_status, detail in health_notifications:
         notifications.smart_degraded(smart_disk, smart_status, detail)

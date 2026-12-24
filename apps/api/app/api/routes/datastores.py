@@ -3,7 +3,7 @@
 from fastapi import APIRouter
 from pydantic import BaseModel, Field
 
-from app.api.dependencies import DbSession, EngineAvailable
+from app.api.dependencies import DbSession, PbsOnly
 from app.services import datastore_health
 
 router = APIRouter(prefix="/datastores", tags=["datastores"])
@@ -13,7 +13,7 @@ class SourceChoice(BaseModel):
     name: str = Field(min_length=1, max_length=64)
 
 
-@router.get("", dependencies=[EngineAvailable])
+@router.get("", dependencies=[PbsOnly])
 def list_datastores(db: DbSession) -> dict:
     """Source candidates from PBS (name, total, used) and the current one."""
     from app.services.settings_service import effective_settings
@@ -31,7 +31,7 @@ def get_health(db: DbSession) -> dict:
     return datastore_health.read_health(db) or {"checked": False, "source": None, "disks": {}, "blocked_events": [], "datastores": []}
 
 
-@router.put("/source", dependencies=[EngineAvailable])
+@router.put("/source", dependencies=[PbsOnly])
 def choose_source(payload: SourceChoice, db: DbSession) -> dict:
     """"Choose another datastore": setting + plannings, then a new check."""
     return datastore_health.choose_source(db, payload.name)

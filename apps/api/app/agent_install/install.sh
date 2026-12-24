@@ -143,6 +143,8 @@ install_packages() {
   # disks show "health unknown".
   if [[ "${ROLE}" == "host" ]]; then
     command -v smartctl >/dev/null 2>&1 || missing+=(smartmontools)
+    # Encrypted backup disks kept on this host (mode "direct").
+    command -v cryptsetup >/dev/null 2>&1 || missing+=(cryptsetup)
   fi
   if ((${#missing[@]})); then
     info "Installing ${missing[*]}"

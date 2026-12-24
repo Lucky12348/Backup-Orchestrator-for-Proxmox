@@ -1,7 +1,8 @@
-import { Copy, ExternalLink, EyeOff, Palette, Play, RefreshCw, ShieldCheck, Unplug } from "lucide-react";
+import { Copy, ExternalLink, EyeOff, HardDriveDownload, KeyRound, Palette, Play, RefreshCw, ShieldCheck, Unplug, Wrench } from "lucide-react";
 import { useInRouterContext, useLocation, useNavigate } from "react-router-dom";
 
 import { decideDisk, reactivateDisk, startDiskVerify } from "../../api";
+import { useBackupMode, type BackupMode } from "../../backupMode";
 import type { TranslationDictionary } from "../../i18n";
 import { openRunModal } from "../../runs/openRun";
 import type { ExternalDisk } from "../../types";
@@ -9,21 +10,27 @@ import type { MenuAction } from "../../ui/ActionMenu";
 import { useErrorToast, useToast } from "../../ui/toast";
 import { useCommands } from "../commands";
 import { fill } from "../format";
+import { directActionLabel, useDirectAction } from "./DirectPanel";
+import { directActions, directView, type DirectAction } from "./directModel";
 import { diskActions, diskUiStatus, type RunLike } from "./diskModel";
 
 /** Which entries a disk's menu offers, from its state (pure, node:test). */
-export function diskMenuKeys(disk: ExternalDisk, runs: readonly RunLike[] = []): { key: string; disabled: boolean }[] {
+export function diskMenuKeys(disk: ExternalDisk, runs: readonly RunLike[] = [], mode: BackupMode = "pbs"): { key: string; disabled: boolean }[] {
   const status = diskUiStatus(disk, runs);
   const panel = diskActions(disk, status);
   const ready = status === "approved";
-  const keys: { key: string; disabled: boolean }[] = [
-    { key: "backup", disabled: !ready },
-    { key: "verify", disabled: !(ready && disk.prepared_as_pbs_datastore && disk.pbs_datastore_name) },
-  ];
+  const busy = status === "running" || (mode === "direct" && directView(disk, status) === "busy");
+  const keys: { key: string; disabled: boolean }[] =
+    mode === "direct"
+      ? directActions(disk, status).map((key) => ({ key, disabled: busy }))
+      : [
+          { key: "backup", disabled: !ready },
+          { key: "verify", disabled: !(ready && disk.prepared_as_pbs_datastore && disk.pbs_datastore_name) },
+        ];
   if (panel.includes("reactivate")) keys.push({ key: "reactivate", disabled: false });
-  else if (panel.includes("eject")) keys.push({ key: "eject", disabled: status === "running" });
+  else if (panel.includes("eject")) keys.push({ key: "eject", disabled: busy });
   keys.push({ key: "open", disabled: false }, { key: "rename", disabled: false }, { key: "copySerial", disabled: false });
-  if (status !== "hidden") keys.push({ key: "hide", disabled: status === "running" });
+  if (status !== "hidden") keys.push({ key: "hide", disabled: busy });
   return keys;
 }
 
@@ -36,6 +43,8 @@ export function useDiskMenu(disk: ExternalDisk | undefined, t: TranslationDictio
   const commands = useCommands();
   const { toast } = useToast();
   const toastError = useErrorToast(t);
+  const mode = useBackupMode();
+  const direct = useDirectAction(disk, t);
   if (!disk) return [];
   const text = t.menu.disk;
   const fail = (error: unknown) => {
@@ -48,6 +57,7 @@ export function useDiskMenu(disk: ExternalDisk | undefined, t: TranslationDictio
       fail(error);
     }
   };
+  const directEntry = (action: DirectAction, icon: MenuAction["icon"]) => ({ label: directActionLabel(action, disk, t), icon, onSelect: () => direct(action) });
   const build: Record<string, Omit<MenuAction, "key" | "disabled">> = {
     backup: { label: text.backup, icon: Play, onSelect: () => commands.backup(disk) },
     verify: {
@@ -60,6 +70,10 @@ export function useDiskMenu(disk: ExternalDisk | undefined, t: TranslationDictio
           await commands.refresh();
         }),
     },
+    prepare: directEntry("prepare", Wrench),
+    prepareAgain: directEntry("prepareAgain", Wrench),
+    mount: directEntry("mount", HardDriveDownload),
+    recoveryKey: directEntry("recoveryKey", KeyRound),
     eject: { label: text.eject, icon: Unplug, onSelect: () => commands.eject(disk) },
     reactivate: {
       label: t.disksV2.action.reactivate,
@@ -104,11 +118,11 @@ export function useDiskMenu(disk: ExternalDisk | undefined, t: TranslationDictio
         }),
     },
   };
-  return diskMenuKeys(disk, runs).map(({ key, disabled }) => ({
+  return diskMenuKeys(disk, runs, mode).map(({ key, disabled }) => ({
     key,
     disabled,
     ...build[key],
     // Why it is greyed out (Phase 5h.1): ejected at the end of the run, or after it.
-    hint: key === "eject" && disabled ? text.ejectRunningHint : undefined,
+    hint: key === "eject" && disabled ? (mode === "direct" ? t.direct.summary.busy : text.ejectRunningHint) : undefined,
   }));
 }

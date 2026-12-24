@@ -362,12 +362,12 @@ def _execute_external_backup_run(run_id: int) -> None:
 
         try:
             engine = get_engine()
+            ctx = engine.open_run(db, run, disk, lambda **kwargs: append_external_backup_run_log(db, run.id, **kwargs))
         except BackupModeNotAvailable as exc:
             append_external_backup_run_log(db, run_id, step="failure", message=exc.message, stream="stderr")
             _finish_run(db, run, BackupRunStatus.FAILED, exc.message, return_code=None)
             notifications.run_finished(run, disk)
             return
-        ctx = engine.open_run(db, run, disk, lambda **kwargs: append_external_backup_run_log(db, run.id, **kwargs))
 
         run.status = BackupRunStatus.RUNNING
         run.current_step = "starting"

@@ -237,10 +237,10 @@ export interface Integration {
   ok: boolean;
 }
 
-export function integrations(status: { pve: boolean; pbs: boolean; agent: boolean }): { items: Integration[]; allOk: boolean } {
+export function integrations(status: { pve: boolean; /** Undefined: this installation has no PBS (direct mode). */ pbs?: boolean; agent: boolean }): { items: Integration[]; allOk: boolean } {
   const items: Integration[] = [
     { key: "pve", ok: status.pve },
-    { key: "pbs", ok: status.pbs },
+    ...(status.pbs === undefined ? [] : [{ key: "pbs" as const, ok: status.pbs }]),
     { key: "agent", ok: status.agent },
   ];
   return { items, allOk: items.every((item) => item.ok) };

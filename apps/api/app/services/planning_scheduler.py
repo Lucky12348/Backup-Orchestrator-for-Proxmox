@@ -18,7 +18,7 @@ from app.models import (
     ScheduledBackupRunStatus,
     ScheduledBackupStartMode,
 )
-from app.models.scheduled_backup import WITHDRAWN_RUN
+from app.models.scheduled_backup import BACKUPS_NOT_AVAILABLE, WITHDRAWN_RUN
 from app.services import recurrence
 from app.services import notifications
 from app.services.disk_identity import (
@@ -26,6 +26,7 @@ from app.services.disk_identity import (
     serial_aliases,
     serials_match,
 )
+from app.services.engines import get_engine
 from app.services.external_backups import (
     execute_external_backup_run,
     run_external_backup,
@@ -260,6 +261,8 @@ def handle_disk_detected(db: Session, disk: ExternalDisk, now: datetime | None =
 
 
 def _handle_disk_detected(db: Session, disk: ExternalDisk, current_time: datetime) -> None:
+    if not get_engine().backups_available:
+        return
     events = list(
         db.scalars(
             select(ScheduledBackupEvent).where(
@@ -397,6 +400,12 @@ def _event_uses_disk(event: ScheduledBackupEvent, disk: ExternalDisk) -> bool:
 def _process_run(db: Session, event: ScheduledBackupEvent, run: ScheduledBackupRun, now: datetime) -> None:
     _sync_linked_backup_state(db, event, run, now)
     if run.status in {ScheduledBackupRunStatus.SUCCESS, ScheduledBackupRunStatus.FAILURE, ScheduledBackupRunStatus.CANCELLED}:
+        return
+
+    if not get_engine().backups_available:
+        # Nothing to plug in for, nothing missed: closed silently at its time.
+        if now >= run.window_starts_at:
+            _withdraw_run(db, event, run, now, reason=BACKUPS_NOT_AVAILABLE)
         return
 
     if run.reminder_sent_at is None and now >= run.window_starts_at - timedelta(minutes=event.notify_before_minutes):

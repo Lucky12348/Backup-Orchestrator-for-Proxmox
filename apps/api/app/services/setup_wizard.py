@@ -23,6 +23,7 @@ from sqlalchemy.orm import Session
 
 from app.models.setup_progress import SetupProgress
 from app.services.agent_registry import active_agent
+from app.services.engines import get_engine
 from app.services.host_agent import HostAgentClient, HostAgentError
 from app.services.settings_service import (
     effective_settings,
@@ -128,6 +129,7 @@ def get_progress(db: Session) -> dict[str, Any]:
     return {
         "current_step": current_step(db),
         "completed": setup_completed(db),
+        "backup_mode": effective_settings(db).backup_mode,
         "data": _load_data(row),
         "updated_at": row.updated_at if row is not None else None,
     }
@@ -158,7 +160,7 @@ def complete_setup(db: Session) -> dict[str, Any]:
     settings = effective_settings(db)
     if not (settings.pve_api_url and settings.pve_api_token_id and stored_secret(db, "PVE_API_TOKEN_SECRET")):
         raise SetupError("pve_missing", "Connect Proxmox VE first (step 3).")
-    if not (settings.pbs_api_url and settings.pbs_token_id and settings.pbs_datastore):
+    if get_engine().uses_pbs and not (settings.pbs_api_url and settings.pbs_token_id and settings.pbs_datastore):
         raise SetupError("pbs_missing", "Connect PBS and choose the source datastore first (step 4).")
     progress = save_progress(db, step="done")
     row = _row(db)

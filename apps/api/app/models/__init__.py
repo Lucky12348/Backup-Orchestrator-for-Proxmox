@@ -4,6 +4,7 @@ from app.models.agent_update import AgentUpdate
 from app.models.app_setting import AppSetting
 from app.models.asset_ignore import AssetIgnore
 from app.models.backup_run import BackupRun, BackupRunStatus
+from app.models.direct_disk import DirectDisk
 from app.models.disk_assignment import DiskAssignment
 from app.models.disk_preparation_run import DiskPreparationMode, DiskPreparationRun
 from app.models.external_disk import ExternalDisk
@@ -36,6 +37,7 @@ __all__ = [
     "AssetIgnore",
     "BackupRun",
     "BackupRunStatus",
+    "DirectDisk",
     "DiskAssignment",
     "DiskPreparationMode",
     "DiskPreparationRun",

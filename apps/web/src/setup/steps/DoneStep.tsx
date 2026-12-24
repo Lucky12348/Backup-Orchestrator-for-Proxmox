@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { ArrowRight, CheckCircle2, Circle, Loader2, XCircle } from "lucide-react";
 import { StatusIcon } from "../../ui/StatusIcon";
 
@@ -29,6 +29,8 @@ export function DoneStep({
   const [tasks, setTasks] = useState<{ pve: TaskState; pbs: TaskState }>({ pve: "pending", pbs: "pending" });
   const [counts, setCounts] = useState<{ guests: number; snapshots: number } | null>(null);
   const started = useRef(false);
+  // BACKUP_MODE=direct: no PBS to show nor to read.
+  const direct = progress.backup_mode === "direct";
 
   useEffect(() => {
     wizardApi.agent().then(setAgent).catch(() => setAgent(null));
@@ -41,9 +43,13 @@ export function DoneStep({
       try {
         const pve = await wizardApi.syncProxmox();
         guests = pve.synced_vms_count + pve.synced_cts_count;
-        setTasks({ pve: "ok", pbs: "running" });
+        setTasks({ pve: "ok", pbs: direct ? "ok" : "running" });
       } catch {
-        setTasks({ pve: "failed", pbs: "running" });
+        setTasks({ pve: "failed", pbs: direct ? "ok" : "running" });
+      }
+      if (direct) {
+        setCounts({ guests, snapshots });
+        return;
       }
       try {
         const pbs = await wizardApi.syncPbs();
@@ -73,8 +79,8 @@ export function DoneStep({
           rows={[
             [text.done.agent, agent?.hostname ?? "—"],
             [text.done.pve, pve ? `${pve.node}${pve.pve_version ? ` · ${pve.pve_version}` : ""}` : "—"],
-            [text.done.pbs, pbs?.api_url ? `${pbs.api_url.replace(/^https:\/\//, "").replace(/\/api2\/json$/, "")}${pbs.version ? ` · ${pbs.version}` : ""}` : "—"],
-            [text.done.datastore, pbs?.datastore ? <code key="d" className="font-mono text-[13px]">{pbs.datastore}</code> : "—"],
+            ...(direct ? [] : ([[text.done.pbs, pbs?.api_url ? `${pbs.api_url.replace(/^https:\/\//, "").replace(/\/api2\/json$/, "")}${pbs.version ? ` · ${pbs.version}` : ""}` : "—"],
+            [text.done.datastore, pbs?.datastore ? <code key="d" className="font-mono text-[13px]">{pbs.datastore}</code> : "—"]] as [string, ReactNode][])),
           ]}
         />
         <div className="flex flex-col gap-3">
@@ -82,9 +88,9 @@ export function DoneStep({
           <Progress value={(finished / 2) * 100} />
           <ul className="flex flex-col gap-2 text-sm">
             <TaskLine label={text.done.syncPve} state={tasks.pve} />
-            <TaskLine label={text.done.syncPbs} state={tasks.pbs} />
+            {direct ? null : <TaskLine label={text.done.syncPbs} state={tasks.pbs} />}
           </ul>
-          {counts && !failed ? <p className="text-[13px] text-muted">{text.done.syncDone(counts.guests, counts.snapshots)}</p> : null}
+          {counts && !failed ? <p className="text-[13px] text-muted">{direct ? text.done.syncDoneDirect(counts.guests) : text.done.syncDone(counts.guests, counts.snapshots)}</p> : null}
           {failed ? <Alert variant="warning" title={text.done.syncFailed} /> : null}
         </div>
         <div className="flex flex-col gap-3">

@@ -1,7 +1,8 @@
 """Phase 8.2: the engine of each backup mode. The interface is complete, the
 common code calls it in the right order (the full traces are in
-test_run_traces.py), and the "direct" mode, not available yet, refuses
-everything without a single call to an agent nor to PBS."""
+test_run_traces.py), and the "direct" mode refuses what it cannot do yet, and
+what belongs to PBS, without a single call to an agent nor to PBS. What it does
+is in test_direct_mode.py."""
 
 import asyncio
 import inspect
@@ -176,15 +177,12 @@ def direct():
 
 ENTRY_POINTS = [
     ("post", "/external-backups/run", {"disk_id": 1, "confirmation": True}),
-    ("get", "/external-backups/readiness/1", None),
     ("get", "/external-backups/preview/1", None),
     ("post", "/external-backups/legacy-objects/cleanup", None),
     ("get", "/external-backups/temporary-objects/status", None),
     ("post", "/external-backups/temporary-objects/cleanup", None),
     ("post", "/disks/1/verify", {"confirmation": True}),
     ("post", "/disks/1/repair", {"confirmation": True}),
-    ("post", "/disks/1/eject", None),
-    ("post", "/disks/1/reactivate", None),
     ("post", "/disks/1/contents/refresh", None),
     ("post", "/disks/1/handoff-to-pbs", {"confirmation": True}),
     ("delete", "/disks/1/handoff-to-pbs", None),
@@ -233,7 +231,8 @@ def test_direct_mode_planned_backup_starts_nothing(db, direct):
     db.commit()
     process_runs(db, now)
     planned = db.query(ScheduledBackupRun).one()
-    assert planned.status == ScheduledBackupRunStatus.FAILURE and CODE in planned.error
+    # Phase 8.3: closed silently, neither a failure nor a missed rotation.
+    assert planned.status == ScheduledBackupRunStatus.CANCELLED and planned.error == CODE
     assert db.query(ExternalBackupRun).count() == 0 and direct == []
 
 
@@ -251,10 +250,18 @@ def test_direct_mode_starts_no_pbs_watch(direct):
     from app import main
     from app.services import sync_state
 
-    async def start():
-        return main.start_engine_watch()
+    seen: list = []
 
-    assert asyncio.run(start()) is None
+    async def watch(session_factory):
+        seen.append(session_factory)
+
+    async def start():
+        await main.start_engine_watch()
+
+    # Phase 8.3: this mode watches its own disks, never the PBS passthrough.
+    with patch("app.services.direct_disks.watch", watch), patch("app.services.passthrough_watch.watch", side_effect=AssertionError):
+        asyncio.run(start())
+    assert seen == [main.SessionLocal]
     started: list = []
     with patch.object(sync_state, "_start_if_stale", lambda lock, state, interval, target: started.append(target) or True):
         result = sync_state.trigger_auto_sync_if_stale(replace(Settings(), backup_mode=BACKUP_MODE_DIRECT))

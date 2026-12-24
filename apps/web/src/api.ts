@@ -24,6 +24,7 @@ import type {
   VirtualMachine,
   DiskColor,
   DiskRetention,
+  DirectInspection,
 } from "./types";
 
 import { connectionLost, isGatewayError } from "./connection";
@@ -939,4 +940,27 @@ export interface AboutInfo {
 
 export function getAbout(refresh = false) {
   return request<AboutInfo>(`/system/about${refresh ? "?refresh=true" : ""}`);
+}
+
+// --- BACKUP_MODE=direct (Phase 8.3) ---------------------------------------------
+// Each action answers at once; its progress is `direct_disk.operation` of the disk.
+
+export function inspectDirectDisk(diskId: number) {
+  return request<DirectInspection>(`/disks/${diskId}/direct`);
+}
+
+/** `erase` = the content_id of what the operator agreed to lose. */
+export function prepareDirectDisk(
+  diskId: number,
+  payload: { encrypt: boolean; recovery_key: string | null; erase: string | null; confirm_name: string | null },
+) {
+  return request<ExternalDisk>(`/disks/${diskId}/direct/prepare`, { method: "POST", body: JSON.stringify(payload) });
+}
+
+export function mountDirectDisk(diskId: number) {
+  return request<ExternalDisk>(`/disks/${diskId}/direct/mount`, { method: "POST" });
+}
+
+export function replaceRecoveryKey(diskId: number, recoveryKey: string) {
+  return request<ExternalDisk>(`/disks/${diskId}/direct/recovery-key`, { method: "POST", body: JSON.stringify({ recovery_key: recoveryKey }) });
 }

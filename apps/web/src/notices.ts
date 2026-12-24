@@ -11,6 +11,8 @@ export interface Notice {
   message: string;
   /** Stable API code (readiness, disk decision, rescan…) translated by the UI. */
   code?: string;
+  /** Values of the code's sentence (`detail.params`). */
+  params?: Record<string, unknown>;
 }
 
 /** Error raised by api.ts: HTTP status + the API `detail.code` when there is one. */
@@ -54,7 +56,7 @@ export function makeNotice(tone: NoticeTone, message: string, code?: string): No
 }
 
 export function noticeFromError(error: unknown): Notice {
-  if (error instanceof ApiError) return makeNotice("danger", error.message, error.code);
+  if (error instanceof ApiError) return { ...makeNotice("danger", error.message, error.code), params: error.details?.params as Notice["params"] };
   return error instanceof Error ? makeNotice("danger", error.message) : makeNotice("danger", "Unknown error", "unknown");
 }
 

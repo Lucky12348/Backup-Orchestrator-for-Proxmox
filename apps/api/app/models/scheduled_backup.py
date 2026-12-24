@@ -35,6 +35,9 @@ class ScheduledBackupRunStatus(str, Enum):
 # `error` of a planned run cancelled by an edit or the deletion of its planning
 # (not by the operator's Cancel): it may be planned again, and the calendar hides it.
 WITHDRAWN_RUN = "planning_changed"
+# `error` of a planned run whose time came in a backup mode that cannot copy yet:
+# neither a failure nor a missed rotation.
+BACKUPS_NOT_AVAILABLE = "backup_mode_not_available"
 
 
 class ScheduledBackupEvent(Base):

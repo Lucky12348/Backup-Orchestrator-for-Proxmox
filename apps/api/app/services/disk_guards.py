@@ -89,7 +89,7 @@ def disk_alerts(db: Session, *, now: datetime | None = None, stale_days: int | N
             alerts.append(_alert(disk, "pbs_conflict", "danger", datastore=state.get("datastore")))
         percent =disk_profile.usage_percent(disk.filesystem_used_gb, disk.filesystem_total_gb)
         level = disk_profile.usage_level(percent)
-        if level is not None and disk.prepared_as_pbs_datastore:
+        if level is not None and (disk.prepared_as_pbs_datastore or disk.direct is not None):
             alerts.append(
                 _alert(
                     disk,

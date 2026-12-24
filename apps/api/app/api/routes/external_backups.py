@@ -3,7 +3,7 @@ import secrets
 from fastapi import APIRouter, BackgroundTasks, Header, HTTPException, status
 from sqlalchemy import select
 
-from app.api.dependencies import DbSession, EngineAvailable
+from app.api.dependencies import DbSession, PbsOnly
 from app.auth import CurrentUser
 from app.core.config import get_settings
 from app.models import BackupRunStatus, ExternalDisk
@@ -33,7 +33,7 @@ router = APIRouter(prefix="/external-backups", tags=["external-backups"])
 public_callback_router = APIRouter(prefix="/external-backups", tags=["external-backups"])
 
 
-@router.get("/preview/{disk_id}", dependencies=[EngineAvailable])
+@router.get("/preview/{disk_id}", dependencies=[PbsOnly])
 def get_preview(disk_id: int, db: DbSession) -> dict[str, str | bool | int | None]:
     return get_external_backup_preview(db, disk_id)
 
@@ -91,17 +91,17 @@ def cleanup_runs(db: DbSession, keep_last: int = 10) -> dict[str, int]:
     return {"deleted": deleted, "keep_last": keep_last}
 
 
-@router.post("/legacy-objects/cleanup", dependencies=[EngineAvailable])
+@router.post("/legacy-objects/cleanup", dependencies=[PbsOnly])
 def cleanup_legacy_objects() -> dict[str, object]:
     return cleanup_legacy_external_export_objects()
 
 
-@router.get("/temporary-objects/status", dependencies=[EngineAvailable])
+@router.get("/temporary-objects/status", dependencies=[PbsOnly])
 def get_temporary_objects_status() -> dict[str, object]:
     return inspect_external_export_objects()
 
 
-@router.post("/temporary-objects/cleanup", dependencies=[EngineAvailable])
+@router.post("/temporary-objects/cleanup", dependencies=[PbsOnly])
 def cleanup_temporary_objects() -> dict[str, object]:
     return cleanup_external_export_objects()
 

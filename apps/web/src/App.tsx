@@ -4,6 +4,7 @@ import { Navigate, Route, Routes, useLocation, useNavigate } from "react-router-
 
 import { AUTH_EXPIRED_EVENT } from "./api";
 import { AuthProvider, useAuth } from "./AuthContext";
+import { BackupModeProvider } from "./backupMode";
 import { LoginPage } from "./pages/LoginPage";
 import { SETUP_PATH, reconfigureStep, setupRedirect } from "./setup/logic";
 import { AppShellV2 } from "./shell/AppShellV2";
@@ -12,6 +13,7 @@ import { NoticeToasts } from "./shell/NoticeToasts";
 import { DashboardView } from "./views/dashboard/DashboardView";
 import { DisksView } from "./views/disks/DisksView";
 import { DiskSheetView } from "./views/disks/DiskSheetView";
+import { DirectDialogs } from "./views/disks/DirectDialogs";
 import { LaunchBackupDialog, type LaunchChoice } from "./views/disks/LaunchBackupDialog";
 import { ActivityView } from "./views/activity/ActivityView";
 import { PlanningView } from "./views/planning/PlanningView";
@@ -41,6 +43,9 @@ interface ConfirmState {
   onConfirm: () => void;
   extra?: ReactNode;
 }
+
+/** Direct mode: no source datastore. The API requires a value, the UI shows none. */
+const DIRECT_SOURCE = "direct";
 
 // Inner app — rendered only when authenticated
 function AuthenticatedApp() {
@@ -98,6 +103,10 @@ function AuthenticatedApp() {
   // Phase 5f: the launch dialog (estimate, warnings, SMART confirmation, options).
   const [launchDisk, setLaunchDisk] = useState<ExternalDisk | null>(null);
 
+  // Phase 8.3: preparation or new recovery key of a disk kept on the Proxmox host.
+  const mode = data?.systemVersion?.backup_mode ?? "pbs";
+  const [directDialog, setDirectDialog] = useState<{ request: "prepare" | "recoveryKey"; diskId: number } | null>(null);
+
   function handleExternalBackupRequest(disk: ExternalDisk) {
     if (!disk.trusted) {
       openConfirm({
@@ -125,7 +134,7 @@ function AuthenticatedApp() {
   function handleDiskEjectRequest(disk: ExternalDisk) {
     openConfirm({
       title: t.ejectDiskTitle,
-      description: [`${t.diskName}: ${disk.display_name}`, t.ejectDiskConfirmation].join(" "),
+      description: mode === "direct" ? `${disk.display_name}. ${t.direct.ejectConfirm}` : [`${t.diskName}: ${disk.display_name}`, t.ejectDiskConfirmation].join(" "),
       confirmLabel: t.ejectDiskAction,
       cancelLabel: t.cancel,
       tone: "warning",
@@ -160,13 +169,13 @@ function AuthenticatedApp() {
   }
 
   return (
-    <>
+    <BackupModeProvider value={mode}>
       <AppShellV2 language={language} onLanguageChange={handleLanguageChange} t={t} disks={data.disks} vms={data.vms}>
         {/* B26: no global banner, every notice is a toast. */}
         <ConnectionToast t={t} />
         <NoticeToasts notices={notices} onShown={dismissNotice} t={t} />
 
-        <CommandsProvider value={{ backup: handleExternalBackupRequest, eject: handleDiskEjectRequest, refresh }}>
+        <CommandsProvider value={{ backup: handleExternalBackupRequest, eject: handleDiskEjectRequest, direct: (request, disk) => setDirectDialog({ request, diskId: disk.id }), refresh }}>
         {/* B55: ⌘K, inside the commands (back up / eject a disk from the palette). */}
         <CommandPalette t={t} language={language} onLanguageChange={handleLanguageChange} disks={data.disks} vms={data.vms} runs={data.externalBackupRuns} />
         <Routes>
@@ -237,7 +246,7 @@ function AuthenticatedApp() {
                 events={data.scheduledBackupEvents}
                 disks={data.disks}
                 vms={data.vms}
-                defaultDatastore={data.pbsStatus.datastore ?? ""}
+                defaultDatastore={mode === "direct" ? DIRECT_SOURCE : (data.pbsStatus.datastore ?? "")}
                 language={language}
                 t={t}
                 refreshKey={runsKey}
@@ -277,6 +286,14 @@ function AuthenticatedApp() {
         </CommandsProvider>
 
       <LaunchBackupDialog disk={launchDisk} onClose={() => setLaunchDisk(null)} onStart={startLaunch} language={language} t={t} />
+      <DirectDialogs
+        request={directDialog?.request ?? null}
+        disk={data.disks.find((disk) => disk.id === directDialog?.diskId)}
+        onClose={() => setDirectDialog(null)}
+        onChanged={refresh}
+        language={language}
+        t={t}
+      />
       <ConfirmModal
         cancelLabel={confirmState?.cancelLabel ?? t.cancel}
         confirmLabel={confirmState?.confirmLabel ?? t.confirm}
@@ -289,7 +306,7 @@ function AuthenticatedApp() {
         tone={confirmState?.tone ?? "warning"}
       />
       </AppShellV2>
-    </>
+    </BackupModeProvider>
   );
 }
 

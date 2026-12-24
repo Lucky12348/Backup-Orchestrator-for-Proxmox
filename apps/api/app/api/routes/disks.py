@@ -3,7 +3,7 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel
 from sqlalchemy import select
 
-from app.api.dependencies import DbSession, EngineAvailable
+from app.api.dependencies import DbSession, PbsOnly
 from app.models import ExternalDisk
 from app.schemas import (
     DiskHandoffRequest,
@@ -52,7 +52,7 @@ def rescan_disks_route(db: DbSession) -> dict[str, str]:
     return {"status": "ok"}
 
 
-@router.post("/{disk_id}/reactivate", response_model=ExternalDiskRead, dependencies=[EngineAvailable])
+@router.post("/{disk_id}/reactivate", response_model=ExternalDiskRead)
 def reactivate_disk_route(disk_id: int, db: DbSession) -> ExternalDisk:
     """B49: an ejected disk brought back without unplugging it (the host agent
     re-enumerates its USB device). 409 `reactivate_*` codes otherwise."""
@@ -119,7 +119,7 @@ def cleanup_preparation_runs(db: DbSession, keep_last: int = 10) -> dict[str, in
     return {"deleted": deleted, "keep_last": keep_last}
 
 
-@router.post("/{disk_id}/handoff-to-pbs", response_model=DiskHandoffStatusRead, dependencies=[EngineAvailable])
+@router.post("/{disk_id}/handoff-to-pbs", response_model=DiskHandoffStatusRead, dependencies=[PbsOnly])
 def handoff_disk_to_pbs_route(
     disk_id: int,
     payload: DiskHandoffRequest,
@@ -132,7 +132,7 @@ def handoff_disk_to_pbs_route(
     return DiskHandoffStatusRead.model_validate(result)
 
 
-@router.delete("/{disk_id}/handoff-to-pbs", response_model=DiskHandoffStatusRead, dependencies=[EngineAvailable])
+@router.delete("/{disk_id}/handoff-to-pbs", response_model=DiskHandoffStatusRead, dependencies=[PbsOnly])
 def detach_disk_from_pbs_route(disk_id: int, db: DbSession) -> DiskHandoffStatusRead:
     disk = db.get(ExternalDisk, disk_id)
     if disk is None:
@@ -147,7 +147,7 @@ def eject_disk_route(disk_id: int, db: DbSession) -> ExternalDiskRead:
     return ExternalDiskRead.model_validate(disk)
 
 
-@router.get("/{disk_id}/pbs-visibility", response_model=DiskHandoffStatusRead, dependencies=[EngineAvailable])
+@router.get("/{disk_id}/pbs-visibility", response_model=DiskHandoffStatusRead, dependencies=[PbsOnly])
 def get_pbs_visibility_route(disk_id: int, db: DbSession) -> DiskHandoffStatusRead:
     disk = db.get(ExternalDisk, disk_id)
     if disk is None:

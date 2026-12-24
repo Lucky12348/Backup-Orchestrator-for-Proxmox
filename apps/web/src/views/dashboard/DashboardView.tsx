@@ -1,4 +1,7 @@
 import { useState, type ReactNode } from "react";
+import { useBackupMode } from "../../backupMode";
+import { useDiskState } from "../disks/DirectPanel";
+import type { DiskUiStatus } from "../disks/diskModel";
 import { useNow } from "../../ui/useNow";
 import { CalendarDays, HardDrive, Loader2, Play } from "lucide-react";
 import { Link } from "react-router-dom";
@@ -132,7 +135,9 @@ export function DashboardView(props: DashboardViewProps) {
   const protection = protectionSummary(overview);
   const current = currentOrLastRun(runs);
   const lastSuccess = lastSuccessAt(runs);
-  const links = integrations({ pve: props.pveConnected, pbs: props.pbsConnected, agent: props.agentStatus.status === "connected" });
+  const mode = useBackupMode();
+  const stateOf = useDiskState(t);
+  const links = integrations({ pve: props.pveConnected, pbs: mode === "direct" ? undefined : props.pbsConnected, agent: props.agentStatus.status === "connected" });
   const rotation = nextRotation(props.events, disks, now);
   const todo = todoItems({
     disks,
@@ -145,6 +150,10 @@ export function DashboardView(props: DashboardViewProps) {
     alerts: props.alerts,
   });
   const [choosing, setChoosing] = useState(false);
+  const stateLabel = (id: number, status: DiskUiStatus) => {
+    const disk = disks.find((item) => item.id === id);
+    return disk ? stateOf(disk, status).label : t.disksV2.status[status];
+  };
   const rotationList = rotationDisks(disks, runs);
   const lastRuns = recentRuns(runs);
   const infrastructure = overview.infrastructure_ignored ?? 0;
@@ -170,10 +179,12 @@ export function DashboardView(props: DashboardViewProps) {
           <CalendarDays className="h-4 w-4" />
           {text.plan}
         </Link>
-        <Link to="/disks?tab=approved" className="flex items-center gap-2 rounded-lg bg-accent px-3.5 py-2 text-sm font-medium text-white no-underline hover:brightness-110">
-          <Play className="h-4 w-4" />
-          {text.startBackup}
-        </Link>
+        {mode === "pbs" ? (
+          <Link to="/disks?tab=approved" className="flex items-center gap-2 rounded-lg bg-accent px-3.5 py-2 text-sm font-medium text-white no-underline hover:brightness-110">
+            <Play className="h-4 w-4" />
+            {text.startBackup}
+          </Link>
+        ) : null}
       </div>
 
       <div className="flex flex-wrap items-stretch gap-5">
@@ -386,7 +397,7 @@ export function DashboardView(props: DashboardViewProps) {
                   >
                     {disk.status === "running"
                       ? fill(text.diskRunning, { pct: Math.floor(disk.percent ?? 0) })
-                      : t.disksV2.status[disk.status]}
+                      : stateLabel(disk.id, disk.status)}
                   </span>
                 </div>
                 <div className="flex min-w-0 flex-1 flex-col gap-1.5">

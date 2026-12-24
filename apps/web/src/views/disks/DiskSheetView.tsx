@@ -16,6 +16,7 @@ import {
   type DiskAlert,
   type DiskContents,
 } from "../../api";
+import { useBackupMode } from "../../backupMode";
 import { cn } from "../../components/ui/utils";
 import { CloseButton } from "../../ui/CloseButton";
 import { StatusDot, type DotTone } from "../../ui/StatusDot";
@@ -30,6 +31,7 @@ import { useErrorToast, useToast } from "../../ui/toast";
 import { formatBytes, usageParts } from "../../units";
 import { fill, formatDay, formatReadAt, formatTime, formatWhen } from "../format";
 import { ActionMenuButton } from "../../ui/ActionMenu";
+import { DirectPanel, useDiskState } from "./DirectPanel";
 import { useDiskMenu } from "./diskMenu";
 import { AlertBadges, CONFIG_ALERT_NOTE, DamagedVersions, DiskAvatar, PbsConfigNotice } from "./DiskBits";
 import { diskActions, diskRows, runKind, type DiskRow } from "./diskModel";
@@ -80,6 +82,8 @@ export function DiskSheetView({ disks, runs, alerts, events = [], language, t, o
   // "Rename / colour…": router state; old links: #identity) is consumed once
   // and removed from the history entry, so F5 never reopens it.
   const [editing, setEditing] = useState(false);
+  // Direct mode (Phase 8.3): no PBS datastore, so no contents, verification nor retention of one.
+  const direct = useBackupMode() === "direct";
   const location = useLocation();
   const navigate = useNavigate();
   useEffect(() => {
@@ -103,6 +107,8 @@ export function DiskSheetView({ disks, runs, alerts, events = [], language, t, o
       {/* Phase 5h.1: a compact header on the whole width, the identity edited in a side panel. */}
       <SheetHeader disk={disk} row={row} alerts={diskAlerts} runs={runs} events={events} language={language} t={t} onEdit={() => setEditing(true)} onChanged={onChanged} />
 
+      {direct ? <DirectPanel disk={disk} status={row.status} language={language} t={t} className={cn(card, "text-[13px] leading-[1.45] sm:[&>button]:self-start")} /> : null}
+
       {diskAlerts
         .filter((alert) => alert.code in CONFIG_ALERT_NOTE)
         .map((alert) => (
@@ -115,16 +121,16 @@ export function DiskSheetView({ disks, runs, alerts, events = [], language, t, o
           />
         ))}
 
-      <DamagedVersions disk={disk} t={t} onChanged={onChanged} />
+      {direct ? null : <DamagedVersions disk={disk} t={t} onChanged={onChanged} />}
 
-      {(disk.verify_recommended || disk.verify_required) && !disk.damaged_snapshots?.length ? (
+      {!direct && (disk.verify_recommended || disk.verify_required) && !disk.damaged_snapshots?.length ? (
         <VerifyBanner disk={disk} t={t} language={language} onChanged={onChanged} failed={diskAlerts.some((alert) => alert.code === "verify_failed")} />
       ) : null}
 
       {/* 2/3 – 1/3; one column on mobile. */}
       <div className="grid items-start gap-4 lg:grid-cols-3">
         <div className="flex min-w-0 flex-col gap-4 lg:col-span-2">
-          <ContentsCard disk={disk} t={t} language={language} />
+          {direct ? null : <ContentsCard disk={disk} t={t} language={language} />}
           <CapacityCard disk={disk} runs={runs} language={language} t={t} className={card} />
           <section className={card} aria-labelledby="history-title">
             <h2 id="history-title" className="m-0 text-sm font-semibold">{text.history}</h2>
@@ -133,7 +139,7 @@ export function DiskSheetView({ disks, runs, alerts, events = [], language, t, o
         </div>
         <div className="flex min-w-0 flex-col gap-4">
           <HealthCard disk={disk} t={t} language={language} />
-          <RetentionCard disk={disk} t={t} onChanged={onChanged} />
+          {direct ? null : <RetentionCard disk={disk} t={t} onChanged={onChanged} />}
           <ReminderCard t={t} />
         </div>
       </div>
@@ -172,7 +178,9 @@ function SheetHeader({
   const { toast } = useToast();
   const toastError = useErrorToast(t);
   const actions = useDiskMenu(disk, t, runs);
-  const panel = diskActions(disk, row.status);
+  const mode = useBackupMode();
+  const state = useDiskState(t)(disk, row.status);
+  const panel = diskActions(disk, row.status, mode);
   const usage = usageParts(disk.filesystem_used_gb, disk.filesystem_total_gb, language);
   const lastBackup = runs
     .filter((run) => run.disk_id === disk.id && run.status === "success" && runKind(run) === "backup")
@@ -215,7 +223,7 @@ function SheetHeader({
             <button type="button" onClick={onEdit} aria-label={text.edit} title={text.edit} className="flex h-8 w-8 items-center justify-center rounded-lg border-0 bg-transparent text-faint hover:bg-hover hover:text-fg" data-edit-identity>
               <Pencil className="h-4 w-4" />
             </button>
-            <StatusPill status={row.status} label={t.disksV2.status[row.status]} />
+            <StatusPill status={row.status} label={state.label} tone={state.tone} busy={state.busy} />
           </div>
           <span className="text-[13px] text-muted">
             {[text.kind[diskKind(disk.kind)], disk.model_name, disk.serial_number, disk.location_note].filter(Boolean).join(" · ")}
@@ -223,14 +231,18 @@ function SheetHeader({
           <AlertBadges alerts={alerts} t={t} />
         </div>
         <div className="flex flex-wrap items-center gap-2" data-sheet-actions>
-          <button type="button" className={primary} disabled={!ready} onClick={() => commands.backup(disk)}>
-            <Play className="h-4 w-4" />
-            {t.menu.disk.backup}
-          </button>
-          <button type="button" className={secondary} disabled={!verifiable} onClick={() => void verify()}>
-            <ShieldCheck className="h-4 w-4" />
-            {t.menu.disk.verify}
-          </button>
+          {mode === "pbs" ? (
+            <>
+              <button type="button" className={primary} disabled={!ready} onClick={() => commands.backup(disk)}>
+                <Play className="h-4 w-4" />
+                {t.menu.disk.backup}
+              </button>
+              <button type="button" className={secondary} disabled={!verifiable} onClick={() => void verify()}>
+                <ShieldCheck className="h-4 w-4" />
+                {t.menu.disk.verify}
+              </button>
+            </>
+          ) : null}
           {panel.includes("reactivate") ? (
             <button type="button" className={secondary} onClick={() => void reactivate()}>
               <RefreshCw className="h-4 w-4" />
@@ -240,8 +252,8 @@ function SheetHeader({
             <button
               type="button"
               className={secondary}
-              disabled={row.status === "running"}
-              title={row.status === "running" ? t.menu.disk.ejectRunningHint : undefined}
+              disabled={state.busy}
+              title={state.busy ? (mode === "direct" ? t.direct.summary.busy : t.menu.disk.ejectRunningHint) : undefined}
               onClick={() => commands.eject(disk)}
             >
               <Unplug className="h-4 w-4" />

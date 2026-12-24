@@ -5,8 +5,10 @@ from datetime import datetime, timezone
 from typing import Any
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Request, Response, status
+from fastapi.exception_handlers import request_validation_exception_handler
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, SecretStr
 
 from agent.main import (
     AgentSettings,
@@ -103,6 +105,12 @@ ROUTE_ROLES: dict[str, frozenset[str]] = {
     # Self-update pushed by the app (agent/self_update.py).
     # B49: ejected disk brought back without unplugging it (USB re-enumeration).
     "/disk/reactivate": _HOST,
+    # Mode "direct": the backup disk stays on the Proxmox host (agent/direct_disk.py).
+    "/direct-disk/state": _HOST,
+    "/direct-disk/prepare": _HOST,
+    "/direct-disk/mount": _HOST,
+    "/direct-disk/unmount": _HOST,
+    "/direct-disk/recovery-key": _HOST,
     "/self-update": _BOTH,
     "/self-update/status": _BOTH,
 }
@@ -594,6 +602,131 @@ def self_update_status(_: None = Depends(require_agent_token), settings: AgentSe
     from agent.self_update import read_state
 
     return {"ok": True, "build_id": agent_build_id(settings), "update": read_state()}
+
+
+# --- Mode "direct": the backup disk stays on the Proxmox host -----------------------
+
+UUID_PATTERN = r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+
+
+class DirectVolume(BaseModel):
+    partuuid: str = Field(pattern=UUID_PATTERN)
+    fs_uuid: str = Field(pattern=UUID_PATTERN)
+    luks_uuid: str | None = Field(default=None, pattern=UUID_PATTERN)
+
+
+class DirectStateRequest(BaseModel):
+    serial: str = Field(min_length=1, max_length=255)
+    volume: DirectVolume | None = None
+    describe: bool = False
+
+
+class DirectMountRequest(BaseModel):
+    serial: str = Field(min_length=1, max_length=255)
+    volume: DirectVolume
+    key: SecretStr | None = Field(default=None, min_length=32, max_length=128)
+
+
+class DirectPrepareRequest(DirectMountRequest):
+    recovery_key: SecretStr | None = Field(default=None, min_length=32, max_length=128)
+    # `content_id` of what the operator agreed to erase (GET it from the state).
+    erase: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
+
+
+class DirectUnmountRequest(BaseModel):
+    serial: str = Field(min_length=1, max_length=255)
+    spin_down: bool = False
+
+
+class DirectRecoveryKeyRequest(BaseModel):
+    serial: str = Field(min_length=1, max_length=255)
+    volume: DirectVolume
+    key: SecretStr = Field(min_length=32, max_length=128)
+    recovery_key: SecretStr = Field(min_length=32, max_length=128)
+
+
+@app.exception_handler(RequestValidationError)
+async def validation_error(request: Request, exc: RequestValidationError) -> Response:
+    if not request.url.path.startswith("/direct-disk/"):
+        return await request_validation_exception_handler(request, exc)
+    # The default answer repeats the rejected body, which may hold a disk key.
+    fields = [{"loc": list(error["loc"]), "type": error["type"]} for error in exc.errors()]
+    return JSONResponse(status_code=422, content={"ok": False, "error_code": "invalid_request", "message": "Invalid request.", "detail": fields})
+
+
+def _volume(value: DirectVolume | None):
+    from agent.direct_disk import Volume
+
+    return Volume(value.partuuid, value.fs_uuid, value.luks_uuid) if value else None
+
+
+def _secret(value: SecretStr | None) -> str | None:
+    return value.get_secret_value() if value else None
+
+
+def _run_direct(name: str, action) -> Response:
+    """409 + a stable code for a refusal; an unexpected error only gives its
+    type, since nobody checked that its text is safe to show."""
+    from agent.direct_disk import DirectDiskError
+
+    try:
+        return JSONResponse(content=action())
+    except DirectDiskError as exc:
+        logger.warning("Agent HTTP command %s refused (%s): %s", name, exc.error_code, exc)
+        content = {"ok": False, "error_code": exc.error_code, "message": str(exc), "params": exc.params}
+        return JSONResponse(status_code=409, content=content)
+    except Exception as exc:  # noqa: BLE001
+        logger.error("Agent HTTP command %s failed (%s)", name, type(exc).__name__)
+        content = {"ok": False, "error_code": "unexpected", "message": f"Unexpected error ({type(exc).__name__}).", "params": {}}
+        return JSONResponse(status_code=500, content=content)
+
+
+def _direct():
+    from agent.direct_disk import disks
+
+    return disks
+
+
+@app.post("/direct-disk/state", response_model=None)
+def direct_disk_state(payload: DirectStateRequest, _: None = Depends(require_agent_token)) -> Response:
+    return _run_direct("direct-disk-state", lambda: _direct().state(payload.serial, _volume(payload.volume), describe=payload.describe))
+
+
+@app.post("/direct-disk/prepare", response_model=None)
+def direct_disk_prepare(payload: DirectPrepareRequest, _: None = Depends(require_agent_token)) -> Response:
+    return _run_direct(
+        "direct-disk-prepare",
+        lambda: _direct().prepare(
+            payload.serial,
+            _volume(payload.volume),
+            key=_secret(payload.key),
+            recovery_key=_secret(payload.recovery_key),
+            erase=payload.erase,
+        ),
+    )
+
+
+@app.post("/direct-disk/mount", response_model=None)
+def direct_disk_mount(payload: DirectMountRequest, _: None = Depends(require_agent_token)) -> Response:
+    return _run_direct("direct-disk-mount", lambda: _direct().mount(payload.serial, _volume(payload.volume), key=_secret(payload.key)))
+
+
+@app.post("/direct-disk/unmount", response_model=None)
+def direct_disk_unmount(payload: DirectUnmountRequest, _: None = Depends(require_agent_token)) -> Response:
+    return _run_direct("direct-disk-unmount", lambda: _direct().unmount(payload.serial, spin_down=payload.spin_down))
+
+
+@app.post("/direct-disk/recovery-key", response_model=None)
+def direct_disk_recovery_key(payload: DirectRecoveryKeyRequest, _: None = Depends(require_agent_token)) -> Response:
+    return _run_direct(
+        "direct-disk-recovery-key",
+        lambda: _direct().replace_recovery_key(
+            payload.serial,
+            _volume(payload.volume),
+            key=payload.key.get_secret_value(),
+            recovery_key=payload.recovery_key.get_secret_value(),
+        ),
+    )
 
 
 def _run_endpoint(command_name: str, action) -> Response:
