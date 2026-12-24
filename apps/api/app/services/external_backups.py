@@ -12,11 +12,12 @@ from sqlalchemy.orm import Session
 from app.core.config import get_settings
 from app.db.session import SessionLocal
 from app.models import BackupRunStatus, ExternalBackupMode, ExternalBackupRun, ExternalDisk
-from app.services.disk_handoff import handoff_disk_to_pbs
-from app.services.external_backup_agent import AgentCommandError, AgentCompatibilityError
+from app.services.disk_handoff import handoff_disk_to_pbs  # noqa: F401 — looked up here by engines/pbs.py
+from app.services.engines import BackupEngine, BackupModeNotAvailable, RunContext, VerifyFailed, get_engine
+from app.services.external_backup_agent import AgentCommandError
 from app.services.external_backup_agent import get_external_backup_agent_bridge
-from app.services.external_backup_execution import build_export_target_path, get_external_backup_execution_service
-from app.services import post_sync
+from app.services.external_backup_execution import build_export_target_path
+from app.services.external_backup_execution import get_external_backup_execution_service  # noqa: F401 — same
 from app.services import notifications, run_control
 from app.services.run_log import is_progress_line
 from app.services.pbs_progress import parse_pbs_progress_line, summarize_pbs_failure
@@ -30,6 +31,7 @@ class ExternalBackupPlan:
     target_path: str
     mode: ExternalBackupMode
     preserves_existing_data: bool
+    source: str = ""  # datastore copied, set by the engine
 
 
 def _expected_pbs_mount_path(serial_number: str) -> PurePosixPath:
@@ -223,6 +225,7 @@ def run_external_backup(
     repair: bool = False,
     confirm_lost: bool = False,
 ) -> ExternalBackupRun:
+    engine = get_engine()  # refused first when the backup mode is not available
     if not confirmation:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -238,19 +241,10 @@ def run_external_backup(
         from app.services.backup_readiness import local_disk_reasons
 
         reasons = local_disk_reasons(db, disk, smart_override=smart_override)
-        estimate = None
-        if verify_only or repair:
-            reasons.extend(_verify_only_reasons(disk))
-        if repair:
-            reasons.extend(_repair_reasons(disk, confirm_lost))
-        else:
-            # Phase 5f: estimated copy vs free space (PBS API; unknown = no refusal).
-            from app.services.capacity import check_space, space_reason
-
-            estimate = check_space(db, disk, group_filter=group_filter, datastore=datastore_name)
-            if reason := space_reason(estimate):
-                reasons.append(reason)
-        reasons.extend(_token_privilege_reasons(db))
+        engine_reasons, estimate = engine.start_checks(
+            db, disk, source=datastore_name, group_filter=group_filter, verify_only=verify_only, repair=repair, confirm_lost=confirm_lost
+        )
+        reasons.extend(engine_reasons)
         if reasons:
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
@@ -262,8 +256,7 @@ def run_external_backup(
 
         require_present(db, disk)
 
-        plan = build_external_backup_plan(disk)
-        settings = get_settings()
+        plan = engine.plan(disk, datastore_name)
         now = datetime.utcnow()
         run = ExternalBackupRun(
             disk_id=disk.id,
@@ -271,7 +264,7 @@ def run_external_backup(
             started_at=now,
             finished_at=None,
             target_path=plan.target_path,
-            datastore_name=datastore_name or settings.pbs_datastore,
+            datastore_name=plan.source,
             message=None,
             stdout_log=None,
             stderr_log=None,
@@ -330,37 +323,6 @@ def run_external_backup(
     return run
 
 
-def _token_privilege_reasons(db: Session) -> list[dict[str, object]]:
-    """PBS_MODE=api: the PBO token must hold every privilege of the disk path
-    (services/pbs_permissions.py); unknown = no refusal."""
-    from app.services.settings_service import effective_settings
-
-    settings = effective_settings(db)
-    if settings.pbs_mode != "api" or not settings.pbs_api_url or not settings.pbs_token_id:
-        return []
-    from app.services import pbs_permissions
-    from app.services.pbs_client import PBSClient
-
-    found = pbs_permissions.check(settings, PBSClient(settings))
-    return [found] if found else []
-
-
-def _repair_reasons(disk: ExternalDisk, confirm_lost: bool) -> list[dict[str, object]]:
-    damaged = disk.damaged_snapshots or []
-    if not damaged:
-        return [{"code": "repair_nothing", "message": "No damaged version is recorded on this disk."}]
-    lost = [item for item in damaged if item.get("in_source") is False]
-    if lost and not confirm_lost:
-        return [
-            {
-                "code": "repair_confirm_lost",
-                "message": "Some damaged versions no longer exist in the source: they only exist, damaged, on this disk. Confirm their deletion.",
-                "lost": [f"{item['group']} {item['time']}" for item in lost],
-            }
-        ]
-    return []
-
-
 def _verify_only_reasons(disk: ExternalDisk) -> list[dict[str, str]]:
     if get_settings().pbs_mode != "api":
         return [{"code": "verify_api_mode_only", "message": "A verify-only run needs PBS_MODE=api."}]
@@ -398,7 +360,14 @@ def _execute_external_backup_run(run_id: int) -> None:
             notifications.run_finished(run, None)
             return
 
-        execution_service = get_external_backup_execution_service()
+        try:
+            engine = get_engine()
+        except BackupModeNotAvailable as exc:
+            append_external_backup_run_log(db, run_id, step="failure", message=exc.message, stream="stderr")
+            _finish_run(db, run, BackupRunStatus.FAILED, exc.message, return_code=None)
+            notifications.run_finished(run, disk)
+            return
+        ctx = engine.open_run(db, run, disk, lambda **kwargs: append_external_backup_run_log(db, run.id, **kwargs))
 
         run.status = BackupRunStatus.RUNNING
         run.current_step = "starting"
@@ -409,162 +378,55 @@ def _execute_external_backup_run(run_id: int) -> None:
         starting = "Starting the repair." if run.repair else "Starting the verification." if run.verify_only else "Starting external backup execution."
         append_external_backup_run_log(db, run.id, step="starting", message=starting)
 
-        prepare_result = None
-        export_result = None
         try:
             check_interrupted(db, run)
-            append_external_backup_run_log(
-                db,
-                run.id,
-                step="handoff_disk",
-                message="Handing off USB disk to PBS VM.",
-            )
-            handoff_status = handoff_disk_to_pbs(
-                db,
-                disk,
-                confirmation=True,
-                progress=lambda step, message, line=None: append_external_backup_run_log(
-                    db,
-                    run.id,
-                    step=step,
-                    message=message,
-                    line=line,
-                ),
-            )
-            append_external_backup_run_log(
-                db,
-                run.id,
-                step="handoff_disk",
-                message=handoff_status.message,
-            )
-
-            def log(**kwargs) -> None:
-                append_external_backup_run_log(db, run.id, **kwargs)
-
+            engine.make_available(ctx)
             check_interrupted(db, run)
 
             if run.repair:
-                from app.services.repair_run import execute_repair
-
-                run.message = execute_repair(db, run, disk, handoff_status.message, log)
-                run.current_step = "success"
-                run.progress_message = run.message
-                run.last_log_at = datetime.utcnow()
-                backup_message = run.message
+                run.message = engine.repair(ctx)
             elif run.verify_only:
-                run.message = _execute_verify_only(db, run, disk, handoff_status.message, log)
-                run.current_step = "success"
-                run.progress_message = run.message
-                run.last_log_at = datetime.utcnow()
-                backup_message = run.message
+                run.message = engine.verify_disk(ctx)
             else:
-                if run.group_filter and get_settings().pbs_mode != "api":
-                    append_external_backup_run_log(
-                        db, run.id, step="run_export",
-                        message="VM selection needs PBS_MODE=api: the whole datastore is copied.",
-                    )
-                def verify_first(store: str) -> None:
-                    # B46: the disk was pulled out before its datastore was
-                    # unmounted: check everything before copying onto it.
-                    db.refresh(disk)
-                    if not disk.verify_required:
-                        return
-                    log(step="verify", message="Verification required first: the disk was pulled out before its datastore was unmounted.")
-                    bridge = _post_sync_bridge(execution_service)
-                    post_sync.verify(bridge, run, store, log, copied=None, verify_all=True, db=db, disk=disk)
-                    _verification_passed(db, disk)
-
-                execution_result = execution_service.execute(
-                    before_export=verify_first,
-                    **({"group_filter": run.group_filter} if run.group_filter else {}),
-                    disk=disk,
-                    datastore_name=run.datastore_name,
-                    mode=run.mode,
-                    run_id=run.id,
-                    progress=lambda step, message, line=None: append_external_backup_run_log(
-                        db,
-                        run.id,
-                        step=step,
-                        message=message,
-                        line=line,
-                    ),
-                )
-                prepare_result = execution_result.prepare
-                export_result = execution_result.export
-                run.target_path = execution_result.target_path
-                run.pbs_sync_job_id = getattr(execution_result, "pbs_sync_job_id", None) or run.pbs_sync_job_id
-                run.pbs_remote_id = getattr(execution_result, "pbs_remote_id", None) or run.pbs_remote_id
-                run.pbs_task_upid = getattr(execution_result, "pbs_task_upid", None) or run.pbs_task_upid
-                if execution_result.target_datastore_name:
-                    disk.pbs_datastore_name = execution_result.target_datastore_name
-                    disk.pbs_mount_path = execution_result.target_path
-                    disk.pbs_filesystem_type = "ext4"
-                    disk.prepared_as_pbs_datastore = True
-                    db.add(disk)
-                    db.commit()
-                    db.refresh(disk)
-                    from app.services.disks import refresh_disk_filesystem_usage_from_pbs
-                    refresh_disk_filesystem_usage_from_pbs(db, disk)
-
+                engine.prepare_and_copy(ctx)
                 # B24: the run stays RUNNING until the optional eject (step 6) is
                 # done, so the backup and its eject are one run and one modal.
-                run.message = f"{handoff_status.message} {export_result.message}".strip()
+                run.message = f"{ctx.available_message} {ctx.export.message}".strip()
                 # The handoff message is already in the journal; the preparation
                 # details (target paths...) become timestamped lines, the PBS task
                 # lines were streamed live (B22: no raw block merged at the end).
-                _journal_block(db, run, "prepare_datastore", prepare_result.stdout_log)
-                _journal_block(db, run, "sync_job", export_result.stdout_log)
-                run.stderr_log = _merge_logs(run.stderr_log, prepare_result.stderr_log, export_result.stderr_log)
-                run.command_summary = _merge_logs(prepare_result.command_summary, export_result.command_summary)
-                run.execution_cwd = _merge_logs(prepare_result.execution_cwd, export_result.execution_cwd)
-                run.return_code = export_result.return_code
-                _apply_progress_text(run, export_result.stdout_log)
+                _journal_block(db, run, "prepare_datastore", ctx.prepare.stdout_log)
+                _journal_block(db, run, "sync_job", ctx.export.stdout_log)
+                run.stderr_log = _merge_logs(run.stderr_log, ctx.prepare.stderr_log, ctx.export.stderr_log)
+                run.command_summary = _merge_logs(ctx.prepare.command_summary, ctx.export.command_summary)
+                run.execution_cwd = _merge_logs(ctx.prepare.execution_cwd, ctx.export.execution_cwd)
+                run.return_code = ctx.export.return_code
+                _apply_progress_text(run, ctx.export.stdout_log)
                 # Phase 5f: Cleanup (retention + GC), contents, Verification.
-                store = execution_result.target_datastore_name
                 check_interrupted(db, run)
-                if store:
-                    bridge = _post_sync_bridge(execution_service)
-                    post_sync.cleanup(bridge, run, disk, store, log)
+                if ctx.store:
+                    engine.cleanup(ctx)
                     check_interrupted(db, run)
-                    after = post_sync.refresh_contents(db, bridge, run, disk, store, log)
+                    engine.refresh_contents(ctx)
                     check_interrupted(db, run)
                     if run.verify_after_backup:
-                        copied, verify_all = post_sync.copied_keys(execution_result.pre_sync_snapshots, after)
-                        post_sync.verify(bridge, run, store, log, copied=copied, verify_all=verify_all, db=db, disk=disk)
+                        engine.verify_copied(ctx)
                 elif run.verify_after_backup:
-                    log(step="verify", message="Verification skipped: no new version was copied.")
-                run.current_step = "success"
-                run.progress_message = run.message
-                run.last_log_at = datetime.utcnow()
-                backup_message = run.message
+                    ctx.log(step="verify", message="Verification skipped: no new version was copied.")
+            run.current_step = "success"
+            run.progress_message = run.message
+            run.last_log_at = datetime.utcnow()
+            backup_message = run.message
             check_interrupted(db, run)
             append_external_backup_run_log(db, run.id, step="success", message=run.message)
 
-            if (run.verify_only or run.repair) and not run.auto_eject_after_success:
-                # B45: a verification ends by releasing the disk (unmount +
-                # detach, no spin-down): it is connected again, ready to use.
-                from app.services import disk_eject
-
-                disk_eject.release_disk_within_run(db, disk, run)
+            if run.auto_eject_after_success or run.verify_only or run.repair:
+                if run.auto_eject_after_success:
+                    engine.eject_within_run(ctx)
+                else:
+                    engine.release(ctx)
                 db.refresh(run)
                 db.refresh(disk)
-            elif run.auto_eject_after_success:
-                from app.services import disk_eject
-
-                if disk_eject.is_disk_auto_eject_eligible(disk):
-                    disk_eject.eject_disk_within_run(db, disk, run)
-                    db.refresh(run)
-                    db.refresh(disk)
-                else:
-                    append_external_backup_run_log(
-                        db,
-                        run.id,
-                        step="success",
-                        message=(
-                            "Automatic eject was requested, but this disk mode does not support it yet "
-                            "(only dedicated PBS datastore disks can be auto-ejected today)."
-                        ),
-                    )
             run.status = BackupRunStatus.SUCCESS
             run.finished_at = datetime.utcnow()
             run.message = backup_message
@@ -575,27 +437,27 @@ def _execute_external_backup_run(run_id: int) -> None:
             run.message = str(exc)
             run.stdout_log = _merge_logs(
                 run.stdout_log,
-                prepare_result.stdout_log if prepare_result else None,
+                ctx.prepare.stdout_log if ctx.prepare else None,
                 exc.stdout_log,
             )
             run.stderr_log = _merge_logs(
                 run.stderr_log,
-                prepare_result.stderr_log if prepare_result else None,
+                ctx.prepare.stderr_log if ctx.prepare else None,
                 exc.stderr_log,
                 str(exc),
             )
             run.command_summary = _merge_logs(
-                prepare_result.command_summary if prepare_result else None,
+                ctx.prepare.command_summary if ctx.prepare else None,
                 exc.command_summary,
             )
             run.execution_cwd = _merge_logs(
-                prepare_result.execution_cwd if prepare_result else None,
+                ctx.prepare.execution_cwd if ctx.prepare else None,
                 exc.execution_cwd,
             )
             run.return_code = exc.return_code
             _apply_progress_text(run, exc.stdout_log)
             _apply_progress_text(run, exc.stderr_log)
-            summary = summarize_pbs_failure(str(exc), run.failed_groups)
+            summary = engine.failure_summary(run, str(exc))
             if summary:
                 run.message = summary
                 run.progress_message = summary
@@ -629,7 +491,7 @@ def _execute_external_backup_run(run_id: int) -> None:
             pass  # status, step and message were set when the removal was detected
         except run_control.RunCancelled:
             pass  # finished below (_finish_cancelled), once no PBS task runs any more
-        except post_sync.VerifyFailed as exc:
+        except VerifyFailed as exc:
             run.status = BackupRunStatus.FAILED
             run.finished_at = datetime.utcnow()
             run.message = str(exc)
@@ -643,27 +505,27 @@ def _execute_external_backup_run(run_id: int) -> None:
             run.message = str(exc)
             run.stdout_log = _merge_logs(
                 run.stdout_log,
-                prepare_result.stdout_log if prepare_result else None,
-                export_result.stdout_log if export_result else None,
+                ctx.prepare.stdout_log if ctx.prepare else None,
+                ctx.export.stdout_log if ctx.export else None,
             )
             run.stderr_log = _merge_logs(
                 run.stderr_log,
-                prepare_result.stderr_log if prepare_result else None,
-                export_result.stderr_log if export_result else None,
+                ctx.prepare.stderr_log if ctx.prepare else None,
+                ctx.export.stderr_log if ctx.export else None,
                 str(exc),
             )
             run.command_summary = _merge_logs(
-                prepare_result.command_summary if prepare_result else None,
-                export_result.command_summary if export_result else None,
+                ctx.prepare.command_summary if ctx.prepare else None,
+                ctx.export.command_summary if ctx.export else None,
             )
             run.execution_cwd = _merge_logs(
-                prepare_result.execution_cwd if prepare_result else None,
-                export_result.execution_cwd if export_result else None,
+                ctx.prepare.execution_cwd if ctx.prepare else None,
+                ctx.export.execution_cwd if ctx.export else None,
             )
-            run.return_code = export_result.return_code if export_result else prepare_result.return_code if prepare_result else None
-            _apply_progress_text(run, export_result.stdout_log if export_result else None)
-            _apply_progress_text(run, export_result.stderr_log if export_result else None)
-            summary = summarize_pbs_failure(str(exc), run.failed_groups)
+            run.return_code = ctx.export.return_code if ctx.export else ctx.prepare.return_code if ctx.prepare else None
+            _apply_progress_text(run, ctx.export.stdout_log if ctx.export else None)
+            _apply_progress_text(run, ctx.export.stderr_log if ctx.export else None)
+            summary = engine.failure_summary(run, str(exc))
             if summary:
                 run.message = summary
                 run.progress_message = summary
@@ -687,8 +549,8 @@ def _execute_external_backup_run(run_id: int) -> None:
             db.refresh(run, attribute_names=["stdout_log", "stderr_log"])  # the journal as written, not a stale merge
             _apply_interruption(run)
         elif run_control.is_requested(run.id) and run.status != BackupRunStatus.SUCCESS:
-            _finish_cancelled(db, run, disk)
-        _close_released_mappings(db, disk)
+            _finish_cancelled(engine, ctx)
+        engine.end_run(ctx)
         db.add(run)
         db.commit()
         notifications.run_finished(run, disk)
@@ -702,30 +564,15 @@ INTERRUPTION_MESSAGES = {
 
 
 CANCELLED_MESSAGE = "Cancelled by the operator."
-# Steps from which the run may have written versions on the disk.
-_WRITING_STEPS = frozenset({"sync_job", "run_export", "cleanup", "prune", "gc", "contents", "verify", "repair"})
 
 
-def _finish_cancelled(db: Session, run: ExternalBackupRun, disk: ExternalDisk) -> None:
-    """B56: the operator cancelled the run. Its PBS task is already stopped
-    (wait_for_task); release the disk (unmount on PBS, USB removed from the
-    VM) so it is back on the host, then end the run as cancelled. A clean
-    unmount leaves a consistent datastore (sync-level=file; finished versions
-    are kept, PBS drops the one it was copying): no verification is required.
-    Only a failed release after something was written recommends one."""
-    from app.services import disk_eject
-
+def _finish_cancelled(engine: BackupEngine, ctx: RunContext) -> None:
+    """B56: the operator cancelled the run and its task is already stopped. The
+    engine gives the disk back, then the run ends as cancelled."""
+    db, run = ctx.db, ctx.run
     db.refresh(run)
-    db.refresh(disk)
-    wrote = bool(run.pbs_task_upid) or (run.current_step or "") in _WRITING_STEPS
-    released = True
-    if disk.pbs_handoff_slot:
-        released = disk_eject.release_disk_within_run(db, disk, run, datastore_may_be_missing=True)
-        db.refresh(run)
-        db.refresh(disk)
-    if not released and wrote:
-        disk.verify_recommended = True
-        db.add(disk)
+    db.refresh(ctx.disk)
+    engine.release_cancelled(ctx)
     run.status = BackupRunStatus.FAILED
     run.current_step = run_control.CANCELLED_STEP
     run.message = CANCELLED_MESSAGE
@@ -745,63 +592,6 @@ def _apply_interruption(run: ExternalBackupRun) -> None:
     run.message = message
     run.progress_message = message
     run.finished_at = run.finished_at or datetime.utcnow()
-
-
-def _close_released_mappings(db: Session, disk: ExternalDisk) -> None:
-    """End of every run (B43): a disk no longer handed to PBS has no open USB mapping."""
-    if disk.pbs_handoff_slot:
-        return
-    from app.models import PbsUsbMapping
-
-    for row in db.scalars(select(PbsUsbMapping).where(PbsUsbMapping.disk_id == disk.id, PbsUsbMapping.released_at.is_(None))):
-        row.released_at = datetime.utcnow()
-        row.release_reason = "run_end"
-
-
-def _post_sync_bridge(execution_service):
-    bridge = getattr(execution_service, "_bridge", None)
-    return bridge if hasattr(bridge, "pbs_command") else get_external_backup_agent_bridge()
-
-
-def _execute_verify_only(db: Session, run: ExternalBackupRun, disk: ExternalDisk, handoff_message: str, log) -> str:
-    """Hand-off done: reuse the disk's datastore (never format), verify every
-    snapshot, refresh the contents, clear "verification recommended"."""
-    from app.services.external_backup_execution import build_dedicated_datastore_name
-
-    log(step="starting", message="Verify-only run: the disk's datastore is checked, nothing is copied.")
-    bridge = get_external_backup_agent_bridge()
-    store = disk.pbs_datastore_name or build_dedicated_datastore_name(disk.serial_number)
-    inspect = bridge.inspect_disk_on_pbs(disk)
-    if not inspect.ok:
-        raise RuntimeError(inspect.message)
-    log(step="prepare_dedicated_datastore", message="Preparing or reusing dedicated PBS datastore.")
-    prepared = bridge.prepare_dedicated_pbs_datastore(disk, store, run_id=run.id, reuse_only=True)
-    if not prepared.ok:
-        raise RuntimeError(prepared.message)
-    store = str((prepared.payload or {}).get("datastore_name") or store)
-    try:
-        post_sync.verify(bridge, run, store, log, copied=None, verify_all=True, db=db, disk=disk)
-    except post_sync.VerifyFailed:
-        # B47: the Release step runs even after a failed verification.
-        if not run.auto_eject_after_success:
-            from app.services import disk_eject
-
-            disk_eject.release_disk_within_run(db, disk, run)
-        raise
-    post_sync.refresh_contents(db, bridge, run, disk, store, log)
-    _verification_passed(db, disk)
-    return f"Verification completed on `{store}`."
-
-
-def _verification_passed(db: Session, disk: ExternalDisk) -> None:
-    """A full verification succeeded: nothing required, nothing damaged."""
-    from app.services import disk_guards
-
-    disk_guards.clear_verify_recommended(disk)
-    disk.verify_required = None
-    disk.damaged_snapshots = None
-    db.add(disk)
-    db.commit()
 
 
 def append_external_backup_run_log(
@@ -890,28 +680,7 @@ def assert_no_active_external_backup(db: Session) -> None:
             },
         )
 
-    bridge = get_external_backup_agent_bridge()
-    if hasattr(bridge, "assert_external_backup_capabilities"):
-        try:
-            bridge.assert_external_backup_capabilities()
-        except AgentCompatibilityError as exc:
-            raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)) from exc
-    try:
-        result = bridge.inspect_external_export_objects()
-    except AgentCommandError as exc:
-        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc)) from exc
-
-    payload = result.payload or {}
-    active = bool(payload.get("active"))
-    active_run_id = payload.get("active_run_id")
-    if active:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail={
-                "message": "Un backup externe est deja en cours",
-                "active_run_id": active_run_id if isinstance(active_run_id, int) else None,
-            },
-        )
+    get_engine().assert_idle()
 
 
 def _finish_run(

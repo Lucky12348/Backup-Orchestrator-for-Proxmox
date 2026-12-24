@@ -19,6 +19,7 @@ import httpx
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.core.config import get_settings
 from app.models import RegisteredAgent
 
 REPOSITORY = "Lucky12348/Backup-Orchestrator-for-Proxmox"
@@ -97,6 +98,7 @@ def about(db: Session, *, refresh: bool = False) -> dict[str, Any]:
     ]
     return {
         "version": version,
+        "backup_mode": get_settings().backup_mode,
         "latest": latest,
         "update_available": update_available(version, latest["version"] if latest else None),
         "agent_build": shipped,

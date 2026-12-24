@@ -306,9 +306,9 @@ def ingest_agent_disk_report(db: Session, payload: AgentDiskReportCreate) -> lis
 
     for disk in pulled_disks:
         try:
-            from app.services.passthrough_watch import handle_pulled
+            from app.services.engines import get_engine
 
-            handle_pulled(db, disk, reason="mounted_on_pbs")
+            get_engine().disk_pulled(db, disk)
         except Exception:
             logger.exception("Could not handle disk %s pulled out while handed to PBS", disk.id)
 

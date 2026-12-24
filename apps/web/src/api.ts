@@ -927,6 +927,8 @@ export function previewRetention(policy: { mode: string; days: number; keep_per_
 
 export interface AboutInfo {
   version: string;
+  /** Decided at installation, read only (not PBS_MODE). */
+  backup_mode: "pbs" | "direct";
   latest: { version: string; url: string; published_at: string | null } | null;
   update_available: boolean | null;
   agent_build: { version: string; build_id: string } | null;

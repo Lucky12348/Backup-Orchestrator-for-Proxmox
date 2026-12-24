@@ -3,7 +3,7 @@ import secrets
 from fastapi import APIRouter, BackgroundTasks, Header, HTTPException, status
 from sqlalchemy import select
 
-from app.api.dependencies import DbSession
+from app.api.dependencies import DbSession, EngineAvailable
 from app.auth import CurrentUser
 from app.core.config import get_settings
 from app.models import BackupRunStatus, ExternalDisk
@@ -14,6 +14,7 @@ from app.schemas import (
     ExternalBackupRunSummaryRead,
 )
 from app.services.agent_registry import authenticate_callback, has_active_agent
+from app.services.engines import get_engine
 from app.services.external_backups import (
     append_external_backup_run_log,
     cleanup_external_backup_runs,
@@ -32,7 +33,7 @@ router = APIRouter(prefix="/external-backups", tags=["external-backups"])
 public_callback_router = APIRouter(prefix="/external-backups", tags=["external-backups"])
 
 
-@router.get("/preview/{disk_id}")
+@router.get("/preview/{disk_id}", dependencies=[EngineAvailable])
 def get_preview(disk_id: int, db: DbSession) -> dict[str, str | bool | int | None]:
     return get_external_backup_preview(db, disk_id)
 
@@ -60,12 +61,11 @@ def start_run(
 def get_readiness(disk_id: int, db: DbSession) -> dict[str, object]:
     """Ready to start an external backup on this disk? Reasons are stable codes
     (translated by the UI) with an English message."""
-    from app.services.backup_readiness import external_backup_readiness
-
+    engine = get_engine()
     disk = db.get(ExternalDisk, disk_id)
     if disk is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Disk not found")
-    return external_backup_readiness(db, disk)
+    return engine.readiness(db, disk)
 
 
 @router.get("/runs", response_model=list[ExternalBackupRunSummaryRead])
@@ -91,17 +91,17 @@ def cleanup_runs(db: DbSession, keep_last: int = 10) -> dict[str, int]:
     return {"deleted": deleted, "keep_last": keep_last}
 
 
-@router.post("/legacy-objects/cleanup")
+@router.post("/legacy-objects/cleanup", dependencies=[EngineAvailable])
 def cleanup_legacy_objects() -> dict[str, object]:
     return cleanup_legacy_external_export_objects()
 
 
-@router.get("/temporary-objects/status")
+@router.get("/temporary-objects/status", dependencies=[EngineAvailable])
 def get_temporary_objects_status() -> dict[str, object]:
     return inspect_external_export_objects()
 
 
-@router.post("/temporary-objects/cleanup")
+@router.post("/temporary-objects/cleanup", dependencies=[EngineAvailable])
 def cleanup_temporary_objects() -> dict[str, object]:
     return cleanup_external_export_objects()
 

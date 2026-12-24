@@ -23,7 +23,7 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.core.config import Settings, invalidate_settings_cache, parse_bool, set_settings_overlay_loader
+from app.core.config import BACKUP_MODE_DIRECT, BACKUP_MODE_PBS, Settings, invalidate_settings_cache, parse_bool, set_settings_overlay_loader
 from app.core.security import SecretDecryptionError, decrypt_value, encrypt_value
 from app.models.app_setting import AppSetting
 
@@ -43,10 +43,14 @@ class SettingSpec:
     group: str
     secret: bool = False
     choices: tuple[str, ...] | None = None
+    # Decided at installation: readable, never written by `update_settings`.
+    read_only: bool = False
 
 
-def _spec(key: str, type_: type, group: str, *, secret: bool = False, choices: tuple[str, ...] | None = None) -> SettingSpec:
-    return SettingSpec(key=key, field=key.lower(), type=type_, group=group, secret=secret, choices=choices)
+def _spec(
+    key: str, type_: type, group: str, *, secret: bool = False, choices: tuple[str, ...] | None = None, read_only: bool = False
+) -> SettingSpec:
+    return SettingSpec(key=key, field=key.lower(), type=type_, group=group, secret=secret, choices=choices, read_only=read_only)
 
 
 PBS_MODE_AGENT = "agent"
@@ -57,6 +61,7 @@ PBS_MODE_API = "api"
 SETTING_SPECS: tuple[SettingSpec, ...] = (
     _spec("AUTH_TOKEN_EXPIRE_MINUTES", int, "auth"),
     _spec("TIMEZONE", str, "general"),
+    _spec("BACKUP_MODE", str, "general", choices=(BACKUP_MODE_PBS, BACKUP_MODE_DIRECT), read_only=True),
     # Proxmox VE
     _spec("PVE_API_URL", str, "proxmox"),
     _spec("PVE_API_TOKEN_ID", str, "proxmox"),
@@ -216,6 +221,8 @@ def update_settings(db: Session, values: Mapping[str, Any], *, commit: bool = Tr
     prepared: dict[str, str | None] = {}
     for key, raw in values.items():
         spec = SPECS_BY_KEY[key]
+        if spec.read_only:
+            raise SettingValidationError(f"{key}: decided at installation, it cannot be changed")
         if key == "TIMEZONE" and raw is not None:
             from app.core.timezones import InvalidTimezoneError, validate_timezone
 
@@ -304,6 +311,8 @@ def import_settings_from_env(db: Session, environ: Mapping[str, str]) -> list[st
 
     values: dict[str, Any] = {}
     for spec in SETTING_SPECS:
+        if spec.read_only:
+            continue
         raw = environ.get(spec.key)
         if raw is None or raw.strip() == "":
             continue
@@ -328,6 +337,18 @@ def import_settings_from_env(db: Session, environ: Mapping[str, str]) -> list[st
     if imported:
         logger.info("Imported %d setting(s) from the environment into the database: %s", len(imported), ", ".join(imported))
     return imported
+
+
+def ensure_backup_mode(db: Session) -> str:
+    """Persist BACKUP_MODE once. Every install is "pbs" for now; it is stored so
+    that a later default can never move an existing install to another mode."""
+    row = db.get(AppSetting, "BACKUP_MODE")
+    if row is not None and row.value:
+        return row.value
+    db.merge(AppSetting(key="BACKUP_MODE", value=BACKUP_MODE_PBS, is_secret=False))
+    db.commit()
+    invalidate_settings_cache()
+    return BACKUP_MODE_PBS
 
 
 def ensure_pbs_mode(db: Session) -> str:

@@ -22,13 +22,10 @@ from sqlalchemy.orm import Session
 from app.core.config import get_settings
 from app.models import ExternalBackupRun, ExternalDisk
 from app.services import disk_contents, disk_profile
+from app.services.engines.base import VerifyFailed
 from app.services.external_backup_agent import AgentCommandError
 
 Log = Callable[..., Any]
-
-
-class VerifyFailed(RuntimeError):
-    code = "verify_failed"
 
 
 def api_mode() -> bool:

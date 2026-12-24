@@ -472,6 +472,9 @@ export function SettingsView({ language, t }: { language: Language; t: Translati
                     </span>
                   ) : null}
                 </Field>
+                <Field label={text.backupMode} help={text.backupModeHelp}>
+                  <span className="pt-1.5 text-[13px] text-fg" data-backup-mode={about.backup_mode}>{text.backupModes[about.backup_mode]}</span>
+                </Field>
                 <Field label={text.agentsVersions}>
                   {about.agents.length ? (
                     <ul className="m-0 flex list-none flex-col gap-1 p-0 pt-1.5 text-[13px]">

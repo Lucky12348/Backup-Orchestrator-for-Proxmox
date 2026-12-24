@@ -41,6 +41,10 @@ def normalize_database_url(database_url: str) -> str:
     return database_url
 
 
+BACKUP_MODE_PBS = "pbs"
+BACKUP_MODE_DIRECT = "direct"
+
+
 @dataclass(frozen=True)
 class Settings:
     app_name: str = "Proxmox Backup Orchestrator API"
@@ -126,6 +130,10 @@ class Settings:
     # Source PBS datastore name, chosen by the operator. No default name is
     # assumed: empty means "not configured" and is reported as such.
     pbs_datastore: str = ""
+    # Backup mode of the installation (services/engines), chosen once and never
+    # changed: "pbs" or "direct" (not available yet). Not to be confused with
+    # PBS_MODE below, which says how PBS is driven inside the "pbs" mode.
+    backup_mode: str = BACKUP_MODE_PBS
     # How removable-disk datastores are driven on PBS: "api" (PBS REST API,
     # PBS >= 3.3, no root agent on PBS) or "agent" (legacy PBS root agent).
     # Fresh installs store "api", upgraded installs "agent" (see

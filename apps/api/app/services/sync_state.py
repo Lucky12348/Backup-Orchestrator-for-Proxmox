@@ -8,7 +8,7 @@ from typing import Callable, TypeVar
 
 import httpx
 
-from app.core.config import Settings, get_settings
+from app.core.config import BACKUP_MODE_PBS, Settings, get_settings
 from app.db.session import SessionLocal
 from app.services.pbs_sync import PBSSyncSummary, sync_pbs_inventory
 from app.services.proxmox_sync import ProxmoxSyncSummary, sync_proxmox_inventory
@@ -57,7 +57,8 @@ def trigger_auto_sync_if_stale(settings: Settings | None = None) -> dict[str, bo
         current_settings.proxmox_sync_interval_seconds,
         run_proxmox_sync_guarded,
     )
-    pbs_triggered = _start_if_stale(
+    # The PBS inventory (and its datastore checks) belongs to the "pbs" mode.
+    pbs_triggered = current_settings.backup_mode == BACKUP_MODE_PBS and _start_if_stale(
         _pbs_lock,
         _pbs_state,
         current_settings.pbs_sync_interval_seconds,

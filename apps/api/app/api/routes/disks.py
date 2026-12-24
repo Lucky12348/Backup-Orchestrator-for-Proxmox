@@ -3,7 +3,7 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel
 from sqlalchemy import select
 
-from app.api.dependencies import DbSession
+from app.api.dependencies import DbSession, EngineAvailable
 from app.models import ExternalDisk
 from app.schemas import (
     DiskHandoffRequest,
@@ -17,9 +17,9 @@ from app.services.disk_handoff import (
     get_pbs_disk_visibility,
     handoff_disk_to_pbs,
 )
-from app.services.disk_eject import eject_dedicated_external_disk
 from app.services.activity_cleanup import cleanup_disk_preparation_runs
 from app.services.disks import apply_disk_decision, list_preferred_disks, rescan_disks
+from app.services.engines import get_engine
 
 
 router = APIRouter(prefix="/disks", tags=["external-disks"])
@@ -52,7 +52,7 @@ def rescan_disks_route(db: DbSession) -> dict[str, str]:
     return {"status": "ok"}
 
 
-@router.post("/{disk_id}/reactivate", response_model=ExternalDiskRead)
+@router.post("/{disk_id}/reactivate", response_model=ExternalDiskRead, dependencies=[EngineAvailable])
 def reactivate_disk_route(disk_id: int, db: DbSession) -> ExternalDisk:
     """B49: an ejected disk brought back without unplugging it (the host agent
     re-enumerates its USB device). 409 `reactivate_*` codes otherwise."""
@@ -119,7 +119,7 @@ def cleanup_preparation_runs(db: DbSession, keep_last: int = 10) -> dict[str, in
     return {"deleted": deleted, "keep_last": keep_last}
 
 
-@router.post("/{disk_id}/handoff-to-pbs", response_model=DiskHandoffStatusRead)
+@router.post("/{disk_id}/handoff-to-pbs", response_model=DiskHandoffStatusRead, dependencies=[EngineAvailable])
 def handoff_disk_to_pbs_route(
     disk_id: int,
     payload: DiskHandoffRequest,
@@ -132,7 +132,7 @@ def handoff_disk_to_pbs_route(
     return DiskHandoffStatusRead.model_validate(result)
 
 
-@router.delete("/{disk_id}/handoff-to-pbs", response_model=DiskHandoffStatusRead)
+@router.delete("/{disk_id}/handoff-to-pbs", response_model=DiskHandoffStatusRead, dependencies=[EngineAvailable])
 def detach_disk_from_pbs_route(disk_id: int, db: DbSession) -> DiskHandoffStatusRead:
     disk = db.get(ExternalDisk, disk_id)
     if disk is None:
@@ -143,11 +143,11 @@ def detach_disk_from_pbs_route(disk_id: int, db: DbSession) -> DiskHandoffStatus
 
 @router.post("/{disk_id}/eject", response_model=ExternalDiskRead)
 def eject_disk_route(disk_id: int, db: DbSession) -> ExternalDiskRead:
-    disk = eject_dedicated_external_disk(db, disk_id)
+    disk = get_engine().eject(db, disk_id)
     return ExternalDiskRead.model_validate(disk)
 
 
-@router.get("/{disk_id}/pbs-visibility", response_model=DiskHandoffStatusRead)
+@router.get("/{disk_id}/pbs-visibility", response_model=DiskHandoffStatusRead, dependencies=[EngineAvailable])
 def get_pbs_visibility_route(disk_id: int, db: DbSession) -> DiskHandoffStatusRead:
     disk = db.get(ExternalDisk, disk_id)
     if disk is None:
@@ -175,22 +175,11 @@ def disk_contents_route(disk_id: int, db: DbSession) -> dict:
 @router.post("/{disk_id}/contents/refresh")
 def refresh_disk_contents_route(disk_id: int, db: DbSession) -> dict:
     """Reads the disk's snapshots in PBS now (its datastore must be mounted)."""
-    from app.services.disk_contents import contents_payload, store_contents
-    from app.services.host_agent import HostAgentError, get_pbs_agent_client
+    from app.services.disk_contents import contents_payload
 
+    engine = get_engine()
     disk = _disk_or_404(db, disk_id)
-    if not disk.pbs_datastore_name:
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail={"code": "contents_no_datastore", "message": "This disk holds no PBO datastore."})
-    client = get_pbs_agent_client()
-    try:
-        result = client.post("/list-datastore-snapshots", {"datastore_name": disk.pbs_datastore_name})
-    except HostAgentError as exc:
-        code = (exc.payload or {}).get("error_code") if isinstance(exc.payload, dict) else None
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail={"code": "contents_not_mounted" if code == "datastore_not_mounted" else "contents_unavailable", "message": str(exc)},
-        ) from exc
-    store_contents(db, disk, (result.payload or {}).get("snapshots") or [])
+    engine.read_contents(db, disk)
     db.commit()
     db.refresh(disk)
     return contents_payload(db, disk)

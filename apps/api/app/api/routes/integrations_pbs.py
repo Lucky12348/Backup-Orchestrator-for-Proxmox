@@ -1,7 +1,7 @@
 import httpx
 from fastapi import APIRouter, HTTPException, status
 
-from app.api.dependencies import DbSession
+from app.api.dependencies import DbSession, EngineAvailable
 from app.core.config import get_settings
 from app.schemas import PBSInventoryRead, PBSStatusRead, PBSSyncRead
 from app.services.pbs_client import PBSClient
@@ -61,7 +61,7 @@ def get_pbs_status() -> PBSStatusRead:
     )
 
 
-@router.post("/sync", response_model=PBSSyncRead)
+@router.post("/sync", response_model=PBSSyncRead, dependencies=[EngineAvailable])
 def sync_pbs() -> PBSSyncRead:
     try:
         summary = run_pbs_sync_guarded()

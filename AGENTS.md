@@ -910,6 +910,36 @@ should reach them — and every call is additionally protected with an
 - The time grid has a minimum width only with several days; its header and hours
   share ONE horizontal scroller.
 
+## Backup modes and engines (Phase 8.2, read before touching a run)
+
+- `BACKUP_MODE` = `pbs` | `direct`, decided at installation, then fixed. **Not
+  `PBS_MODE`** (api | agent), which is a detail of the `pbs` mode. Every install
+  is `pbs` for now (`ensure_backup_mode` stores it at startup); `direct` (disk
+  kept on the Proxmox host, vzdump) comes in phases 8.3 to 8.6. The setting is
+  `read_only` in `SETTING_SPECS`: `update_settings` refuses it (422 on
+  `PATCH /settings`) and the environment import skips it. Shown by
+  `/system/version`, `/system/about` and Settings › About.
+- `services/engines/`: `base.py` (`BackupEngine`, `RunContext`, `VerifyFailed`),
+  `pbs.py` (`PbsEngine`). `get_engine()` is the ONLY place that chooses: never
+  test `backup_mode` elsewhere (one exception, the PBS inventory sync in
+  `sync_state`). Every abstract method must be called by the common code (a test
+  checks it): add one only when a mode needs it.
+- `external_backups._execute_external_backup_run` keeps what is common: order of
+  the steps, checkpoints, states, journal, cancel, disk pulled out,
+  notifications, end of the run. An engine works on one step, writes through
+  `ctx.log`, raises on failure and never finishes the run.
+- `PbsEngine` looks its collaborators up in `external_backups` (`core.…`): that
+  is where the tests replace them. Keep the `noqa: F401` imports there.
+- `direct` has no engine yet: `get_engine()` raises 409
+  `backup_mode_not_available`. A route that acts on a disk without going through
+  the engine carries `dependencies=[EngineAvailable]`; add new ones to
+  `ENTRY_POINTS` in `tests/test_engines.py`. The passthrough watch and the PBS
+  sync do not start in this mode.
+- `tests/test_run_traces.py` replays 15 runs (backup, verification, repair,
+  cancel, failures) against `fixtures/run_traces.json`, recorded before the
+  move: journal lines and PBS calls in order. Record again
+  (`PBO_RECORD_TRACES=1`) only for a wanted change of behaviour, and read the diff.
+
 ## Disk ↔ USB port (Phase 4.4, read before touching the USB passthrough)
 
 - The host agent reports, for each USB disk, its physical USB location read
@@ -1049,11 +1079,11 @@ Read `apps/api/app/main.py`, `apps/api/app/api/router.py`,
 - Models define persisted state (`apps/api/app/models/`).
 - Schemas define request/response contracts (`apps/api/app/schemas/`).
 
-External backup execution chain: start at
+External backup execution chain (see also "Backup modes and engines"): start at
 `apps/api/app/api/routes/external_backups.py`, `disks.py` or `agent.py`,
 then trace into
-`apps/api/app/services/external_backup_execution.py`,
-`external_backups.py`, `disk_handoff.py`,
+`apps/api/app/services/external_backups.py`, `engines/pbs.py`,
+`external_backup_execution.py`, `disk_handoff.py`,
 `host_agent.py`, and `external_backup_agent.py`. Verify which calls go to the
 Proxmox host agent and which go to the PBS agent, and confirm persisted side
 effects in the relevant models before changing behavior.

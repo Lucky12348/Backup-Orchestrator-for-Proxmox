@@ -28,6 +28,7 @@ def trigger_auto_sync() -> AutoSyncRead:
 def get_system_version() -> dict[str, object]:
     settings = get_settings()
     return {
+        "backup_mode": settings.backup_mode,
         # "api": PBS driven through its REST API, there is no PBS agent;
         # "pbs_agent" then describes the API backend (UI label "PBS (API)").
         "pbs_mode": settings.pbs_mode,

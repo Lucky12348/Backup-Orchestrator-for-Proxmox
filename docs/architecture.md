@@ -71,6 +71,47 @@ Before export, disks can now be prepared through the application itself:
 - dedicated mode formats the disk as `ext4` and mounts it as backup-only media
 - both flows are executed by the host-agent boundary rather than requiring manual shell commands
 
+## Backup Modes
+
+An installation works in one backup mode, decided when it is installed and fixed
+afterwards (`BACKUP_MODE`, shown in Settings › About):
+
+| Mode | Where the disk is | Who copies | State |
+| --- | --- | --- | --- |
+| `pbs` | handed to the PBS VM (USB passthrough) | PBS, onto a removable datastore | available, every installation |
+| `direct` | stays on the Proxmox host | vzdump, full backups | planned |
+
+`PBS_MODE` (`api` or `agent`) is something else: how PBO drives PBS inside the
+`pbs` mode.
+
+```text
+routes, planning scheduler
+        |
+external_backups.py    common: states, journal, cancel, disk pulled out,
+        |              notifications, end of the run
+        |  get_engine()
+        v
+engines/base.py        BackupEngine: what a run needs
+        |
+        +-- engines/pbs.py    PbsEngine -> disk_handoff, external_backup_execution,
+        |                     post_sync, repair_run, disk_eject, passthrough_watch
+        +-- direct            no engine yet: 409 backup_mode_not_available
+```
+
+The common code calls the engine in this order:
+
+| Step | Backup | Verification | Repair |
+| --- | --- | --- | --- |
+| Before the run | `assert_idle`, `start_checks`, `plan` | same | same |
+| Disk made available | `open_run`, `make_available` | same | same |
+| Work | `prepare_and_copy`, `cleanup`, `refresh_contents`, `verify_copied` (if asked) | `verify_disk` | `repair` |
+| End | `eject_within_run` (if asked), `end_run` | `release` or `eject_within_run`, `end_run` | same as a verification |
+
+Between two steps the common code checks whether the run was cancelled or the
+disk pulled out. A cancelled run goes to `release_cancelled`, then `end_run`.
+Outside a run, the engine also answers `readiness`, `eject`, `read_contents`,
+`disk_pulled`, and runs the background `watch` of the disks in use.
+
 ## Proxmox Integration
 
 The first infrastructure integration is intentionally narrow:
