@@ -7,6 +7,7 @@ import {
   type BackupLaunchOptions,
   type ExternalBackupReadiness,
 } from "../../api";
+import { useBackupMode } from "../../backupMode";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "../../components/ui/dialog";
 import { cn } from "../../components/ui/utils";
 import { useAppearance } from "../../ui/AppearanceProvider";
@@ -14,14 +15,20 @@ import { CloseButton } from "../../ui/CloseButton";
 import type { Language, TranslationDictionary } from "../../i18n";
 import { reasonText } from "../../readiness";
 import type { ExternalBackupPreview, ExternalDisk } from "../../types";
+import { excludedVolumes } from "../../runs/runModel";
 import { formatBytes } from "../../units";
 import { fill } from "../format";
 import { diskSecondary, estimateKind, type GuestCommand } from "./diskProfile";
 import { DiskAvatar } from "./DiskBits";
+import { ExcludedList } from "./ExcludedList";
 import { launchState } from "./diskProfile";
 
 export interface LaunchChoice extends BackupLaunchOptions {
   autoEject: boolean;
+}
+
+function formatNumber(value: unknown, language: Language): string {
+  return typeof value === "number" ? value.toLocaleString(language === "fr" ? "fr-FR" : "en-GB") : "?";
 }
 
 /**
@@ -48,6 +55,8 @@ export function LaunchBackupDialog({
   initialPreview?: ExternalBackupPreview;
 }) {
   const text = t.launch;
+  // Direct mode: no verification yet, no retention, a space estimate per machine.
+  const direct = useBackupMode() === "direct";
   const [readiness, setReadiness] = useState<ExternalBackupReadiness | null>(initialReadiness ?? null);
   const [preview, setPreview] = useState<ExternalBackupPreview | null>(initialPreview ?? null);
   // Phase 5j: Settings › Backups › defaults.
@@ -68,20 +77,23 @@ export function LaunchBackupDialog({
       (result) => !cancelled && setReadiness(result),
       () => !cancelled && setReadiness({ disk_id: disk.id, ready: false, pbs_mode: "", reasons: [] }),
     );
-    getExternalBackupPreview(disk.id).then(
-      (result) => !cancelled && setPreview(result),
-      () => undefined,
-    );
+    if (!direct) {
+      getExternalBackupPreview(disk.id).then(
+        (result) => !cancelled && setPreview(result),
+        () => undefined,
+      );
+    }
     return () => {
       cancelled = true;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [disk, initialReadiness]);
+  }, [disk, direct, initialReadiness]);
 
   if (!disk) return null;
   const state = launchState(readiness, smartOverride);
   const reasons = t.readiness as Record<string, string>;
   const estimate = readiness?.estimate ?? null;
+  const excluded = excludedVolumes(estimate?.machines);
   const warnings = (readiness?.warnings ?? []).filter((warning) => warning.code in text.warning);
 
   return (
@@ -110,7 +122,16 @@ export function LaunchBackupDialog({
             </span>
           ) : null}
 
-          {estimate ? (
+          {direct && estimate && estimate.new_snapshots > 0 ? (
+            <div className={cn("rounded-md p-3", estimate.sufficient === false ? "bg-danger/15 text-danger-text" : "bg-subtle text-fg")} data-estimate={estimate.known ? "known" : "upper"}>
+              {fill(estimate.known ? t.direct.launch.estimate : t.direct.launch.estimateMax, {
+                needed: formatBytes(estimate.needed_bytes, language),
+                free: formatBytes(estimate.free_bytes, language),
+                count: estimate.new_snapshots,
+              })}
+            </div>
+          ) : null}
+          {!direct && estimate ? (
             <div
               className={cn("rounded-md p-3", estimate.sufficient === false ? "bg-danger/15 text-danger-text" : "bg-subtle text-fg")}
               data-estimate={estimateKind(estimate)}
@@ -133,7 +154,11 @@ export function LaunchBackupDialog({
             <div key={warning.code} className="flex gap-2 rounded-md bg-warning/15 p-3 text-warning-text" data-warning={warning.code}>
               <AlertTriangle className="mt-0.5 h-4 w-4 flex-none" />
               <span className="flex min-w-0 flex-col gap-1">
-                <span>{fill((text.warning as Record<string, string>)[warning.code], { vmid: String(warning.vmid ?? "") })}</span>
+                <span>{fill((text.warning as Record<string, string>)[warning.code], {
+                  vmid: String(warning.vmid ?? ""),
+                  needed_gib: formatNumber(warning.needed_gib, language),
+                  free_gib: formatNumber(warning.free_gib, language),
+                })}</span>
                 {warning.code === "pbs_guest_agent_missing" && Array.isArray(warning.commands)
                   ? (warning.commands as GuestCommand[]).map((item, index, all) => (
                       <span key={item.command} className="flex flex-col">
@@ -147,6 +172,8 @@ export function LaunchBackupDialog({
               </span>
             </div>
           ))}
+
+          <ExcludedList items={excluded} names={estimate?.machines} t={t} />
 
           {state.blocking.length ? (
             <ul className="m-0 flex list-none flex-col gap-1 rounded-md bg-danger/15 p-3 text-danger-text" data-blocking={state.blocking.map((r) => r.code).join(",")}>
@@ -168,13 +195,17 @@ export function LaunchBackupDialog({
               <input type="checkbox" className="m-0" checked={autoEject} onChange={(event) => setAutoEject(event.target.checked)} />
               {text.autoEject}
             </label>
-            <label className="flex items-start gap-2.5 text-fg">
-              <input type="checkbox" className="m-0 mt-0.5" checked={verify} onChange={(event) => setVerify(event.target.checked)} />
-              <span className="flex flex-col">
-                {text.verify}
-                <span className="text-xs text-faint">{text.verifyHelp}</span>
-              </span>
-            </label>
+            {direct ? (
+              <span className="text-xs text-faint" data-no-retention>{t.direct.launch.noRetention}</span>
+            ) : (
+              <label className="flex items-start gap-2.5 text-fg">
+                <input type="checkbox" className="m-0 mt-0.5" checked={verify} onChange={(event) => setVerify(event.target.checked)} />
+                <span className="flex flex-col">
+                  {text.verify}
+                  <span className="text-xs text-faint">{text.verifyHelp}</span>
+                </span>
+              </label>
+            )}
           </div>
         </div>
         <div className="flex justify-end gap-2 border-0 border-t border-solid border-border px-5 py-3.5">
@@ -184,7 +215,7 @@ export function LaunchBackupDialog({
           <button
             type="button"
             disabled={!state.canStart}
-            onClick={() => onStart(disk, { autoEject, verifyAfterBackup: verify, smartOverride: state.smartFailed && smartOverride })}
+            onClick={() => onStart(disk, { autoEject, verifyAfterBackup: !direct && verify, smartOverride: state.smartFailed && smartOverride })}
             className="flex items-center gap-2 rounded-lg border-0 bg-accent px-3.5 py-2 text-sm font-medium text-white hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-50"
           >
             <Play className="h-4 w-4" />

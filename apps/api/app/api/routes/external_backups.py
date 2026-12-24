@@ -7,6 +7,7 @@ from app.api.dependencies import DbSession, PbsOnly
 from app.auth import CurrentUser
 from app.core.config import get_settings
 from app.models import BackupRunStatus, ExternalDisk
+from app.schemas.external_backup import DirectCopyRead
 from app.schemas import (
     ExternalBackupRunLogRequest,
     ExternalBackupRunRead,
@@ -14,6 +15,7 @@ from app.schemas import (
     ExternalBackupRunSummaryRead,
 )
 from app.services.agent_registry import authenticate_callback, has_active_agent
+from app.services.direct_backup import copies_of
 from app.services.engines import get_engine
 from app.services.external_backups import (
     append_external_backup_run_log,
@@ -110,7 +112,8 @@ def cleanup_temporary_objects() -> dict[str, object]:
 def get_run(run_id: int, db: DbSession) -> ExternalBackupRunRead:
     run = get_external_backup_run(db, run_id)
     read = ExternalBackupRunRead.model_validate(run)
-    return read.model_copy(update=_run_extras(run, db.get(ExternalDisk, run.disk_id)))
+    machines = [DirectCopyRead.model_validate(copy.public()) for copy in copies_of(db, run.id)]
+    return read.model_copy(update={**_run_extras(run, db.get(ExternalDisk, run.disk_id)), "machines": machines or None})
 
 
 @router.get("/runs/{run_id}/log")

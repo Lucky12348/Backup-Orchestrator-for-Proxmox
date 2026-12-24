@@ -60,7 +60,9 @@ REACTIVATE_RUN_ACTIVE = "reactivate_run_active"
 
 def run_reached_datastore(run: ExternalBackupRun | None) -> bool:
     """The run handed the disk to PBS and got to its datastore."""
-    if run is None:
+    from app.services.engines import get_engine
+
+    if run is None or not get_engine().uses_pbs:
         return False
     if (run.current_step or "") in MOUNTED_STEPS:
         return True

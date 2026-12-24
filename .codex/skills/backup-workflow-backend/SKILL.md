@@ -32,7 +32,7 @@ Treat these areas as sensitive:
 
 - `external_backup*`: removable-media orchestration, progress callbacks, cleanup, run status.
 - `disk_*`, `disks.py`, `disk_handoff.py`: destructive or hardware-adjacent workflows.
-- `engines/`: `get_engine()` alone chooses how a run works (`pbs` | `direct`). `direct_disks.py`, `direct_storage.py`: disk kept on the Proxmox host, encryption keys (never in a log, an error or an answer); see "Direct mode" in `AGENTS.md`.
+- `engines/`: `get_engine()` alone chooses how a run works (`pbs` | `direct`). `direct_disks.py`, `direct_storage.py`: disk kept on the Proxmox host, encryption keys (never in a log, an error or an answer); see "Direct mode" in `AGENTS.md`. `direct_backup.py`, `direct_contents.py`, `vzdump.py`: copies with vzdump, which never delete a finished backup; see "Direct mode backups".
 - `planning*`: scheduler behavior, reminders, planning assumptions.
 - `notifications*`: one Apprise engine (catalog, channels, queue, inbox); messages only from catalog terms, in the admin language (B55).
 - `run_control.py` / `external_backups.py`: a cancel is honoured at safe points only (PBS waits marked cancellable, checkpoints), then the disk is released (B56).

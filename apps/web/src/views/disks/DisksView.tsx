@@ -385,7 +385,7 @@ export function cardLine(alerts: readonly DiskAlert[], t: TranslationDictionary)
 
 function useReadiness(disk: ExternalDisk, status: DiskUiStatus, runs: ExternalBackupRun[], enabled: boolean) {
   const [readiness, setReadiness] = useState<ExternalBackupReadiness | undefined>(undefined);
-  const key = `${disk.id}:${status}:${disk.trusted}:${runs.filter((run) => run.status === "pending" || run.status === "running").length}`;
+  const key = `${disk.id}:${status}:${disk.trusted}:${disk.direct_disk?.state ?? ""}:${runs.filter((run) => run.status === "pending" || run.status === "running").length}`;
   useEffect(() => {
     if (!enabled) return undefined;
     let cancelled = false;
@@ -398,7 +398,7 @@ function useReadiness(disk: ExternalDisk, status: DiskUiStatus, runs: ExternalBa
       cancelled = true;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [key]);
+  }, [key, enabled]);
   return readiness;
 }
 
@@ -446,7 +446,7 @@ export function DiskDetail({
   const state = useDiskState(t)(disk, status);
   const rejectText = useRejectText(t, language);
   const actions = diskActions(disk, status, mode);
-  const readiness = useReadiness(disk, status, runs, mode === "pbs");
+  const readiness = useReadiness(disk, status, runs, mode === "pbs" || actions.includes("backup"));
   const direct = mode === "direct" ? disk.direct_disk : null;
   const reason = rejectReason(disk);
   const location = disk.usb_location;
@@ -550,7 +550,7 @@ export function DiskDetail({
                 const title = readinessTitle(withoutCovered(readiness, alerts), t.readiness as Record<string, string>, language);
                 return (
                   <div key={action} className="flex flex-col gap-1.5">
-                    <button type="button" className={primary} disabled={blocked || starting} title={title} onClick={() => onBackup(disk)}>
+                    <button type="button" className={primary} disabled={blocked || starting || state.busy} title={title} onClick={() => onBackup(disk)}>
                       {starting ? <Loader2 className="h-4 w-4 animate-spin" /> : <Play className="h-4 w-4" />}
                       {starting ? text.action.starting : text.action.backup}
                     </button>

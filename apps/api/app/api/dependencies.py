@@ -23,11 +23,11 @@ def _direct_only() -> None:
         raise BackupModeNotAvailable(get_settings().backup_mode)
 
 
-def _backups_available() -> None:
-    if not get_engine().backups_available:
+def _plannings_available() -> None:
+    if not get_engine().plannings_available:
         raise BackupModeNotAvailable(get_settings().backup_mode)
 
 
 PbsOnly = Depends(_pbs_only)
 DirectOnly = Depends(_direct_only)
-BackupsAvailable = Depends(_backups_available)
+PlanningsAvailable = Depends(_plannings_available)

@@ -46,6 +46,7 @@ class Host:
         self.opened: str | None = None
         self.spun: list[str] = []
         self.users: list[dict] = []
+        self.folder_devno: str | None = None  # another device under dump/ than the mounted one
         for folder in ("proc/1/root/mnt", "sys/class/block", "sys/block", "etc/pve/qemu-server", "etc/pve/lxc"):
             (root / folder).mkdir(parents=True, exist_ok=True)
         self.write("proc/1/mountinfo", ROOT_MOUNT)
@@ -273,3 +274,6 @@ class FakeDisks(DirectDisks):
 
     def _processes_on(self, matches):
         return list(self.host.users)
+
+    def _devno_of(self, _descriptor):
+        return self.host.folder_devno or self._layers(disk_key(SERIAL))[0]["devno"]

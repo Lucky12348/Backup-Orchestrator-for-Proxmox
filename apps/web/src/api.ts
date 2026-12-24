@@ -6,6 +6,7 @@ import type {
   DiskPlanningSummary,
   ExternalBackupPreview,
   ExternalBackupRun,
+  ExcludedVolume,
   ExternalDisk,
   ScheduledBackupEvent,
   ScheduledBackupEventPayload,
@@ -315,7 +316,7 @@ export function getExternalBackupRun(runId: number) {
 export interface RunJournalEntry {
   at: string | null;
   step: string | null;
-  source: "pbo" | "pbs";
+  source: "pbo" | "pbs" | "proxmox";
   level: "info" | "ok" | "warn" | "err";
   code: string | null;
   params: Record<string, string>;
@@ -333,6 +334,10 @@ export interface RunJournal {
     no_new_data: boolean;
     /** B37: versions copied (PBS "sync snapshot" lines), apart from the bytes transferred. */
     versions_copied?: number | null;
+    /** Direct mode: machines copied, out of how many, and how long it took. */
+    machines?: number;
+    machines_total?: number;
+    seconds?: number;
   } | null;
   source_datastore: string | null;
   target_datastore: string | null;
@@ -459,12 +464,15 @@ export interface SpaceEstimate {
   /** B48: false = the disk's contents were never read (no estimate shown). */
   contents_known?: boolean;
   sufficient: boolean | null;
+  /** Direct mode: per machine; `maximum` = never copied, counted for the whole size of its disks. */
+  machines?: { group: string; name: string | null; bytes: number; maximum: boolean; excluded: ExcludedVolume[] }[];
 }
 
 export interface ExternalBackupReadiness {
   disk_id: number;
   ready: boolean;
-  pbs_mode: string;
+  /** null in direct mode. */
+  pbs_mode: string | null;
   reasons: ReadinessReason[];
   /** Phase 5f: non-blocking (USB 2.0, SMART to watch, verify recommended). */
   warnings?: ReadinessReason[];
@@ -664,6 +672,8 @@ export interface DiskContentItem {
   oldest: string;
   newest: string;
   size_bytes: number | null;
+  /** Direct mode: how many of the versions PBO did not create. */
+  foreign?: number;
 }
 
 export interface DiskContents {

@@ -262,15 +262,17 @@ def external_backup_readiness(
     }
 
 
-def direct_disk_readiness(db: Session, disk: ExternalDisk) -> dict[str, Any]:
-    """BACKUP_MODE=direct: same answer as `external_backup_readiness`, about a
-    disk kept on the Proxmox host. Never ready yet: backups come later."""
-    from app.services import disk_profile
-    from app.services.direct_disks import CAPABILITY
+def direct_backup_checks(
+    db: Session, disk: ExternalDisk, group_filter: list[str] | None = None
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]], dict[str, Any] | None]:
+    """BACKUP_MODE=direct: (refusals, warnings, estimate) of a backup, besides
+    `local_disk_reasons`. A disk that is locked or not mounted is not a refusal:
+    the run mounts it."""
+    from app.services import direct_contents
+    from app.services.direct_disks import CAPABILITY, CLEAN_CAPABILITY
 
     settings = effective_settings(db)
-    # Preparing a disk is what approves it: said once, by the state below.
-    reasons = [reason for reason in local_disk_reasons(db, disk) if reason["code"] != "disk_not_approved"]
+    reasons: list[dict[str, Any]] = []
     if not (settings.pve_api_url and settings.pve_api_token_id and (stored_secret(db, "PVE_API_TOKEN_SECRET") or settings.pve_api_token_secret)):
         reasons.append(_reason("pve_not_configured", "Proxmox VE is not connected."))
     if not settings.host_agent_base_url:
@@ -286,25 +288,34 @@ def direct_disk_readiness(db: Session, disk: ExternalDisk) -> dict[str, Any]:
         payload, error = _cached_version(("host", settings.host_agent_base_url), client.get_version)
         if error is not None:
             reasons.append(_reason("host_agent_unreachable", f"The host agent does not answer: {error}"))
-        elif missing := _missing(payload, {CAPABILITY}):
+        elif missing := _missing(payload, {CAPABILITY, CLEAN_CAPABILITY}):
             reasons.append(_reason("host_agent_outdated", f"The host agent is too old (missing: {', '.join(missing)}).", missing=missing))
-    state = disk.direct.state if disk.direct is not None else "unprepared"
-    if state == "unprepared":
+    if disk.direct is None or disk.direct.state == "unprepared" or not disk.direct.storage_id:
         reasons.append(_reason("disk_not_prepared", "The disk is not prepared."))
-    elif state != "mounted":
-        reasons.append(_reason("disk_not_mounted", "The disk is not mounted."))
-    reasons.append(_reason("backup_mode_not_available", "Backups are not available yet in the backup mode of this installation (direct)."))
-    warnings: list[dict[str, Any]] = []
+    if reasons:  # nothing to ask Proxmox about yet
+        return reasons, [], None
+    return direct_contents.start_reasons(db, disk, group_filter)
+
+
+def direct_disk_readiness(db: Session, disk: ExternalDisk) -> dict[str, Any]:
+    """BACKUP_MODE=direct: same answer as `external_backup_readiness`, about a
+    disk kept on the Proxmox host."""
+    from app.services import disk_profile
+
+    # Preparing a disk is what approves it: said once, by `disk_not_prepared`.
+    local = [reason for reason in local_disk_reasons(db, disk) if reason["code"] != "disk_not_approved"]
+    reasons, warnings, estimate = direct_backup_checks(db, disk)
+    reasons = [*local, *reasons]
     if disk_profile.is_usb2(disk):
         warnings.append(_reason("usb2_slow", "USB 2.0 link: the copy will be about 10× slower.", speed_mbps=disk.usb_speed_mbps))
     if disk.smart_status == "warning":
         warnings.append(_reason("smart_warning", "SMART: this disk should be watched (reallocated sectors, errors)."))
     return {
         "disk_id": disk.id,
-        "ready": False,
+        "ready": not reasons,
         "pbs_mode": None,
         "reasons": reasons,
         "warnings": warnings,
-        "estimate": None,
+        "estimate": estimate,
         "smart_status": disk.smart_status,
     }

@@ -82,7 +82,7 @@ export function DiskSheetView({ disks, runs, alerts, events = [], language, t, o
   // "Rename / colour…": router state; old links: #identity) is consumed once
   // and removed from the history entry, so F5 never reopens it.
   const [editing, setEditing] = useState(false);
-  // Direct mode (Phase 8.3): no PBS datastore, so no contents, verification nor retention of one.
+  // Direct mode: no verification nor retention yet.
   const direct = useBackupMode() === "direct";
   const location = useLocation();
   const navigate = useNavigate();
@@ -130,7 +130,7 @@ export function DiskSheetView({ disks, runs, alerts, events = [], language, t, o
       {/* 2/3 – 1/3; one column on mobile. */}
       <div className="grid items-start gap-4 lg:grid-cols-3">
         <div className="flex min-w-0 flex-col gap-4 lg:col-span-2">
-          {direct ? null : <ContentsCard disk={disk} t={t} language={language} />}
+          <ContentsCard disk={disk} t={t} language={language} />
           <CapacityCard disk={disk} runs={runs} language={language} t={t} className={card} />
           <section className={card} aria-labelledby="history-title">
             <h2 id="history-title" className="m-0 text-sm font-semibold">{text.history}</h2>
@@ -231,17 +231,17 @@ function SheetHeader({
           <AlertBadges alerts={alerts} t={t} />
         </div>
         <div className="flex flex-wrap items-center gap-2" data-sheet-actions>
+          {mode === "pbs" || panel.includes("backup") ? (
+            <button type="button" className={primary} disabled={!ready || (mode === "direct" && state.busy)} onClick={() => commands.backup(disk)} data-sheet-backup>
+              <Play className="h-4 w-4" />
+              {t.menu.disk.backup}
+            </button>
+          ) : null}
           {mode === "pbs" ? (
-            <>
-              <button type="button" className={primary} disabled={!ready} onClick={() => commands.backup(disk)}>
-                <Play className="h-4 w-4" />
-                {t.menu.disk.backup}
-              </button>
-              <button type="button" className={secondary} disabled={!verifiable} onClick={() => void verify()}>
-                <ShieldCheck className="h-4 w-4" />
-                {t.menu.disk.verify}
-              </button>
-            </>
+            <button type="button" className={secondary} disabled={!verifiable} onClick={() => void verify()}>
+              <ShieldCheck className="h-4 w-4" />
+              {t.menu.disk.verify}
+            </button>
           ) : null}
           {panel.includes("reactivate") ? (
             <button type="button" className={secondary} onClick={() => void reactivate()}>
@@ -379,7 +379,7 @@ export function ContentsCard({ disk, t, language, initial }: { disk: ExternalDis
         <h2 id="contents-title" className="m-0 text-sm font-semibold">{text.contents}</h2>
         {contents?.cached_at ? <span className="text-xs text-faint" data-read-at>{formatReadAt(contents.cached_at, language, new Date(), text)}</span> : null}
         <span className="flex-1" />
-        {disk.pbs_datastore_name ? (
+        {disk.pbs_datastore_name || (disk.connected && disk.direct_disk?.state === "mounted") ? (
           <button type="button" className={secondary} disabled={busy} onClick={() => void refresh()}>
             <RefreshCw className={cn("h-3.5 w-3.5", busy && "animate-spin")} />
             {text.refresh}
@@ -406,6 +406,7 @@ export function ContentsCard({ disk, t, language, initial }: { disk: ExternalDis
                   <td className="py-2">
                     <span className="font-medium">{item.name ?? item.group}</span>
                     {item.name ? <span className="ml-2 rounded bg-subtle px-1.5 py-px font-mono text-[11px] text-muted">{item.group}</span> : null}
+                    {item.foreign ? <span className="block text-xs text-warning-text" data-foreign={item.foreign}>{fill(t.direct.foreign, { n: item.foreign })}</span> : null}
                   </td>
                   <td className="py-2 text-right">{item.versions}</td>
                   <td className="py-2 text-muted">{date(item.oldest)}</td>

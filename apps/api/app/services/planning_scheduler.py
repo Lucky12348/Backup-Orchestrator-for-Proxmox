@@ -261,7 +261,7 @@ def handle_disk_detected(db: Session, disk: ExternalDisk, now: datetime | None =
 
 
 def _handle_disk_detected(db: Session, disk: ExternalDisk, current_time: datetime) -> None:
-    if not get_engine().backups_available:
+    if not get_engine().plannings_available:
         return
     events = list(
         db.scalars(
@@ -402,7 +402,7 @@ def _process_run(db: Session, event: ScheduledBackupEvent, run: ScheduledBackupR
     if run.status in {ScheduledBackupRunStatus.SUCCESS, ScheduledBackupRunStatus.FAILURE, ScheduledBackupRunStatus.CANCELLED}:
         return
 
-    if not get_engine().backups_available:
+    if not get_engine().plannings_available:
         # Nothing to plug in for, nothing missed: closed silently at its time.
         if now >= run.window_starts_at:
             _withdraw_run(db, event, run, now, reason=BACKUPS_NOT_AVAILABLE)

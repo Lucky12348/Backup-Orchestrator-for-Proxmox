@@ -1,7 +1,7 @@
 
 import type { TranslationDictionary } from "../i18n";
 import { useRunMonitor } from "./RunMonitor";
-import { isRunning, RUN_STEPS, runPercent, stepIndex, type JournalEntry } from "./runModel";
+import { currentStep, isRunning, runPercent, type JournalEntry } from "./runModel";
 import { StatusIcon } from "../ui/StatusIcon";
 import { DiskMark } from "../views/disks/DiskTag";
 import { CancelRunButton } from "./CancelRun";
@@ -19,7 +19,7 @@ export function RunPill({ t, className }: { t: TranslationDictionary; className?
   // B35: the same weighted percentage as the modal.
   const entries = (monitor.journal?.run_id === run.id ? monitor.journal.entries : []) as JournalEntry[];
   const percent = Math.floor(runPercent(run, entries));
-  const ejecting = stepIndex(run.current_step) === RUN_STEPS.indexOf("eject");
+  const ejecting = currentStep(run) === "eject";
   const disk = monitor.diskName(run.disk_id) ?? run.disk_name ?? `#${run.disk_id}`;
   const kind = run.repair ? t.runModal.kind.repair : run.verify_only ? t.runModal.kind.verify : ejecting ? t.runModal.kind.eject : t.runModal.kind.backup;
   const label = fill(t.runModal.pill, { kind, disk });

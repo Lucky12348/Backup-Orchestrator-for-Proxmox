@@ -17,12 +17,12 @@ import { diskActions, diskUiStatus, type RunLike } from "./diskModel";
 /** Which entries a disk's menu offers, from its state (pure, node:test). */
 export function diskMenuKeys(disk: ExternalDisk, runs: readonly RunLike[] = [], mode: BackupMode = "pbs"): { key: string; disabled: boolean }[] {
   const status = diskUiStatus(disk, runs);
-  const panel = diskActions(disk, status);
+  const panel = diskActions(disk, status, mode);
   const ready = status === "approved";
   const busy = status === "running" || (mode === "direct" && directView(disk, status) === "busy");
   const keys: { key: string; disabled: boolean }[] =
     mode === "direct"
-      ? directActions(disk, status).map((key) => ({ key, disabled: busy }))
+      ? [...(panel.includes("backup") ? ["backup"] : []), ...directActions(disk, status)].map((key) => ({ key, disabled: busy }))
       : [
           { key: "backup", disabled: !ready },
           { key: "verify", disabled: !(ready && disk.prepared_as_pbs_datastore && disk.pbs_datastore_name) },

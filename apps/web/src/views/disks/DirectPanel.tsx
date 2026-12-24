@@ -2,7 +2,8 @@ import { useState } from "react";
 import { HardDriveDownload, KeyRound, Loader2, LockOpen, Wrench } from "lucide-react";
 
 import { mountDirectDisk } from "../../api";
-import { translations, type Language, type TranslationDictionary } from "../../i18n";
+import type { Language, TranslationDictionary } from "../../i18n";
+import { languageOf } from "../../i18nDirect";
 import type { ExternalDisk } from "../../types";
 import { useErrorToast } from "../../ui/toast";
 import { useBackupMode } from "../../backupMode";
@@ -50,7 +51,7 @@ export function useDirectAction(disk: ExternalDisk | undefined, t: TranslationDi
     } catch (error) {
       const issue = issueOf(error);
       const texts = t.direct.errors as Record<string, string>;
-      toastError(error, issue && texts[issue.code] ? { [issue.code]: directMessage(issue, texts, t === translations.fr ? "fr" : "en") } : undefined, { diskId: disk.id });
+      toastError(error, issue && texts[issue.code] ? { [issue.code]: directMessage(issue, texts, languageOf(t)) } : undefined, { diskId: disk.id });
     }
   };
 }
@@ -83,7 +84,9 @@ export function DirectPanel({ disk, status, language, t, className }: { disk: Ex
     setMounting(false);
   }
 
-  if (!failed && view === null && !main) return null;
+  const problem = view === "mounted" && Boolean(info?.storage_error) && !failed;
+  // Mounted and healthy: nothing to say nor to do here, the backup button is below.
+  if (!failed && !recoveryMissing && !problem && !main && view !== "busy") return null;
   return (
     <div className={className ?? "flex flex-col gap-2.5 border-0 border-b border-solid border-border p-4 text-[13px] leading-[1.45]"} data-direct={view ?? status}>
       {view === "busy" && operation ? (
@@ -110,7 +113,7 @@ export function DirectPanel({ disk, status, language, t, className }: { disk: Ex
           </button>
         </div>
       ) : null}
-      {view === "mounted" && info?.storage_error && !failed ? (
+      {problem && info?.storage_error ? (
         <span className="text-warning-text" data-storage-error={info.storage_error}>
           {fill(text.storageProblem, { reason: directMessage({ code: info.storage_error, message: info.storage_error, params: { storage: info.storage_id } }, errors, language) })}
         </span>
@@ -126,7 +129,6 @@ export function DirectPanel({ disk, status, language, t, className }: { disk: Ex
           {directActionLabel("mount", disk, t)}
         </button>
       ) : null}
-      {view === "mounted" ? <span className="text-muted">{text.noBackupYet}</span> : null}
     </div>
   );
 }

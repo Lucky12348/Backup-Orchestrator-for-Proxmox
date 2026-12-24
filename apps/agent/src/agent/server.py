@@ -2,7 +2,7 @@ import logging
 import secrets
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
-from typing import Any
+from typing import Annotated, Any
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Request, Response, status
 from fastapi.exception_handlers import request_validation_exception_handler
@@ -111,6 +111,7 @@ ROUTE_ROLES: dict[str, frozenset[str]] = {
     "/direct-disk/mount": _HOST,
     "/direct-disk/unmount": _HOST,
     "/direct-disk/recovery-key": _HOST,
+    "/direct-disk/clean-dump": _HOST,
     "/self-update": _BOTH,
     "/self-update/status": _BOTH,
 }
@@ -645,6 +646,14 @@ class DirectRecoveryKeyRequest(BaseModel):
     recovery_key: SecretStr = Field(min_length=32, max_length=128)
 
 
+class DirectCleanDumpRequest(BaseModel):
+    serial: str = Field(min_length=1, max_length=255)
+    volume: DirectVolume
+    # The vzdump task, and the exact names it may have left (agent/dump_files.py checks them).
+    upid: str = Field(min_length=1, max_length=255)
+    names: list[Annotated[str, Field(max_length=100)]] = Field(min_length=1, max_length=12)
+
+
 @app.exception_handler(RequestValidationError)
 async def validation_error(request: Request, exc: RequestValidationError) -> Response:
     if not request.url.path.startswith("/direct-disk/"):
@@ -727,6 +736,12 @@ def direct_disk_recovery_key(payload: DirectRecoveryKeyRequest, _: None = Depend
             recovery_key=payload.recovery_key.get_secret_value(),
         ),
     )
+
+
+@app.post("/direct-disk/clean-dump", response_model=None)
+def direct_disk_clean_dump(payload: DirectCleanDumpRequest, _: None = Depends(require_agent_token)) -> Response:
+    volume = _volume(payload.volume)
+    return _run_direct("direct-disk-clean-dump", lambda: _direct().clean_dump(payload.serial, volume, upid=payload.upid, names=payload.names))
 
 
 def _run_endpoint(command_name: str, action) -> Response:

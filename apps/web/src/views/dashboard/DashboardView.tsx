@@ -179,12 +179,10 @@ export function DashboardView(props: DashboardViewProps) {
           <CalendarDays className="h-4 w-4" />
           {text.plan}
         </Link>
-        {mode === "pbs" ? (
-          <Link to="/disks?tab=approved" className="flex items-center gap-2 rounded-lg bg-accent px-3.5 py-2 text-sm font-medium text-white no-underline hover:brightness-110">
-            <Play className="h-4 w-4" />
-            {text.startBackup}
-          </Link>
-        ) : null}
+        <Link to="/disks?tab=approved" className="flex items-center gap-2 rounded-lg bg-accent px-3.5 py-2 text-sm font-medium text-white no-underline hover:brightness-110">
+          <Play className="h-4 w-4" />
+          {text.startBackup}
+        </Link>
       </div>
 
       <div className="flex flex-wrap items-stretch gap-5">

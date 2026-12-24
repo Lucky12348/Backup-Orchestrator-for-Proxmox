@@ -76,6 +76,8 @@ def summarize(snapshots: list[dict[str, Any]], names: dict[str, str] | None = No
                 "oldest": _iso(entries[0]["backup-time"]),
                 "newest": _iso(newest["backup-time"]),
                 "size_bytes": newest.get("size") if isinstance(newest.get("size"), int) else None,
+                # Direct mode only: files PBO did not write.
+                **({"foreign": sum(1 for entry in entries if entry["foreign"])} if "foreign" in newest else {}),
             }
         )
     items.sort(key=lambda item: (item["type"], _numeric(item["id"]), item["id"]))
@@ -192,7 +194,12 @@ def copies_by_group(db: Session) -> dict[str, list[dict[str, Any]]]:
                     "source": "contents",
                 }
             )
-    for group, copies in copies_from_runs(db, cached).items():
+    from app.services.engines import get_engine
+
+    # Direct mode: the contents are read after every mount and every run. What
+    # they do not list is not on the disk.
+    guessed = copies_from_runs(db, cached) if get_engine().uses_pbs else {}
+    for group, copies in guessed.items():
         result.setdefault(group, []).extend(copies)
     for copies in result.values():
         copies.sort(key=lambda copy: copy.get("newest") or "", reverse=True)

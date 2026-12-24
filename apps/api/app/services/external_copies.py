@@ -15,6 +15,7 @@ from sqlalchemy.orm import Session
 from app.models import ExternalBackupRun, ExternalDisk, VirtualMachine
 from app.models.backup_run import BackupRunStatus
 from app.models.virtual_machine import VMType
+from app.services.engines import get_engine
 from app.services.run_log import run_kind
 
 
@@ -25,6 +26,9 @@ def vm_group(vm: VirtualMachine) -> str | None:
 
 
 def last_external_copies(db: Session, vms: list[VirtualMachine]) -> dict[int, datetime]:
+    if not get_engine().uses_pbs:
+        # The copies on the disks are the backups (direct_contents.record_backups).
+        return {vm.id: vm.last_backup_at for vm in vms if vm.last_backup_at is not None}
     disks = {disk.id: disk for disk in db.scalars(select(ExternalDisk))}
     runs = [
         run

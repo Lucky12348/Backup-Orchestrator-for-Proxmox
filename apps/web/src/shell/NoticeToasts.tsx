@@ -1,7 +1,8 @@
 import { useEffect, useRef } from "react";
 
 import { useBackupMode } from "../backupMode";
-import { translations, type TranslationDictionary } from "../i18n";
+import type { TranslationDictionary } from "../i18n";
+import { languageOf } from "../i18nDirect";
 import { noticeTitle, type Notice } from "../notices";
 import { useToast } from "../ui/toast";
 import { directMessage } from "../views/disks/directModel";
@@ -22,7 +23,7 @@ export function NoticeToasts({ notices, onShown, t }: { notices: Notice[]; onSho
         tone: notice.tone,
         title:
           mode === "direct" && notice.code && notice.code in t.direct.errors
-            ? directMessage({ code: notice.code, message: notice.message, params: notice.params }, t.direct.errors, t === translations.fr ? "fr" : "en")
+            ? directMessage({ code: notice.code, message: notice.message, params: notice.params }, t.direct.errors, languageOf(t))
             : noticeTitle(notice, codeTables(t)),
       });
       onShown(notice.id);

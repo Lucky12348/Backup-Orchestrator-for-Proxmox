@@ -5,6 +5,7 @@ import { CalendarClock, ChevronDown, HardDrive, Search, ShieldCheck, Trash2, Unp
 import { Link, useLocation } from "react-router-dom";
 
 import { getActivityFeed, type ActivityItem } from "../../api";
+import { useBackupMode } from "../../backupMode";
 import { cn } from "../../components/ui/utils";
 import { StatusIcon, type StatusKind } from "../../ui/StatusIcon";
 import { HANDOFF_CODES } from "../../handoff";
@@ -36,10 +37,10 @@ import {
 const STATE_KIND: Record<ActivityState, StatusKind | null> = { ok: "success", failed: "failed", running: "running", info: null };
 const TYPE_ICON: Record<ActivityType, typeof HardDrive> = { backup: HardDrive, eject: Unplug, verify: ShieldCheck, repair: Wrench, detection: HardDrive, planning: CalendarClock };
 
-/** Failure step code → its translated label (usb_device_not_found…). */
-function handoffStepTexts(t: TranslationDictionary): Record<string, string> {
+/** Failure step code → its translated label (usb_device_not_found, copy_disk_full…). */
+function failureTexts(t: TranslationDictionary, direct: boolean): Record<string, string> {
   const entries = HANDOFF_CODES.map((code) => [code, t.handoff[code].step]);
-  return Object.fromEntries(entries);
+  return { ...Object.fromEntries(entries), ...(direct ? t.direct.failure : {}) };
 }
 
 const select = "h-8 rounded-lg border border-solid border-border bg-subtle px-2 text-[13px] text-fg outline-none focus:border-accent";
@@ -79,7 +80,8 @@ export function ActivityView({ language, t, refreshKey, onCleanup, cleaning, fet
   }, [load, refreshKey]);
   useReconnect(() => void load());
 
-  const stepTexts = useMemo(() => handoffStepTexts(t), [t]);
+  const direct = useBackupMode() === "direct";
+  const stepTexts = useMemo(() => failureTexts(t, direct), [direct, t]);
   const summary = (item: ActivityItem) => activitySummary(item, text.summary, language, stepTexts);
   const shown = filterActivity(items ?? [], filters, now, summary);
   const groups = groupActivity(shown, summary);

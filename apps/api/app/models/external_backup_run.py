@@ -58,7 +58,7 @@ class ExternalBackupRun(Base):
     verify_after_backup: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
     verify_only: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
     # Phase 5f.3 (B44): set when the disk is pulled out during the run
-    # ("during_sync" | "after_sync"): the run stops at once, the journal then
+    # ("during_sync" | "after_sync", "during_copy" | "after_copy" in direct mode): the run stops at once, the journal then
     # only takes the interruption line.
     interrupted: Mapped[str | None] = mapped_column(String(32), nullable=True)
     # B47: repair run (delete the damaged versions on the disk, sync, verify).

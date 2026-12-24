@@ -26,6 +26,7 @@ _JOURNAL_STEP = re.compile(r"^\[[^\]]+\] ([a-z][a-z0-9_]*)\b", re.MULTILINE)
 _STAGES: tuple[tuple[str, str], ...] = (
     ("handoff", "passthrough"), ("usb", "passthrough"), ("passthrough", "passthrough"), ("detect", "passthrough"),
     ("prepare", "mount"), ("mount", "mount"), ("datastore", "mount"), ("stale", "mount"), ("pbs_config", "mount"),
+    ("direct_mount", "disk_mount"), ("copy", "sync"), ("vzdump", "sync"),
     ("sync", "sync"), ("run_export", "sync"), ("export", "sync"), ("repair", "sync"), ("delete", "sync"),
     ("cleanup", "cleanup"), ("prune", "cleanup"), ("gc", "cleanup"), ("contents", "cleanup"),
     ("verify", "verify"),
@@ -74,6 +75,7 @@ def _kind(run: Any) -> str:
 
 def run_finished(run: Any, disk: Any) -> None:
     """End of a backup, verification or repair run (external_backups)."""
+    from app.services.engines import get_engine
     from app.services.run_control import CANCELLED_STEP
 
     status = getattr(getattr(run, "status", None), "value", getattr(run, "status", None))
@@ -83,7 +85,9 @@ def run_finished(run: Any, disk: Any) -> None:
     if getattr(run, "current_step", None) == CANCELLED_STEP:
         released = not getattr(disk, "pbs_handoff_slot", None)
         # B59: the operator's choice, not a problem, unless the disk stayed on the VM.
-        reason = catalog.STOP_REASONS["cancelled" if released else "cancelled_not_released"]
+        # In direct mode the disk stays mounted on the host.
+        after = "cancelled" if get_engine().uses_pbs else "cancelled_direct"
+        reason = catalog.STOP_REASONS[after if released else "cancelled_not_released"]
         emit("run_interrupted", disk=disk, dedup=dedup, level="info" if released else "warning", params={"kind": kind, "detail": reason})
         return
     if getattr(run, "interrupted", None):

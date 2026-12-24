@@ -46,6 +46,7 @@ from app.services.host_agent import HostAgentError, get_host_agent_client
 logger = logging.getLogger(__name__)
 
 CAPABILITY = "direct-disk"
+CLEAN_CAPABILITY = "direct-disk-clean-dump"
 MOUNT_ROOT = "/mnt/pbo"
 WATCH_INTERVAL_SECONDS = 30.0
 POLL_SECONDS = 1.0
@@ -115,6 +116,17 @@ def _state(disk: ExternalDisk, fields: dict[str, Any] | None, *, describe: bool 
     if fields:
         payload["volume"] = _volume(fields)
     return _agent("state", payload)
+
+
+def host_state(disk: ExternalDisk) -> dict[str, Any]:
+    """The prepared disk as the host sees it now."""
+    return _state(disk, _active(disk.direct))
+
+
+def clean_dump(disk: ExternalDisk, upid: str, names: list[str]) -> list[str]:
+    """Removes what one vzdump task left unfinished on the disk; the names removed."""
+    fields = _active(disk.direct) or {}
+    return list(_agent("clean-dump", {"serial": disk.serial_number, "volume": _volume(fields), "upid": upid, "names": names}).get("removed") or [])
 
 
 # --- operations -----------------------------------------------------------------------
@@ -354,6 +366,69 @@ def replace_recovery_key(db: Session, disk: ExternalDisk, recovery_key: str) -> 
     return disk
 
 
+# --- for a backup run ----------------------------------------------------------------------
+def _wait_turn(disk_id: int, checkpoint: Callable[[], None]) -> None:
+    while is_running(disk_id):
+        checkpoint()
+        time.sleep(POLL_SECONDS)
+
+
+def make_ready(db: Session, disk: ExternalDisk, checkpoint: Callable[[], None]) -> None:
+    """Unlocks and mounts the disk, enables its storage, in the thread of the
+    run. What the host says decides, not the last known state."""
+    _wait_turn(disk.id, checkpoint)
+    db.refresh(disk)
+    db.refresh(disk.direct)
+    state = host_state(disk)
+    if state["mounted"] and state["volume_found"] and disk.direct.storage_enabled:
+        disk.direct.mounted = True
+        db.commit()
+        return
+    if not state["present"]:
+        raise DirectFailure("disk_absent", "The disk is not plugged in.")
+    _run_here(db, disk, "mount")
+
+
+def _run_here(db: Session, disk: ExternalDisk, kind: str, **values: Any) -> None:
+    """An operation in the calling thread; raises its failure."""
+    row = _begin(db, disk, kind)
+    try:
+        row.operation = {**(row.operation or {}), **values}
+        db.commit()
+    except BaseException:
+        _end(disk.id)
+        raise
+    _work(disk.id)
+    db.refresh(disk)
+    db.refresh(disk.direct)
+    operation = disk.direct.operation or {}
+    if operation.get("status") == "failed":
+        raise DirectFailure(operation["code"], operation["message"], **_params(operation.get("params")))
+
+
+def is_leaving(disk: ExternalDisk, run: ExternalBackupRun) -> bool:
+    """The run was ejecting the disk when PBO stopped: it only has to finish."""
+    operation = (disk.direct.operation if disk.direct else None) or {}
+    return operation.get("kind") == "eject" and operation.get("status") == "running" and operation.get("run_id") == run.id
+
+
+def eject_within_run(db: Session, disk: ExternalDisk, run: ExternalBackupRun) -> bool:
+    """Last step of a backup. Never raises: the backup itself succeeded."""
+    from app.services.disk_eject import AUTO_EJECTED_MESSAGE
+    from app.services.external_backups import append_external_backup_run_log
+
+    try:
+        _wait_turn(disk.id, lambda: None)
+        _run_here(db, disk, "eject", run_id=run.id)
+    except Exception as exc:  # noqa: BLE001 - told in the journal, the backup stays a success
+        db.rollback()
+        reason = exc.message if isinstance(exc, DirectFailure) else f"unexpected error ({type(exc).__name__})"
+        append_external_backup_run_log(db, run.id, step="eject_not_finished", message=f"Automatic eject failed: {reason}", stream="stderr")
+        return False
+    append_external_backup_run_log(db, run.id, step="ejected", message=AUTO_EJECTED_MESSAGE)
+    return True
+
+
 # --- the work, in the thread --------------------------------------------------------------
 def _do_prepare(db: Session, disk: ExternalDisk, resumed: bool) -> None:
     row = disk.direct
@@ -392,6 +467,9 @@ def _do_mount(db: Session, disk: ExternalDisk, resumed: bool) -> None:
     _apply_usage(disk, state)
     _step(db, disk, "storage")
     _enable_storage(db, row, state)
+    from app.services.direct_contents import after_mount
+
+    after_mount(db, disk)
 
 
 def _enable_storage(db: Session, row: DirectDisk, state: dict[str, Any]) -> None:
@@ -452,6 +530,7 @@ def eject(db: Session, disk_id: int) -> ExternalDisk:
         raise DirectFailure("run_active", "A run is using this disk.")
     if not disk.connected:
         raise DirectFailure("disk_not_connected", "The disk is not plugged in.")
+    _refuse_vzdump(disk)
     name = str(_state(disk, None)["id"])
     row = _begin(db, disk, "eject")
     try:
@@ -469,15 +548,37 @@ def eject(db: Session, disk_id: int) -> ExternalDisk:
     return disk
 
 
+def _refuse_vzdump(disk: ExternalDisk) -> None:
+    """A Proxmox backup of several machines has no file open between two of them:
+    the agent alone would not see that it still needs the disk."""
+    from app.services import direct_backup
+
+    storage_id = disk.direct.storage_id if disk.direct else None
+    try:
+        busy = direct_backup.tasks_using(storage_id) if storage_id else []
+    except Exception as exc:  # noqa: BLE001 - Proxmox silent: the agent still refuses a disk in use
+        logger.info("Direct disk %s: Proxmox tasks not read (%s)", disk.id, type(exc).__name__)
+        return
+    if busy:
+        raise DirectFailure("disk_in_use", "The disk is in use by a Proxmox backup.", users=[{"pid": None, "name": "vzdump"}])
+
+
 def _do_eject(db: Session, disk: ExternalDisk, resumed: bool) -> None:
-    from app.services.disk_eject import EJECT_NOT_FINISHED_STEP  # what the UI knows as a failed eject
+    from app.services.disk_eject import EJECT_NOT_FINISHED_STEP, EJECT_SUCCESS_MESSAGE  # what the UI knows as a failed eject
+    from app.services.run_log import run_kind
 
     run = db.get(ExternalBackupRun, (disk.direct.operation or {}).get("run_id") or 0)
     if run is None:
         raise DirectFailure("interrupted", "The eject was interrupted: start it again.")
+    within_backup = run_kind(run, disk) == "backup"  # the run goes on after its eject
     try:
         _eject_steps(db, disk, run)
+        if not within_backup:
+            _finish_run(db, run, BackupRunStatus.SUCCESS, EJECT_SUCCESS_MESSAGE, "ejected")
     except DirectFailure as exc:
+        if within_backup:
+            _back_in_service(db, disk)
+            raise
         if exc.code == "disk_in_use":
             users = ", ".join(str(user.get("name")) + (f" ({user['pid']})" if user.get("pid") else "") for user in exc.params.get("users") or [])
             _log(db, run, IN_USE.format(users=users or "another program"), error=True)
@@ -488,14 +589,16 @@ def _do_eject(db: Session, disk: ExternalDisk, resumed: bool) -> None:
         raise
     except Exception:
         db.rollback()
-        _finish_run(db, run, BackupRunStatus.FAILED, "Unexpected error.", EJECT_NOT_FINISHED_STEP)
+        if not within_backup:
+            _finish_run(db, run, BackupRunStatus.FAILED, "Unexpected error.", EJECT_NOT_FINISHED_STEP)
         raise
 
 
 def _eject_steps(db: Session, disk: ExternalDisk, run: ExternalBackupRun) -> None:
-    from app.services.disk_eject import EJECT_SUCCESS_MESSAGE, mark_disk_ejected
+    from app.services.disk_eject import mark_disk_ejected
 
     row = disk.direct
+    _refuse_vzdump(disk)
     if row.storage_enabled:
         try:
             _disable_storage(db, row)
@@ -511,7 +614,6 @@ def _eject_steps(db: Session, disk: ExternalDisk, run: ExternalBackupRun) -> Non
     row.mounted = False
     mark_disk_ejected(disk)
     _publish(db, disk)
-    _finish_run(db, run, BackupRunStatus.SUCCESS, EJECT_SUCCESS_MESSAGE, "ejected")
 
 
 def _back_in_service(db: Session, disk: ExternalDisk) -> None:
@@ -578,6 +680,9 @@ def pulled(db: Session, disk: ExternalDisk) -> None:
     db.commit()
     db.refresh(disk)
     disk_events.publish_report_events([], [disk] if was_connected else [], [] if was_connected else [disk])
+    from app.services.direct_backup import interrupt
+
+    interrupt(db, disk)  # first: a VM may wait for this disk
     notifications.unsafe_removal(disk)
     _clean(db, disk)
 
@@ -588,6 +693,11 @@ def _clean(db: Session, disk: ExternalDisk) -> None:
     except DirectFailure:
         return  # the operation in progress ends first; the watch comes back
     _spawn(_work, disk.id, False)
+
+
+def refresh_usage(disk: ExternalDisk) -> None:
+    """Room left on the disk, asked to the host now."""
+    _apply_usage(disk, host_state(disk))
 
 
 def _apply_usage(disk: ExternalDisk, state: dict[str, Any]) -> None:
@@ -613,7 +723,7 @@ def reconcile(db: Session) -> None:
                 continue
             _running.add(disk.id)  # nothing can start or end while this is read
         db.refresh(row)
-        if (row.operation or {}).get("status") == "running":
+        if (row.operation or {}).get("status") == "running" and not _belongs_to_backup(db, disk, row):
             _spawn(_work, disk.id, True)
             continue
         _end(disk.id)
@@ -622,6 +732,12 @@ def reconcile(db: Session) -> None:
         except DirectFailure as exc:
             db.rollback()
             logger.info("Direct disk %s not checked (%s)", disk.id, exc.code)
+
+
+def _belongs_to_backup(db: Session, disk: ExternalDisk, row: DirectDisk) -> bool:
+    """The eject of a backup that PBO did not finish: the run does it again."""
+    run = db.get(ExternalBackupRun, (row.operation or {}).get("run_id") or 0)
+    return run is not None and is_leaving(disk, run) and run.status == BackupRunStatus.RUNNING and run.auto_eject_after_success
 
 
 def _reconcile_disk(db: Session, disk: ExternalDisk, row: DirectDisk) -> None:
@@ -653,18 +769,31 @@ def _reconcile_disk(db: Session, disk: ExternalDisk, row: DirectDisk) -> None:
         logger.warning("Direct disk %s: Proxmox storage not updated (%s)", disk.id, exc)
     if row.public() != before:
         _publish(db, disk)
+    if row.mounted and row.storage_enabled:
+        from app.services.direct_backup import clean_leftovers
+
+        clean_leftovers(db, disk)
 
 
 async def watch(session_factory: Callable[[], Session], interval_seconds: float = WATCH_INTERVAL_SECONDS) -> None:
-    """At the start of the app, then every 30 s."""
+    """At the start of the app, then every 30 s. The first time, the backups that
+    a stop of PBO left unfinished go on."""
+    from app.services.direct_backup import resume_runs
 
     def once() -> None:
         with session_factory() as db:
             reconcile(db)
 
+    to_resume = True
     while True:
         try:
             await asyncio.to_thread(once)
         except Exception as exc:  # noqa: BLE001
             logger.warning("Direct disk watch failed (%s)", type(exc).__name__)
+        try:
+            if to_resume:
+                await asyncio.to_thread(resume_runs, session_factory)
+                to_resume = False
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("Unfinished backups not resumed (%s)", type(exc).__name__)
         await asyncio.sleep(interval_seconds)

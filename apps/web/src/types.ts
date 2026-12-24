@@ -377,6 +377,31 @@ export interface ExternalBackupPreview {
   loop_image_size_warning: boolean;
 }
 
+/** What Proxmox does not save of a machine: "Backup" option off, folder or device of the host. */
+export interface ExcludedVolume {
+  volume: string;
+  path: string;
+  reason: "no_backup" | "bind_mount" | "device";
+}
+
+/** Direct mode (Phase 8.4): the copy of one machine by vzdump, in a run. */
+export interface MachineCopy {
+  group: string;
+  name: string | null;
+  status: "waiting" | "running" | "done" | "failed" | "cancelled" | "interrupted" | "skipped";
+  started_at: string | null;
+  finished_at: string | null;
+  size_bytes: number | null;
+  written_bytes: number | null;
+  /** VM only: vzdump gives no percentage for a container. */
+  percent: number | null;
+  speed: string | null;
+  /** Why it was not copied (t.direct.machine). */
+  code: string | null;
+  reason: string | null;
+  excluded: ExcludedVolume[];
+}
+
 export interface ExternalBackupRun {
   id: number;
   disk_id: number;
@@ -423,6 +448,8 @@ export interface ExternalBackupRun {
   /** The running PBS task can be stopped (API mode). */
   cancellable?: boolean;
   cancel_requested?: boolean;
+  /** Direct mode, single run only. */
+  machines?: MachineCopy[] | null;
   mode: ExternalBackupMode;
   created_at: string;
 }

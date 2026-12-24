@@ -1,9 +1,11 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { RepairButton } from "../views/disks/DiskBits";
 import { ArrowDown, Download, Loader2, Minimize2 } from "lucide-react";
 import { DiskTag } from "../views/disks/DiskTag";
 import { CloseButton } from "../ui/CloseButton";
 import { StatusIcon, type StatusKind } from "../ui/StatusIcon";
+import { useBackupMode } from "../backupMode";
+import { ExcludedList } from "../views/disks/ExcludedList";
 
 import { CancelRunButton, canCancel, cancelKind, isStopping, useCancelRun } from "./CancelRun";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "../components/ui/dialog";
@@ -15,6 +17,9 @@ import {
   clockTime,
   copySummary,
   currentActivity,
+  currentMachine,
+  currentStep,
+  excludedVolumes,
   isAtBottom,
   runPercent,
   entryText,
@@ -23,16 +28,18 @@ import {
   formatBytes,
   formatDuration,
   formatRate,
+  isDirectRun,
   isEjectRun,
   isRunning,
   journalText,
   LEVEL_LABEL,
+  machineSeconds,
+  machinesSummary,
   resourceRows,
   RUN_STEPS,
   runSteps,
   type RunStepKey,
   runStats,
-  stepIndex,
   stepStates,
   stepTimings,
   type JournalEntry,
@@ -77,8 +84,11 @@ export function LiveRunModal({ t, language }: { t: TranslationDictionary; langua
   );
 }
 
-export function RunView({ run, t, language }: { run: RunLike; t: TranslationDictionary; language: Language }) {
+export function RunView({ run: loaded, t, language }: { run: RunLike; t: TranslationDictionary; language: Language }) {
   const monitor = useRunMonitor();
+  // Before its details are read, a run only holds what the events gave.
+  const direct = useBackupMode() === "direct";
+  const run = direct && !isDirectRun(loaded) ? { ...loaded, machines: [] } : loaded;
   const text = t.runModal;
   const lang = language === "fr" ? "fr" : "en";
   const entries: JournalEntry[] = (monitor.journal?.entries ?? []) as JournalEntry[];
@@ -109,7 +119,8 @@ export function RunView({ run, t, language }: { run: RunLike; t: TranslationDict
   const target = monitor.journal?.target_datastore ?? run.target_datastore;
   const diskName = monitor.diskName(run.disk_id) ?? run.disk_name ?? `#${run.disk_id}`;
   const activity = currentActivity(steps, states, entries);
-  const phase = stepIndex(run.current_step);
+  const phase = currentStep(run);
+  const machine = currentMachine(run);
 
   const title = eject
     ? run.status === "failed"
@@ -126,7 +137,9 @@ export function RunView({ run, t, language }: { run: RunLike; t: TranslationDict
           ? text.title.repairFailed
           : run.verify_only
             ? text.title.verifyFailed
-            : text.title.failed
+            : run.current_step === "copy_partial"
+              ? t.direct.run.partial
+              : text.title.failed
       : run.repair
         ? run.status === "success"
           ? text.title.repairOk
@@ -136,26 +149,29 @@ export function RunView({ run, t, language }: { run: RunLike; t: TranslationDict
           ? text.title.verifyOk
           : text.title.verify
         : run.status === "success"
-          ? states[RUN_STEPS.indexOf("eject")] === "done"
+          ? states[steps.indexOf("eject")] === "done"
             ? text.title.success
             : text.title.successKeep
-          : phase === RUN_STEPS.indexOf("eject")
+          : phase === "eject"
             ? text.title.ejecting
-            : phase === RUN_STEPS.indexOf("verify")
+            : phase === "verify"
               ? text.title.verify
-              : phase === RUN_STEPS.indexOf("cleanup")
+              : phase === "cleanup"
                 ? text.title.cleanup
                 : text.title.running;
 
   const headerKind: StatusKind = running ? "running" : run.status === "success" ? "success" : cancelled ? "skipped" : "failed";
 
+  // Direct mode: how many machines, the size, how long, what was left out.
+  const outcome = run.machines?.length ? (running ? null : machinesSummary(run, t.direct.run, stats.elapsedSeconds, lang)) : summary ? copySummary(summary, text, lang) : null;
   const statsLine = [
-    summary
-      ? copySummary(summary, text, lang)
+    machine ? fill(t.direct.run.machine, { n: machine.n, total: machine.total, guest: machine.machine.name ?? machine.machine.group }) : null,
+    outcome
+      ? outcome
       : stats.transferredBytes !== null
         ? fill(text.transferred, { bytes: formatBytes(stats.transferredBytes, lang) })
         : null,
-    formatRate(stats.rate, lang),
+    direct && !running ? null : formatRate(stats.rate, lang),
     running && stats.remainingSeconds !== null ? fill(text.remaining, { duration: formatDuration(stats.remainingSeconds, lang) ?? "" }) : null,
   ]
     .filter(Boolean)
@@ -255,12 +271,14 @@ export function RunView({ run, t, language }: { run: RunLike; t: TranslationDict
 
       <div className="flex min-h-0 flex-1 flex-wrap overflow-auto border-0 border-t border-solid border-border">
         {resources.rows.length ? (
-          <ResourceList rows={resources.rows} pending={resources.pending} t={t} lang={lang} groupName={monitor.groupName} />
+          <ResourceList rows={resources.rows} pending={resources.pending} t={t} lang={lang} groupName={monitor.groupName} now={now}>
+            {running ? null : <ExcludedList items={excludedVolumes(run.machines)} t={t} className="mx-4 mb-4" />}
+          </ResourceList>
         ) : (
           <ActivityPanel
             activity={activity}
             kind={running ? "running" : activity.step && states[steps.indexOf(activity.step)] === "failed" ? (cancelled ? "skipped" : "failed") : "success"}
-            running={running} t={t} lang={lang} summary={summary ? copySummary(summary, text, lang) : null} />
+            running={running} t={t} lang={lang} summary={outcome} />
         )}
         <div className="flex min-w-0 flex-[1.6_1_420px] flex-col bg-console">
           <div className="flex flex-wrap items-center gap-1.5 border-0 border-b border-solid border-border px-3.5 py-2">
@@ -317,7 +335,7 @@ export function RunView({ run, t, language }: { run: RunLike; t: TranslationDict
           </label>
         ) : null}
         <span className="flex-1" />
-        {run.status === "failed" && (run.current_step === "verify_failed" || run.current_step === "disk_pulled") ? (
+        {!direct && run.status === "failed" && (run.current_step === "verify_failed" || run.current_step === "disk_pulled") ? (
           <RepairButton diskId={run.disk_id} t={t} />
         ) : null}
         {running ? (
@@ -422,7 +440,34 @@ export function StepBar({
   );
 }
 
-const ROW_KIND: Record<ResourceRow["state"], StatusKind> = { done: "success", running: "running", failed: "failed", pending: "pending" };
+const ROW_KIND: Record<ResourceRow["state"], StatusKind> = { done: "success", running: "running", failed: "failed", pending: "pending", skipped: "skipped" };
+
+/** Direct mode. VM: percentage and speed. Container: vzdump gives no percentage, so what is written and for how long. */
+function machineFacts(row: ResourceRow, t: TranslationDictionary, lang: "fr" | "en", now: number): string {
+  const { machine } = row;
+  if (!machine) return "";
+  const text = t.direct.run;
+  const duration = formatDuration(machineSeconds(machine, now), lang);
+  switch (row.state) {
+    case "done":
+      return [formatBytes(machine.size_bytes, lang), duration].filter(Boolean).join(" · ");
+    case "running":
+      return [
+        machine.percent !== null ? `${Math.floor(machine.percent)} %` : null,
+        machine.written_bytes ? fill(text.written, { size: formatBytes(machine.written_bytes, lang) }) : null,
+        formatRate(machine.speed, lang),
+        duration,
+      ]
+        .filter(Boolean)
+        .join(" · ");
+    case "failed":
+      return text.failed;
+    case "skipped":
+      return machine.status === "cancelled" ? t.runModal.stepCancelled : text.skipped;
+    default:
+      return t.runModal.waiting;
+  }
+}
 
 function ResourceList({
   rows,
@@ -430,14 +475,19 @@ function ResourceList({
   t,
   lang,
   groupName,
+  now,
+  children,
 }: {
   rows: ResourceRow[];
   pending: number;
   t: TranslationDictionary;
   lang: "fr" | "en";
   groupName: (group: string) => string | undefined;
+  now: number;
+  children?: ReactNode;
 }) {
   const text = t.runModal;
+  const reasons = t.direct.machine as Record<string, string>;
   const done = rows.filter((row) => row.state === "done").length;
   return (
     <div className="flex min-w-0 flex-[1_1_320px] flex-col border-r border-border">
@@ -451,9 +501,18 @@ function ResourceList({
           <div key={row.group} className={cn("flex items-center gap-2.5 px-4 py-2", row.state === "running" && "bg-hover")} data-resource={row.state}>
             <StatusIcon kind={ROW_KIND[row.state]} />
             <span className="w-11 font-mono text-[11px] text-faint">{row.group}</span>
-            <span className={cn("min-w-0 flex-1 truncate text-[13px]", row.state === "pending" ? "text-faint" : "text-fg")}>{groupName(row.group) ?? row.group}</span>
+            <span className="flex min-w-0 flex-1 flex-col">
+              <span className={cn("truncate text-[13px]", row.state === "pending" ? "text-faint" : "text-fg")}>{groupName(row.group) ?? row.machine?.name ?? row.group}</span>
+              {row.machine?.code && row.state === "failed" ? (
+                <span className="text-xs leading-snug text-danger-text" title={row.machine.reason ?? undefined} data-machine-failure={row.machine.code}>
+                  {reasons[row.machine.code] ?? row.machine.reason}
+                </span>
+              ) : null}
+            </span>
             <span className="text-xs text-faint">
-              {row.state === "pending"
+              {row.machine
+                ? machineFacts(row, t, lang, now)
+                : row.state === "pending"
                 ? text.waiting
                 : row.state === "running" && !row.bytes
                   ? text.inProgress
@@ -464,11 +523,14 @@ function ResourceList({
           </div>
         ))}
         {pending > 0 ? <p className="px-4 py-2 text-[13px] text-faint">{fill(text.pendingMore, { n: pending })}</p> : null}
+        {children}
       </div>
     </div>
   );
 }
 
+/** Lines written by PBS or by vzdump, verbatim; PBO's own have no tag. */
+const SOURCE_TAG: Record<JournalEntry["source"], string | null> = { pbo: null, pbs: "PBS", proxmox: "Proxmox" };
 const LEVEL_COLOR = { info: "text-accent-text", ok: "text-success-text", warn: "text-warning-text", err: "text-danger-text" } as const;
 
 /**
@@ -521,7 +583,7 @@ export function LogLines({
         <div key={index} className="flex gap-2.5" data-level={entry.level} data-source={entry.source}>
           <span className="shrink-0 text-faint">{clockTime(entry.at)}</span>
           <span className={cn("w-[38px] shrink-0", LEVEL_COLOR[entry.level])}>{LEVEL_LABEL[entry.level]}</span>
-          {entry.source === "pbs" ? <span className="mt-px h-[17px] shrink-0 self-start rounded bg-fg/10 px-1 text-[10px] leading-[17px] text-muted">PBS</span> : null}
+          {SOURCE_TAG[entry.source] ? <span className="mt-px h-[17px] shrink-0 self-start rounded bg-fg/10 px-1 text-[10px] leading-[17px] text-muted">{SOURCE_TAG[entry.source]}</span> : null}
           <span className="min-w-0 break-words text-console-fg">
             {entryText(entry, templates, lang)}
             {entry.count > 1 ? <span className="text-faint"> ×{entry.count}</span> : null}

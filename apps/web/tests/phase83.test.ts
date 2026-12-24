@@ -11,6 +11,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 
 import { translations } from "../src/i18n.ts";
+import { dictionary } from "../src/i18nDirect.ts";
 import { ApiError, noticeFromError } from "../src/notices.ts";
 import { nextStep, normalizeStep, previousStep, visibleSteps } from "../src/setup/logic.ts";
 import type { DirectDiskInfo, DirectOperation } from "../src/types.ts";
@@ -58,7 +59,7 @@ test("states: to prepare, ready, locked, mounted; the operation in progress wins
   for (const status of ["ejected", "unplugged", "pulled", "rejected", "ignored"]) assert.equal(directView(disk(info({ state: "locked" })), status), null);
 });
 
-test("actions: prepare a new disk, mount a prepared one, a recovery key only when encrypted; no backup nor verification", () => {
+test("actions: prepare a new disk, mount a prepared one, a recovery key only when encrypted; a backup once it is prepared", () => {
   assert.deepEqual(directActions(disk(null), "new"), ["prepare"]);
   assert.deepEqual(directActions(disk(info({ state: "unprepared" })), "approved"), ["prepare"]);
   assert.deepEqual(directActions(disk(info({ state: "locked" })), "approved"), ["mount", "prepareAgain", "recoveryKey"]);
@@ -67,6 +68,9 @@ test("actions: prepare a new disk, mount a prepared one, a recovery key only whe
   for (const status of ["ejected", "unplugged", "rejected", "running"]) assert.deepEqual(directActions(disk(info()), status), []);
   const common = { id: 1, serial_number: "S", display_name: "D", capacity_gb: 1, connected: true, trusted: true };
   assert.deepEqual(diskActions(common, "approved", "direct"), ["eject", "rescan"]);
+  assert.deepEqual(diskActions({ ...common, direct_disk: info({ state: "unprepared" }) }, "approved", "direct"), ["eject", "rescan"]);
+  // The run mounts a locked disk by itself.
+  for (const state of ["ready", "locked", "mounted"] as const) assert.deepEqual(diskActions({ ...common, direct_disk: info({ state }) }, "approved", "direct"), ["backup", "eject", "rescan"]);
   assert.deepEqual(diskActions(common, "approved"), ["backup", "eject", "rescan"], "PBS mode: unchanged");
 });
 
@@ -222,7 +226,7 @@ const detail = (direct: DirectDiskInfo | null, status = "approved", overrides = 
       row: { disk: { ...fullDisk, direct_disk: direct, ...overrides }, status },
       runs: [],
       language: "fr",
-      t: fr,
+      t: dictionary("fr", mode),
       onBackup: () => undefined,
       onEject: () => undefined,
       starting: false,
@@ -234,14 +238,16 @@ const detail = (direct: DirectDiskInfo | null, status = "approved", overrides = 
     mode,
   );
 
-test("disk panel: Mount on a locked disk, Eject on a mounted one, nothing about PBS nor a backup button", () => {
+test("disk panel: Mount on a locked disk, Eject on a mounted one, the backup button once prepared, nothing about PBS", () => {
   const locked = detail(info({ state: "locked" }));
   assert.ok(locked.includes('data-action="mount"') && locked.includes("Déverrouiller et monter") && locked.includes("Éjecter"));
   const mounted = detail(info());
   assert.ok(!mounted.includes('data-action="mount"') && mounted.includes("Éjecter") && mounted.includes("pbo-wxd2da1l1e7c"));
   for (const markup of [locked, mounted, detail(null), detail(null, "new", { trusted: false })]) {
-    assert.ok(!/PBS|Lancer une sauvegarde|datastore/i.test(markup), markup);
+    assert.ok(!/PBS|datastore|prochaine version/i.test(markup), markup);
   }
+  for (const markup of [locked, mounted]) assert.ok(markup.includes("Lancer une sauvegarde"));
+  for (const markup of [detail(null), detail(null, "new", { trusted: false })]) assert.ok(!markup.includes("Lancer une sauvegarde"));
   assert.ok(detail(info({ state: "ready", encrypted: false })).includes(">Monter<"));
 });
 
@@ -276,25 +282,26 @@ test("disk card: the direct state replaces « Approved »", () => {
   assert.ok(card(info()).includes("Monté") && !card(info()).includes("Approuvé"));
 });
 
-test("disk sheet: no contents, retention nor verification of a PBS datastore", () => {
+test("disk sheet: the contents and a backup, no retention nor verification", () => {
   const sheet = (mode: "pbs" | "direct") =>
     render(
-      createElement(ui.Routes, null, createElement(ui.Route, { path: "/disks/:id", element: createElement(ui.DiskSheetView, { disks: [fullDisk], runs: [], alerts: [], language: "fr", t: fr, onChanged: () => undefined }) })),
+      createElement(ui.Routes, null, createElement(ui.Route, { path: "/disks/:id", element: createElement(ui.DiskSheetView, { disks: [fullDisk], runs: [], alerts: [], language: "fr", t: dictionary("fr", mode), onChanged: () => undefined }) })),
       mode,
       "/disks/7",
     );
   const direct = sheet("direct");
-  assert.ok(direct.includes("data-direct=") && !direct.includes('id="contents-title"') && !/PBS|Vérifier la copie/.test(direct));
+  assert.ok(direct.includes('id="contents-title"') && direct.includes("data-sheet-backup") && !/PBS|datastore|Vérifier la copie|Rétention/.test(direct));
   const pbs = sheet("pbs");
   assert.ok(pbs.includes('id="contents-title"') && pbs.includes("Vérifier la copie") && !pbs.includes("data-direct="));
 });
 
 test("disk menu: the direct actions, the same as the buttons", () => {
   const keys = (direct: DirectDiskInfo | null, mode = "direct") => ui.diskMenuKeys({ ...fullDisk, direct_disk: direct }, [], mode).map((item: { key: string }) => item.key);
-  assert.deepEqual(keys(info({ state: "locked" })), ["mount", "prepareAgain", "recoveryKey", "eject", "open", "rename", "copySerial", "hide"]);
+  assert.deepEqual(keys(info({ state: "locked" })), ["backup", "mount", "prepareAgain", "recoveryKey", "eject", "open", "rename", "copySerial", "hide"]);
+  assert.ok(!keys(null).includes("backup"), "not prepared yet");
   assert.deepEqual(keys(info(), "pbs").slice(0, 2), ["backup", "verify"]);
   const busy = ui.diskMenuKeys({ ...fullDisk, direct_disk: info({ operation: operation() }) }, [], "direct");
-  assert.ok(busy.filter((item: { key: string }) => ["eject", "recoveryKey", "hide"].includes(item.key)).every((item: { disabled: boolean }) => item.disabled));
+  assert.ok(busy.filter((item: { key: string }) => ["backup", "eject", "recoveryKey", "hide"].includes(item.key)).every((item: { disabled: boolean }) => item.disabled));
 });
 
 const noop = () => undefined;

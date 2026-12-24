@@ -16,6 +16,24 @@ class ExternalBackupRunRequest(BaseModel):
     smart_override: bool = False
 
 
+class DirectCopyRead(UTCDateTimeModel):
+    """One VM or container of a run in direct mode."""
+
+    group: str
+    name: str | None
+    # waiting | running | done | failed | cancelled | interrupted | skipped
+    status: str
+    started_at: datetime | None
+    finished_at: datetime | None
+    size_bytes: int | None
+    written_bytes: int | None
+    percent: float | None  # VM only: vzdump gives none for a container
+    speed: str | None
+    code: str | None
+    reason: str | None
+    excluded: list[dict[str, str]]
+
+
 class ExternalBackupRunRead(UTCDateTimeModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -65,6 +83,8 @@ class ExternalBackupRunRead(UTCDateTimeModel):
     verify_only: bool | None = None
     interrupted: str | None = None
     repair: bool | None = None
+    # Direct mode: the VMs and containers of the run (DirectCopy.public).
+    machines: list[DirectCopyRead] | None = None
     created_at: datetime
 
 

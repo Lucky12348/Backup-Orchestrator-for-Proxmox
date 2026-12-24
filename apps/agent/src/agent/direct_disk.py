@@ -40,6 +40,8 @@ from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
 from typing import Any
 
+from agent import dump_files
+
 logger = logging.getLogger("agent.direct_disk")
 
 NAME_PREFIX = "pbo-"
@@ -1241,6 +1243,73 @@ class DirectDisks:
                 raise DirectDiskError("mountpoint_unsafe", f"{path}/dump exists and is not a directory.", path=f"{path}/dump")
         except FileNotFoundError:
             target.mkdir(mode=0o755)
+
+    # --- unfinished backups -------------------------------------------------------
+
+    def clean_dump(self, serial: str, volume: Volume, *, upid: str, names: list[str]) -> dict[str, Any]:
+        """Removes what one vzdump task left unfinished (agent/dump_files.py):
+        exact names only, once the task is over, on the volume PBO prepared."""
+        task = dump_files.parse_task(upid)
+        if task is None:
+            raise DirectDiskError("task_invalid", "This is not the identifier of a vzdump task for one machine.")
+        for name in names:
+            if not dump_files.is_unfinished_name(name, task):
+                raise DirectDiskError("file_refused", "Only an unfinished file of this very task can be removed.")
+        key = disk_key(serial)
+        with self._lock:
+            current = self._running.get(key)
+            if current is not None:
+                raise DirectDiskError("disk_busy", "Another operation is running on this disk.", kind=current["kind"], step=current["step"])
+            self._running[key] = {"kind": "clean_dump", "status": "running", "step": "check", "started_at": _now()}
+        try:
+            if dump_files.is_alive(task, _read(self.paths.proc / str(task.pid) / "stat")):
+                raise DirectDiskError("task_running", "The vzdump task is still running: nothing was removed.")
+            return {"ok": True, "removed": self._clean_dump(serial, volume, key, names)}
+        finally:
+            with self._lock:
+                self._running.pop(key, None)
+
+    def _clean_dump(self, serial: str, volume: Volume, key: str, names: list[str]) -> list[str]:
+        part = self._present(serial).partition(volume.partuuid)
+        if part is None:
+            raise DirectDiskError("volume_missing", "The partition PBO prepared is not on this disk any more.")
+        if volume.encrypted and _devno(part) not in (self._mapping(NAME_PREFIX + key) or {"under": []})["under"]:
+            raise DirectDiskError("mount_not_visible", "The volume of this disk is not unlocked.")
+        self._verify(serial, volume, key)
+        path = f"{MOUNT_ROOT}/{key}/dump"
+        try:
+            folder = dump_files.open_folder(str(self._on_host(path)))
+        except OSError:
+            raise DirectDiskError("mountpoint_unsafe", f"{path} is not a plain directory.", path=path) from None
+        try:
+            if self._devno_of(folder) != self._layers(key)[0]["devno"]:
+                raise DirectDiskError("mountpoint_unsafe", f"{path} is not on the disk.", path=path)
+            return [name for name in names if self._remove_unfinished(folder, path, name)]
+        finally:
+            os.close(folder)
+
+    def _devno_of(self, descriptor: int) -> str:
+        device = os.fstat(descriptor).st_dev
+        return f"{os.major(device)}:{os.minor(device)}"
+
+    def _remove_unfinished(self, folder: int, path: str, name: str) -> bool:
+        try:
+            info = os.stat(name, dir_fd=folder, follow_symlinks=False)
+        except FileNotFoundError:
+            return False  # vzdump removed it itself
+        if not dump_files.is_expected_kind(info, name):
+            raise DirectDiskError("file_refused", f"{name} is not what vzdump creates under this name.")
+        files = dump_files.files_of(folder, name)
+        users = self._processes_on(lambda opened: (opened.st_dev, opened.st_ino) in files)
+        users += [{"pid": None, "name": mount["path"]} for mount in self._mountinfo() if mount["path"].startswith(f"{path}/{name}")]
+        if users:
+            raise DirectDiskError("disk_in_use", f"{name} is still open.", users=users)
+        try:
+            dump_files.remove(folder, name)
+        except OSError as exc:
+            raise DirectDiskError("file_not_removed", f"{name} could not be removed: {exc.strerror}.") from None
+        logger.info("Direct disk: unfinished backup removed: %s", name)
+        return True
 
     # --- unmount ------------------------------------------------------------------
 

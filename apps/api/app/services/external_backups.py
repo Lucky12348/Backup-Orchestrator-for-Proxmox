@@ -151,9 +151,11 @@ def _detach_planned_runs(db: Session, run_ids: list[int]) -> None:
         return
     from sqlalchemy import update
 
-    from app.models import ScheduledBackupRun
+    from app.models import DirectCopy, ScheduledBackupRun
 
     db.execute(update(ScheduledBackupRun).where(ScheduledBackupRun.backup_run_id.in_(run_ids)).values(backup_run_id=None))
+    # Direct mode: what tells PBO's own files on a disk outlives the run.
+    db.execute(update(DirectCopy).where(DirectCopy.run_id.in_(run_ids)).values(run_id=None))
     db.flush()
 
 
@@ -226,6 +228,7 @@ def run_external_backup(
     confirm_lost: bool = False,
 ) -> ExternalBackupRun:
     engine = get_engine()  # refused first when the backup mode is not available
+    verify_after_backup = verify_after_backup and engine.verification_available
     if not confirmation:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -311,6 +314,15 @@ def run_external_backup(
             db, run.id, step="starting",
             message=f"USB 2.0 link ({disk.usb_speed_mbps} Mbit/s): the copy will be about 10× slower.",
         )
+    if estimate and not estimate.get("known") and estimate.get("machines"):
+        # Direct mode, a machine never copied: the size of its disks, a maximum.
+        append_external_backup_run_log(
+            db, run.id, step="starting",
+            message=(
+                f"Space check: at most {estimate['needed_bytes'] / 1024**3:.1f} GiB to copy, "
+                f"{estimate['free_bytes'] / 1024**3:.1f} GiB free."
+            ),
+        )
     if estimate and estimate.get("known"):
         append_external_backup_run_log(
             db, run.id, step="starting",
@@ -369,6 +381,8 @@ def _execute_external_backup_run(run_id: int) -> None:
             notifications.run_finished(run, disk)
             return
 
+        # Only an engine that finds its work again asks for a run already started.
+        resumed = run.status == BackupRunStatus.RUNNING
         run.status = BackupRunStatus.RUNNING
         run.current_step = "starting"
         run.progress_message = "Starting external backup execution."
@@ -376,6 +390,8 @@ def _execute_external_backup_run(run_id: int) -> None:
         db.commit()
         db.refresh(run)
         starting = "Starting the repair." if run.repair else "Starting the verification." if run.verify_only else "Starting external backup execution."
+        if resumed:
+            starting = "PBO restarted: the run goes on where it stopped."
         append_external_backup_run_log(db, run.id, step="starting", message=starting)
 
         try:
@@ -560,6 +576,9 @@ INTERRUPTION_MESSAGES = {
     "during_sync": "Interrupted: the disk was pulled out during the copy. The copy is incomplete and not guaranteed: the next backup starts with a verification.",
     # B46: a copy is finished only once its datastore is unmounted.
     "after_sync": "Interrupted: the disk was pulled out before its datastore was unmounted. The copy is not guaranteed: a verification is required.",
+    # Direct mode: no datastore, a copy is a file.
+    "during_copy": "Interrupted: the disk was pulled out during the copy. The machine being copied is not saved; its unfinished file is removed the next time the disk is mounted.",
+    "after_copy": "Interrupted: the disk was pulled out before it was ejected. The last copies are not guaranteed: start another backup.",
 }
 
 

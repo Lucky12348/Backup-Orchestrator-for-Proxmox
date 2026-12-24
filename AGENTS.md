@@ -930,10 +930,10 @@ should reach them — and every call is additionally protected with an
   `ctx.log`, raises on failure and never finishes the run.
 - `PbsEngine` looks its collaborators up in `external_backups` (`core.…`): that
   is where the tests replace them. Keep the `noqa: F401` imports there.
-- In `direct`, a backup, verification or repair answers 409
+- In `direct`, a verification, a repair or a planning started now answers 409
   `backup_mode_not_available`. A route carries the dependency that fits
   (`api/dependencies.py`): `PbsOnly` (it acts on PBS), `DirectOnly`,
-  `BackupsAvailable`; add new refused routes to `ENTRY_POINTS` in
+  `PlanningsAvailable`; add new refused routes to `ENTRY_POINTS` in
   `tests/test_engines.py`. The passthrough watch and the PBS sync do not start in
   this mode.
 - `tests/test_run_traces.py` replays 15 runs (backup, verification, repair,
@@ -944,7 +944,8 @@ should reach them — and every call is additionally protected with an
 ## Direct mode: the disk stays on the Proxmox host (Phase 8.3, read before touching it)
 
 User documentation and checks on a real host: `docs/DIRECT_MODE.md`.
-Backups come in 8.4, restores in 8.5, the choice in the wizard in 8.6.
+Backups: Phase 8.4 below. Verification, retention and plannings come in 8.4.1,
+restores in 8.5, the choice in the wizard in 8.6.
 
 - **Agent** (`apps/agent/src/agent/direct_disk.py`, host role, capability
   `direct-disk`): `/direct-disk/{state,prepare,mount,unmount,recovery-key}`. It
@@ -988,6 +989,35 @@ Backups come in 8.4, restores in 8.5, the choice in the wizard in 8.6.
   (`PBO_REQUIRE_DIRECT_DISK=1` makes a skip fail). That job first makes `/mnt` a
   plain folder, as on Proxmox: Azure runners declare it in fstab. A separate
   `/mnt`, healthy and broken, has its own tests.
+
+## Direct mode backups (Phase 8.4, read before touching them)
+
+- **Modules** (`apps/api/app/services`): `direct_backup.py` (one vzdump task per
+  machine: launch, follow, stop, clean), `direct_contents.py` (selection, room,
+  contents), `vzdump.py` (pure: UPID, file names, log lines), `guest_volumes.py`
+  (what Proxmox leaves out). `DirectCopy` (`direct_copies`, Alembic `0018`) = one
+  machine of a run. `DirectEngine` only calls them; the order of the steps stays in
+  the common code. Engine flags: `uses_pbs`, `plannings_available`,
+  `verification_available`.
+- **Nothing finished is ever deleted.** `prune-backups=keep-all=1` goes with every
+  task (`VZDUMP_OPTIONS`). Never send `tmpdir`, `dumpdir`, `script`, `job-id`.
+- **Never twice**: `launching_at` is committed before the request and the UPID right
+  after; `_find_task` looks for a task whose answer was lost. Keep that order.
+- **A copy counts** when its task ended well AND its file is there, not empty.
+- **Unfinished files**: host agent `POST /direct-disk/clean-dump` (capability
+  `direct-disk-clean-dump`, `apps/agent/src/agent/dump_files.py`): exact names tied
+  to the UPID, plain names only, no link, no finished file, task over. No pattern.
+  `clean_pending` = still to do, at the next mount of the same `partuuid`.
+- PBO never unlocks a machine: it shows `qm|pct unlock <vmid>`.
+- `last_backup_at` of a machine = its newest copy on a disk
+  (`direct_contents.record_backups`): coverage, dashboard and Resources read it.
+- After a cancel the disk stays mounted; a removal never recommends a verification.
+- **Web**: words of the direct mode = `src/i18nDirect.ts`, laid over `i18n.ts` by
+  `dictionary(language, mode)`; find the language of a dictionary with
+  `languageOf(t)`, never `t === …`. `runModel.isDirectRun` / `DIRECT_STEPS` for
+  the run window. `tests/phase84.test.ts` refuses "PBS", "sync" and "datastore".
+- Tests: `test_direct_backup.py` on `vzdump_fake.py` (Proxmox and agent at the
+  network level), `test_dump_files.py`, and `test_direct_disk_root.py` as root.
 
 ## Concurrent first load, agent re-pairing, wizard texts, 500 (Phase 8.3.2)
 

@@ -1,6 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useReducer, useRef, useState, type ReactNode } from "react";
 
 import { getExternalBackupRun, getExternalBackupRuns, getRunJournal, type RunJournal } from "../api";
+import { useBackupMode } from "../backupMode";
 import { useEvents } from "../useEvents";
 import { EXPECT_RUN_EVENT, OPEN_RUN_EVENT } from "./openRun";
 import { initialMonitorState, isRunning, monitorReducer, type MonitorState, type RunLike } from "./runModel";
@@ -46,6 +47,8 @@ export function RunMonitorProvider({
   const [journalError, setJournalError] = useState(false);
   const journalTimer = useRef<number | undefined>(undefined);
   const activeId = state.activeRunId;
+  // Direct mode: the machines of the run come with its details, not with the events.
+  const direct = useBackupMode() === "direct";
 
   // A run already running when the app opens (reload during a backup).
   useEffect(() => {
@@ -78,9 +81,10 @@ export function RunMonitorProvider({
       journalTimer.current = window.setTimeout(() => {
         journalTimer.current = undefined;
         loadJournal(runId);
+        if (direct) loadDetails(runId);
       }, JOURNAL_THROTTLE_MS);
     },
-    [loadJournal],
+    [direct, loadDetails, loadJournal],
   );
 
   useEffect(() => () => window.clearTimeout(journalTimer.current), []);

@@ -168,7 +168,7 @@ Fresh installs do not need it: the administrator is created on the first-run scr
 - [Notifications](docs/NOTIFICATIONS.md)
 - [Planning](docs/PLANNING.md)
 - [Architecture Notes](docs/architecture.md)
-- [Direct mode, without PBS](docs/DIRECT_MODE.md) (experimental, no backup yet)
+- [Direct mode, without PBS](docs/DIRECT_MODE.md) (experimental, manual backups only)
 
 ## Safety Notes
 

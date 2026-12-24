@@ -125,16 +125,23 @@ RUN_KINDS = {
 STOP_REASONS = {
     "cancelled": term("cancelled by the operator. The disk was released; the versions already copied are kept.",
                       "interrompue par l’utilisateur. Le disque a été libéré ; les versions déjà copiées sont conservées."),
+    "cancelled_direct": term("cancelled by the operator. The machines already copied are kept; the disk is still mounted: eject it before you unplug it.",
+                             "interrompue par l’utilisateur. Les machines déjà copiées sont conservées ; le disque est encore monté : éjectez-le avant de le débrancher."),
     "cancelled_not_released": term("cancelled by the operator, but the disk could not be released from the PBS VM. Eject it from its sheet.",
                                    "interrompue par l’utilisateur, mais le disque n’a pas pu être libéré de la VM PBS. Éjectez-le depuis sa fiche."),
     "during_sync": term("unplugged during the copy. The copy is incomplete: the next backup starts with a verification.",
                         "débranché pendant la copie. La copie est incomplète : la prochaine sauvegarde commence par une vérification."),
     "after_sync": term("unplugged before its datastore was unmounted. A verification is required.",
                        "débranché avant le démontage de son datastore. Une vérification est nécessaire."),
+    "during_copy": term("unplugged during the copy. The machine being copied is not saved: start another backup.",
+                        "débranché pendant la copie. La machine en cours de copie n’est pas sauvegardée : relancez une sauvegarde."),
+    "after_copy": term("unplugged before it was ejected. The last copies are not guaranteed: start another backup.",
+                       "débranché avant son éjection. Les dernières copies ne sont pas garanties : relancez une sauvegarde."),
 }
 FAILED_STAGES = {
     "passthrough": term("failed while handing the disk to the PBS VM", "échec pendant le passage du disque à la VM PBS"),
     "mount": term("failed while preparing or mounting its datastore", "échec pendant la préparation ou le montage de son datastore"),
+    "disk_mount": term("failed while mounting the disk", "échec pendant le montage du disque"),
     "sync": term("failed during the copy", "échec pendant la copie"),
     "cleanup": term("failed during the cleanup (retention)", "échec pendant le nettoyage (rétention)"),
     "verify": term("damaged versions found by the verification", "la vérification a trouvé des versions endommagées"),

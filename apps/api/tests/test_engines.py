@@ -176,14 +176,12 @@ def direct():
 
 
 ENTRY_POINTS = [
-    ("post", "/external-backups/run", {"disk_id": 1, "confirmation": True}),
     ("get", "/external-backups/preview/1", None),
     ("post", "/external-backups/legacy-objects/cleanup", None),
     ("get", "/external-backups/temporary-objects/status", None),
     ("post", "/external-backups/temporary-objects/cleanup", None),
     ("post", "/disks/1/verify", {"confirmation": True}),
     ("post", "/disks/1/repair", {"confirmation": True}),
-    ("post", "/disks/1/contents/refresh", None),
     ("post", "/disks/1/handoff-to-pbs", {"confirmation": True}),
     ("delete", "/disks/1/handoff-to-pbs", None),
     ("get", "/disks/1/pbs-visibility", None),

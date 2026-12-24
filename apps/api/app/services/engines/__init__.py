@@ -5,8 +5,7 @@
 * "pbs"    the USB disk is handed to the PBS VM, PBS copies its datastore onto
            it (`engines/pbs.py`). `PBS_MODE` (api | agent) is a detail of it;
 * "direct" the disk stays on the Proxmox host (`engines/direct.py`): prepared,
-           mounted and ejected there. Backups come later: a run answers 409
-           `backup_mode_not_available`.
+           mounted and ejected there, the machines copied onto it by vzdump.
 
 `get_engine()` is the ONLY place that chooses. Code common to both modes calls
 the engine; it never tests the mode itself.

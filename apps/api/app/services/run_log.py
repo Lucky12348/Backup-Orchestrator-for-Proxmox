@@ -33,7 +33,15 @@ _RATE_RE = re.compile(r"(?P<n>\d+(?:\.\d+)?)\s*(?P<unit>B|KiB|MiB|GiB|TiB)/s\b")
 _UNITS = {"B": 1, "KiB": 1024, "MiB": 1024**2, "GiB": 1024**3, "TiB": 1024**4}
 _SYNCED_VERSION_RE = re.compile(r"\]: sync snapshot \S+")
 
-FAILURE_STEPS = {"failure", "verify_failed", "disk_pulled", "eject_not_finished", "usb_device_not_found", "usb_location_not_in_proxmox", "disk_not_plugged", "usb_device_ambiguous"}
+FAILURE_STEPS = {
+    "failure", "verify_failed", "disk_pulled", "eject_not_finished", "usb_device_not_found", "usb_location_not_in_proxmox", "disk_not_plugged", "usb_device_ambiguous",
+    "direct_mount_failed", "copy_partial", "copy_failed", "copy_disk_full", "copy_disk_unavailable", "copy_storage_unavailable",
+    "copy_proxmox_unreachable", "copy_agent_unreachable", "copy_host_restarted",
+}
+
+# Step of the lines copied from the log of a vzdump task, "INFO: text".
+VZDUMP_STEP = "vzdump"
+_VZDUMP_LEVELS = {"INFO": "info", "WARN": "warn", "ERROR": "err"}
 
 # PBO messages → stable code + params (the UI holds the FR/EN texts).
 # Keep in sync with `runLog` in apps/web/src/i18n.ts (a test checks it).
@@ -143,6 +151,47 @@ PBO_MESSAGES: tuple[tuple[str, re.Pattern[str]], ...] = tuple(
         ("smart_override", r"^SMART reports this disk as failing: backup started anyway on explicit confirmation\.$"),
         ("usb2_warning", r"^USB 2\.0 link \((?P<speed>\d+) Mbit/s\): the copy will be about 10× slower\.$"),
         ("space_estimate", r"^Space check: about (?P<needed>\S+) GiB to copy, (?P<free>\S+) GiB free\.$"),
+        # Direct mode: copies made by vzdump on the Proxmox host (direct_backup.py).
+        ("space_estimate_max", r"^Space check: at most (?P<needed>\S+) GiB to copy, (?P<free>\S+) GiB free\.$"),
+        ("run_resumed", r"^PBO restarted: the run goes on where it stopped\.$"),
+        ("direct_mounting", r"^Making sure the disk is mounted on the Proxmox host\.$"),
+        ("direct_ready", r"^The disk is mounted, its Proxmox storage is `(?P<storage>[^`]+)`\.$"),
+        ("direct_mount_failed", r"^The disk could not be mounted: (?P<reason>.+)$"),
+        ("copy_start", r"^Copying (?P<guest>\S+) \((?P<n>\d+)/(?P<total>\d+)\)\.$"),
+        ("copy_followed_again", r"^The copy of (?P<guest>\S+) was started before PBO stopped: PBO follows it again\.$"),
+        ("copy_task_started", r"^vzdump task started for (?P<guest>\S+): (?P<upid>\S+)$"),
+        ("copy_lock_wait", r"^Another backup is running on this Proxmox host: vzdump waits for it to finish\.$"),
+        ("copy_lock_got", r"^The other backup is over: vzdump goes on\.$"),
+        ("copy_done", r"^Copy of (?P<guest>\S+) completed: (?P<size_bytes>\d+) bytes in (?P<seconds>\d+) s\.$"),
+        *(
+            (f"copy_failed_{cause}", rf"^Copy of (?P<guest>\S+) failed \({cause}\): (?P<reason>.+)$")
+            for cause in (
+                "disk_full", "lock_timeout", "guest_locked", "guest_missing", "permission", "storage_offline", "disk_error",
+                "stopped", "copy_failed", "no_file", "launch_failed", "host_restarted", "unreachable",
+            )
+        ),
+        *(
+            (f"copy_excluded_{why}", rf"^Warning: Proxmox does not save (?P<volume>\S+) of (?P<guest>\S+) \({why}\): (?P<path>.+)$")
+            for why in ("no_backup", "bind_mount", "device")
+        ),
+        ("copy_summary", r"^Copied (?P<done>\d+) of (?P<total>\d+) machine\(s\): (?P<size_bytes>\d+) bytes in (?P<seconds>\d+) s\.$"),
+        ("copy_partial", r"^(?P<failed>\d+) of (?P<total>\d+) machine\(s\) could not be copied: (?P<guests>.+)\.$"),
+        ("copy_none", r"^No machine could be copied: (?P<guests>.+)\.$"),
+        ("copy_no_space", r"^Not enough space left to copy (?P<guest>\S+): about (?P<needed_bytes>\d+) bytes needed, (?P<free_bytes>\d+) bytes free\. Nothing was deleted\.$"),
+        ("copy_disk_full", r"^The disk is full: (?P<guest>\S+) could not be copied\. The backups already on the disk are intact\.$"),
+        ("copy_disk_unavailable", r"^The disk is no longer mounted on the Proxmox host: the copy stopped\.$"),
+        ("copy_storage_unavailable", r"^The Proxmox storage `(?P<storage>[^`]+)` is not active: nothing more is copied\.$"),
+        ("copy_proxmox_unreachable", r"^Proxmox does not answer any more: PBO stopped following the copy\.$"),
+        ("copy_agent_unreachable", r"^The host agent does not answer any more: nothing more is copied\.$"),
+        ("copy_host_restarted", r"^The Proxmox host restarted during the copy of (?P<guest>\S+): this copy is lost\.$"),
+        ("copy_file_removed", r"^Unfinished file removed from the disk: (?P<file>\S+)$"),
+        ("copy_file_kept", r"^The unfinished file of (?P<guest>\S+) is still on the disk: PBO removes it as soon as it can\.$"),
+        ("copy_guest_locked", r"^(?P<guest>\S+) is still locked by this backup\. On the Proxmox host, run: (?P<command>.+)$"),
+        ("cleanup_none", r"^Retention is not applied yet to a disk kept on the Proxmox host: every version stays on it\.$"),
+        ("contents_failed", r"^Warning: the contents of the disk could not be read: (?P<reason>.+)$"),
+        ("direct_kept_mounted", r"^The disk stays mounted on the Proxmox host, ready for another backup\.$"),
+        ("disk_pulled_during_copy", r"^Interrupted: the disk was pulled out during the copy\. The machine being copied is not saved; its unfinished file is removed the next time the disk is mounted\.$"),
+        ("disk_pulled_after_copy", r"^Interrupted: the disk was pulled out before it was ejected\. The last copies are not guaranteed: start another backup\.$"),
     )
 )
 
@@ -150,7 +199,7 @@ PBO_MESSAGES: tuple[tuple[str, re.Pattern[str]], ...] = tuple(
 @dataclass
 class LogEntry:
     text: str
-    source: str  # "pbo" | "pbs"
+    source: str  # "pbo" | "pbs" | "proxmox"
     level: str = "info"  # info | ok | warn | err
     at: str | None = None
     step: str | None = None
@@ -189,6 +238,10 @@ def _level(text: str, step: str | None, source: str) -> str:
 
 
 def _pbo_entry(text: str, *, at: str | None, step: str | None) -> LogEntry:
+    if step == VZDUMP_STEP:
+        prefix, separator, rest = text.partition(": ")
+        level = _VZDUMP_LEVELS.get(prefix) if separator else None
+        return LogEntry(text=rest if level else text, source="proxmox", at=at, step=step, level=level or "info")
     for code, pattern in PBO_MESSAGES:
         if match := pattern.search(text):
             params = {key: value for key, value in match.groupdict().items() if value is not None}
@@ -295,6 +348,27 @@ def _bytes(value: str, unit: str) -> int:
     return int(float(value) * _UNITS[unit])
 
 
+_COPY_SUMMARY_RE = re.compile(r"Copied (?P<done>\d+) of (?P<total>\d+) machine\(s\): (?P<size>\d+) bytes in (?P<seconds>\d+) s\.")
+
+
+def _copy_summary(stdout_log: str | None) -> dict[str, Any] | None:
+    """Direct mode: PBO's own summary line."""
+    found = list(_COPY_SUMMARY_RE.finditer(stdout_log or ""))
+    if not found:
+        return None
+    done, total, size, seconds = (int(found[-1][name]) for name in ("done", "total", "size", "seconds"))
+    return {
+        "text": found[-1][0],
+        "transferred_bytes": size,
+        "rate_bytes_per_second": size // seconds if seconds else None,
+        "no_new_data": False,
+        "versions_copied": done,
+        "machines": done,
+        "machines_total": total,
+        "seconds": seconds,
+    }
+
+
 def transfer_summary(stdout_log: str | None) -> dict[str, Any] | None:
     """Statistics from PBS's `Summary:` line (not from the last archive line)."""
     summary = None
@@ -302,7 +376,7 @@ def transfer_summary(stdout_log: str | None) -> dict[str, Any] | None:
         if "Summary:" in line:
             summary = line.split("Summary:", 1)[1].strip()
     if summary is None:
-        return None
+        return _copy_summary(stdout_log)
     # B37: versions copied ("sync snapshot", not "re-sync snapshot" of the
     # newest one already there) are not the data transferred (new chunks).
     versions = sum(1 for line in (stdout_log or "").splitlines() if _SYNCED_VERSION_RE.search(line))

@@ -30,6 +30,7 @@ import { ErrorBanner } from "./components/ErrorBanner";
 import { LoadingBlock } from "./components/LoadingBlock";
 import { useAppData } from "./hooks/useAppData";
 import { translations, type Language } from "./i18n";
+import { dictionary } from "./i18nDirect";
 import { errorText } from "./notices";
 import type { ExternalDisk } from "./types";
 import { useOnline } from "./useConnection";
@@ -80,7 +81,9 @@ function AuthenticatedApp() {
     cleanupActivityRuns,
   } = useAppData();
 
-  const t = translations[language];
+  // Phase 8.3: "direct" = the disk stays on the Proxmox host.
+  const mode = data?.systemVersion?.backup_mode ?? "pbs";
+  const t = dictionary(language, mode);
   // Phase 6c: the source datastore was deleted on PBS (last datastore check).
   const missingDatastore =
     data?.datastoreHealth?.checked && data.datastoreHealth.source?.state === "missing" ? data.datastoreHealth.source.name : null;
@@ -104,7 +107,6 @@ function AuthenticatedApp() {
   const [launchDisk, setLaunchDisk] = useState<ExternalDisk | null>(null);
 
   // Phase 8.3: preparation or new recovery key of a disk kept on the Proxmox host.
-  const mode = data?.systemVersion?.backup_mode ?? "pbs";
   const [directDialog, setDirectDialog] = useState<{ request: "prepare" | "recoveryKey"; diskId: number } | null>(null);
 
   function handleExternalBackupRequest(disk: ExternalDisk) {

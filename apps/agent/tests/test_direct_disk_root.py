@@ -467,3 +467,61 @@ def test_a_separate_mnt_that_cannot_be_mounted_is_named(separate_mnt, disk):
     separate_mnt()
     done(disk.mount(disk.serial, volume))
     done(disk.unmount(disk.serial))
+
+
+# --- unfinished backups ------------------------------------------------------------
+
+
+def test_only_the_unfinished_files_of_the_task_are_removed(disk):
+    """Mode "direct", on the real encrypted volume: a killed vzdump leaves a
+    partial archive and a working directory; everything else stays."""
+    volume = new_volume(True)
+    done(disk.prepare(disk.serial, volume, key=KEY, recovery_key=RECOVERY))
+    done(disk.mount(disk.serial, volume, key=KEY))
+    dump = Path(f"/mnt/pbo/{disk_key(disk.serial)}/dump")
+    now = time.time()
+    stem = "vzdump-qemu-100-" + time.strftime("%Y_%m_%d-%H_%M_%S", time.localtime(now))
+    # A real process plays the task: its number and start time are in the UPID.
+    archive, work = f"{stem}.vma.dat", f"{stem}.tmp"
+    writer = subprocess.Popen(["sleep", "60"], stdout=open(dump / archive, "wb"))
+    ticks = Path(f"/proc/{writer.pid}/stat").read_text(encoding="utf-8").rpartition(")")[2].split()[19]
+    upid = f"UPID:pve1:{writer.pid:08X}:{int(ticks):08X}:{int(now):08X}:vzdump:100:pbo@pve!pbo:"
+    finished = dump / "vzdump-qemu-100-2020_01_01-00_00_00.vma.zst"
+    foreign = [finished, dump / "vzdump-qemu-100-2020_01_01-00_00_00.vma.dat", dump / f"{stem}.log", dump / "holiday.jpg"]
+    for path in foreign:
+        path.write_text("kept", encoding="utf-8")
+    (dump / work / "rootfs").mkdir(parents=True)
+    (dump / work / "rootfs" / "file").write_text("x", encoding="utf-8")
+    (dump / work / "link").symlink_to(finished)
+
+    def clean(*names: str, task: str = upid):
+        return disk.clean_dump(disk.serial, volume, upid=task, names=list(names))
+
+    def refused(*names: str, task: str = upid) -> str:
+        with pytest.raises(DirectDiskError) as caught:
+            clean(*names, task=task)
+        return caught.value.error_code
+
+    try:
+        assert refused(archive) == "task_running"
+        # The task is over, but something it started still writes the file.
+        assert refused(archive, task=upid.replace(f"{int(ticks):08X}", "00000001", 1)) == "disk_in_use"
+    finally:
+        writer.kill()
+        writer.wait()
+    assert refused(finished.name) == "file_refused"
+    link = dump / f"{stem}.link"
+    os.rename(dump / archive, link)
+    (dump / archive).symlink_to(finished)
+    assert refused(archive) == "file_refused"
+    os.rename(link, dump / archive)
+
+    assert clean(archive, work)["removed"] == [archive, work]
+    assert sorted(dump.iterdir()) == sorted(foreign)
+    assert all(path.read_text(encoding="utf-8") == "kept" for path in foreign)
+    assert clean(archive, work)["removed"] == []
+
+    done(disk.unmount(disk.serial))
+    with pytest.raises(DirectDiskError) as caught:
+        clean(archive)
+    assert caught.value.error_code == "mount_not_visible"

@@ -3,8 +3,9 @@
 In the `direct` mode, the USB disk stays on the Proxmox host. PBO prepares it,
 encrypts it, mounts it and ejects it there; no PBS server is involved.
 
-**State: experimental.** The disk is fully managed, but backups (Phase 8.4) and
-restores (Phase 8.5) do not exist yet. The choice between the two modes comes to
+**State: experimental.** The disk is managed and backups are started by hand.
+Verification, retention and plannings (Phase 8.4.1) and restores from PBO
+(Phase 8.5) do not exist yet. The choice between the two modes comes to
 the first-run wizard in Phase 8.6. Everything else in the documentation describes
 the `pbs` mode, unless it says otherwise.
 
@@ -38,7 +39,7 @@ About shows the mode.
 | Ejected | Unmounted, locked and asleep: it can be unplugged |
 
 PBO mounts a disk at the end of its preparation, then only when you ask
-(**Mount**): not when it is plugged back in, nor after a restart of the host.
+(**Mount**) or start a backup: not when it is plugged back in, nor after a restart of the host.
 
 ### Preparing
 
@@ -132,6 +133,120 @@ the disk. The options are the same in the PVE 8 and PVE 9 sources
 PBO only changes a storage it created (recorded id, same type, same path).
 Another storage with the same name is reported as a conflict and left alone.
 
+## Backups
+
+**Back up** (disk card, disk sheet, dashboard) copies the machines to the disk
+with `vzdump`, Proxmox's own tool. The files can be read by any Proxmox VE, with
+or without PBO.
+
+Machines copied: the same selection as in the `pbs` mode, every VM and container
+that is not ignored, or the ones chosen in the dialog. Only the machines of the
+node the disk is plugged into can be copied.
+
+### Steps
+
+1. **Mount.** A disk that is locked or not mounted is unlocked and mounted by the
+   run. An ejected disk is refused until it is plugged in again or reactivated.
+2. **Copy.** One `POST /nodes/<node>/vzdump` per machine, one after the other.
+   Before each one, PBO asks the agent and Proxmox again: right volume, mounted,
+   storage active, enough room.
+3. **Contents.** The list of backups on the disk is read again.
+4. **Eject**, when asked, inside the same run.
+
+| Parameter | Value | Why |
+| --- | --- | --- |
+| `storage` | `pbo-<id>` | the disk |
+| `mode` | `snapshot` | the machine keeps running |
+| `compress` | `zstd` | |
+| `prune-backups` | `keep-all=1` | without it, Proxmox applies the retention of the storage or of `/etc/vzdump.conf` and may delete older backups |
+| `notification-mode`, `mailnotification` | `legacy-sendmail`, `failure` | no Proxmox message for each machine, see below |
+
+`tmpdir`, `dumpdir`, `script` and `job-id` are never sent: they are for root.
+
+**Proxmox messages.** The value that turns them off (`notification-mode=none`)
+only exists on PVE 9. The pair above is silent on PVE 8.1 and later, with one
+exception: if `/etc/vzdump.conf` holds a `mailto`, Proxmox sends a mail when the
+copy of a machine fails. Before PVE 8.1 these parameters do not exist: PBO leaves
+them out and Proxmox follows its own settings.
+
+### Room on the disk
+
+The dialog shows the estimate and the free space. A machine already copied counts
+for the size of its last copy, on this disk or another one. A machine never copied
+counts for the size given to its disks, which is a maximum.
+
+- The last copies alone do not fit: the backup is refused.
+- Only the maximum does not fit: a warning, the backup can start.
+- Before each machine, the size of its last copy plus 1 GiB must be free,
+  otherwise the run stops there.
+- The disk fills up during a copy: the run stops, the unfinished file is removed
+  and the earlier backups are intact.
+
+**PBO never deletes a backup to make room**, and retention does not exist yet in
+this mode: the disk fills up over time. Delete old backups yourself, on the
+storage `pbo-<id>` in Proxmox.
+
+### What Proxmox does not save
+
+PBO reads the configuration of each machine and lists what is left out, before the
+start and in the summary of the run. It is a warning, not an error.
+
+- Containers: the mount points without the "Backup" option, the folders of the
+  host shared with the container (bind mounts) and the devices.
+- VMs: the disks with `backup=0`.
+
+### Progress
+
+- VM: percentage and speed, from the log of `vzdump`.
+- Container: `vzdump` gives no percentage. PBO shows the data written and the time
+  spent. The data written is the growth of the used space of the disk.
+- Another Proxmox backup is running: `vzdump` waits for it (3 hours by default),
+  and the journal says so.
+
+### When something goes wrong
+
+| Event | What PBO does |
+| --- | --- |
+| A machine fails | The next ones are copied. The run ends as a partial failure, with each machine and its reason |
+| Cancel | Stops the Proxmox task, waits for its real end, removes the unfinished file. The disk stays mounted |
+| Disk pulled out | Stops the task at once (a VM can be slowed down while `vzdump` waits), detaches the dead mount, notifies |
+| PBO restarts | The task goes on in Proxmox. PBO finds it again by its UPID, follows it and copies the machines left. A copy is never started twice |
+| Agent or Proxmox services restart | The run waits (5 and 10 minutes) and goes on. The agent is never updated during a run |
+| Host restarts | The copy in progress is lost, the run fails. Mount the disk again |
+
+A disk cannot be ejected while a `vzdump` writes on it, even one started outside
+PBO.
+
+**Machine still locked.** Proxmox unlocks a machine at the end of its backup. If
+it could not, PBO shows the command and never runs it. Make sure no backup of this
+machine is running, then, on the host:
+
+```bash
+qm unlock <vmid>     # VM
+pct unlock <vmid>    # container
+```
+
+### Unfinished files
+
+A copy counts only once its task ended well and its file is there, not empty.
+Otherwise the agent removes what this task left: `.vma.dat`, `.tar.dat` or the
+`.tmp` folder.
+
+The agent refuses everything else. It takes a plain file name, which must match
+the machine and the time of the task, only in the `dump` folder of the volume PBO
+prepared, and only once the task is over. Links, finished backups and files that
+are still open are refused. If the disk was pulled out, the removal happens at the
+next mount of the same volume.
+
+The small `.log` files that `vzdump` writes are left in place, even after a failure.
+
+### Contents
+
+The list comes from Proxmox (`GET /nodes/<node>/storage/pbo-<id>/content`) after
+each mount and each backup, and can still be read once the disk is unplugged. It
+feeds the coverage of the dashboard and the Resources page. A `vzdump` file added
+by hand is listed too, marked as not created by PBO.
+
 ## Encryption keys
 
 Each encrypted disk has two keys:
@@ -193,13 +308,25 @@ ls /dev/mapper/ | grep pbo-          # nothing
 pvesm status --storage pbo-<id>      # disabled
 ```
 
+After a backup, with the disk mounted:
+
+```bash
+pvesm list pbo-<id>                  # one line per backup
+ls -la /mnt/pbo/<id>/dump            # no .dat file, no .tmp folder
+zstd -t /mnt/pbo/<id>/dump/<file>    # the file can be read to its end
+qm config <vmid> | grep lock         # nothing (pct config for a container)
+```
+
+Until PBO restores by itself, the only proof that a backup works is a restore from
+Proxmox: storage `pbo-<id>` › Backups › Restore, to a **new** machine number.
+
 ## What does not work yet
 
-- A backup answers "not available yet" and no run is created.
+- Verification and repair answer "not available yet" and no run is created.
+- Retention: nothing is ever deleted.
 - A planning can be created. When it is due it is closed as cancelled, with no
   failure and no "missed rotation" notification.
-- Contents, retention and verification of a disk are hidden: they come with the
-  backups.
+- Restore: from Proxmox only.
 
 ## Tests
 
@@ -210,6 +337,12 @@ pvesm status --storage pbo-<id>      # disabled
   otherwise; CI runs it (job "direct disk"). It holds the proof of the mount: the
   code runs in a service with `PrivateTmp=yes`, where a plain `mount` is not seen
   by the host and the mount made by PBO is.
+- `apps/agent/tests/test_dump_files.py`: the removal of unfinished files, with
+  forged names, links and finished backups. The root job above also runs it on the
+  real encrypted volume.
+- `apps/api/tests/test_direct_backup.py`: backups from start to end, with Proxmox
+  and the agent simulated at the network level (`vzdump_fake.py`).
 - `apps/api/tests/test_direct_mode.py`: the mode, the keys, the storage, the
   watch, and a search for the keys in every output.
-- `apps/web/tests/phase83.test.ts`: the pages.
+- `apps/web/tests/phase83.test.ts`, `phase84.test.ts`: the pages, the texts, the run
+  window.

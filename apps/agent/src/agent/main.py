@@ -86,6 +86,8 @@ AGENT_CAPABILITIES = {
     "disk-reactivate",
     # Mode "direct": a backup disk kept on the host (agent/direct_disk.py).
     "direct-disk",
+    # Mode "direct": unfinished vzdump files (agent/dump_files.py).
+    "direct-disk-clean-dump",
 }
 
 

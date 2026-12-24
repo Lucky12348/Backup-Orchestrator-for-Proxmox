@@ -63,7 +63,8 @@ class RunContext:
 class BackupEngine(ABC):
     # What the common code and the routes ask about a mode, instead of its name.
     uses_pbs = True
-    backups_available = True
+    plannings_available = True
+    verification_available = True
 
     # --- before a run -----------------------------------------------------------------
     @abstractmethod

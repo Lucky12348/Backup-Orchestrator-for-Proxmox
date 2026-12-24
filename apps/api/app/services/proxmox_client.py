@@ -1,6 +1,6 @@
 from collections.abc import Mapping
 from typing import Any
-from urllib.parse import quote
+from urllib.parse import quote, urlencode
 
 import httpx
 
@@ -147,6 +147,43 @@ class ProxmoxClient:
 
     def update_storage(self, storage_id: str, data: Mapping[str, Any]) -> Any:
         return self._put(f"storage/{quote(storage_id, safe='')}", data=data)
+
+    # --- backups to a disk kept on the host (BACKUP_MODE=direct) ---------------------
+
+    def start_vzdump(self, node: str, data: Mapping[str, Any]) -> Any:
+        return self._post(f"nodes/{quote(node, safe='')}/vzdump", data=data)
+
+    def task_status(self, node: str, upid: str) -> dict:
+        data = self._get(f"nodes/{quote(node, safe='')}/tasks/{quote(upid, safe='')}/status")
+        return data if isinstance(data, dict) else {}
+
+    def task_log(self, node: str, upid: str, start: int, limit: int) -> list[dict]:
+        data = self._get(f"nodes/{quote(node, safe='')}/tasks/{quote(upid, safe='')}/log?start={int(start)}&limit={int(limit)}")
+        return data if isinstance(data, list) else []
+
+    def stop_task(self, node: str, upid: str) -> Any:
+        return self._delete(f"nodes/{quote(node, safe='')}/tasks/{quote(upid, safe='')}")
+
+    def list_tasks(self, node: str, **filters: Any) -> list[dict]:
+        data = self._get(f"nodes/{quote(node, safe='')}/tasks?{urlencode(filters)}")
+        return data if isinstance(data, list) else []
+
+    def guest_config(self, node: str, kind: str, vmid: str) -> dict:
+        """`kind`: "qemu" | "lxc"."""
+        data = self._get(f"nodes/{quote(node, safe='')}/{kind}/{quote(vmid, safe='')}/config")
+        return data if isinstance(data, dict) else {}
+
+    def storage_status(self, node: str, storage_id: str) -> dict:
+        data = self._get(f"nodes/{quote(node, safe='')}/storage/{quote(storage_id, safe='')}/status")
+        return data if isinstance(data, dict) else {}
+
+    def list_backups(self, node: str, storage_id: str) -> list[dict]:
+        data = self._get(f"nodes/{quote(node, safe='')}/storage/{quote(storage_id, safe='')}/content?content=backup")
+        return data if isinstance(data, list) else []
+
+    def node_status(self, node: str) -> dict:
+        data = self._get(f"nodes/{quote(node, safe='')}/status")
+        return data if isinstance(data, dict) else {}
 
 
 def flatten_pve_property_value(value: Any) -> Any:

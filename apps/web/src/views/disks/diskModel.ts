@@ -33,6 +33,7 @@ export interface DiskLike {
   reject_reason?: string | null;
   operator_decision?: string | null;
   partitions?: { name: string; filesystem_type: string | null; size_gb: number; label: string | null }[] | null;
+  direct_disk?: { state: string } | null;
 }
 
 export interface RunLike {
@@ -171,7 +172,8 @@ export function diskActions(disk: DiskLike, status: DiskUiStatus, mode: "pbs" | 
     case "running":
       return ["follow", "eject"];
     case "approved":
-      return mode === "direct" ? ["eject", "rescan"] : ["backup", "eject", "rescan"];
+      // Direct mode: a disk PBO has not prepared yet cannot receive a backup.
+      return mode === "direct" && (disk.direct_disk?.state ?? "unprepared") === "unprepared" ? ["eject", "rescan"] : ["backup", "eject", "rescan"];
     case "ejected":
       // B49: re-enumerated by the host agent instead of a physical unplug.
       return ["reactivate", "replug", "rescan"];
