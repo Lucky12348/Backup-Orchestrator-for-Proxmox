@@ -30,7 +30,9 @@ outer Proxmox host                            test Proxmox (a VM)
 ## What you need
 
 - An outer Proxmox host, with a script that plugs and unplugs a virtual USB disk of
-  the VM: `<script> plug <name>` and `<script> unplug <name>`, exit code 0 on success.
+  the VM: `<script> plug <name>` and `<script> unplug <name>`. Exit code 0 **only** if
+  the disk was really plugged in or out; any other code when nothing was done (disk
+  already in, already out, unknown name). See [the powered-off port](#the-powered-off-port).
 - A VM with Proxmox VE. **Its name in the outer host and its own host name are the
   same**: both are checked before anything is done.
 - In this VM: PBO in direct mode in a container, the host agent paired, and the test
@@ -44,6 +46,18 @@ outer Proxmox host                            test Proxmox (a VM)
 
 The examples below use VM 200 named `pve-test` at 192.168.1.200, the USB script
 `/root/pbo-usb.sh`, and the disk `b` with the serial number `PBOTEST-b`.
+
+### The powered-off port
+
+An eject of PBO also powers the USB port off (`udisksctl power-off`), as for a real
+disk. The test VM no longer sees the disk and PBO shows it as ejected, but on the outer
+host it is **still attached** to the VM. `plug` alone then changes nothing: the disk has
+to be unplugged first. So the bench always sends `unplug`, then `plug`. It accepts a
+failed `unplug` when the disk is already out.
+
+After each `plug`, the test VM itself must show the serial number (`lsblk`) within 20
+seconds. Otherwise the run fails at once and the report names the USB script: a script
+that returns 0 without plugging anything looks like a fault of PBO.
 
 ## Installation
 

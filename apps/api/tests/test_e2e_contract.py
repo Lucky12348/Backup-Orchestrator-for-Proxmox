@@ -111,6 +111,9 @@ class Commands:
     def qm(self, action, vmid, *options):
         return self._guest("qemu", action, vmid, options)
 
+    def lsblk(self, *options):
+        return "QM00001\n" + ("WD123ABCD\n" if self.host.present else "")
+
     def pvesm(self, action, *options):
         if action == "free":
             self.pve._delete(options[0])
@@ -133,18 +136,47 @@ class Commands:
 
 
 class Usb:
+    """The USB port of the test host. An eject of PBO also powers the port off: the
+    disk is still attached, but the host does not see it any more, and only pulling
+    it out and plugging it in again brings it back."""
+
     closed = False
 
     def __init__(self, host, session_factory):  # noqa: F811
         self.host, self.sessions = host, session_factory
+        self.attached, self.broken, self.orders = True, False, []
+        unmount = host.unmount
+
+        def eject(payload):
+            answer = unmount(payload)
+            if payload.get("spin_down") and not host.mounted:
+                host.present = False
+            return answer
+
+        host.unmount = eject
+        setattr(host, "/disk/rescan", lambda _payload: self.report())
+
+    def report(self):
+        """What a report of the agent does (services/disks.py): an ejected disk that is
+        still seen stays ejected; no longer seen, its eject is over."""
+        with self.sessions() as db:
+            disk = db.get(ExternalDisk, 1)
+            if not (self.host.present and disk.handoff_status == "ejected"):
+                disk.connected, disk.presence_state, disk.handoff_status = self.host.present, "present" if self.host.present else "absent", None
+            db.commit()
+        return {"ok": True}
 
     def usb(self, action, name):
         assert name == "b" and not (action == "unplug" and self.host.mounted)
-        self.host.present = action == "plug"
-        with self.sessions() as db:
-            disk = db.get(ExternalDisk, 1)
-            disk.connected, disk.presence_state, disk.handoff_status = self.host.present, "present" if self.host.present else "absent", None
-            db.commit()
+        self.orders.append(action)
+        if action == "unplug" and not self.attached:
+            raise e2e.UsbFailed("USB unplug b: error: the USB script failed")
+        if self.broken or (action == "plug" and self.attached):
+            return  # the script says 0 all the same
+        seen, self.attached = self.host.present, action == "plug"
+        self.host.present = self.attached
+        if seen != self.host.present:  # else the kernel says nothing, and no report leaves
+            self.report()
 
 
 class Simulated(e2e.Scenarios):
@@ -208,12 +240,13 @@ def bench(web, host, vzd, session_factory, tmp_path, monkeypatch):  # noqa: F811
     monkeypatch.setattr(e2e.os, "close", lambda number: host.fail.clear() if number == DESCRIPTOR else close(number))
     monkeypatch.setattr(e2e.os, "listdir", lambda path: [] if path == "/dev/mapper" else listdir(path))
     monkeypatch.setattr("app.services.sync_state.SessionLocal", session_factory)
+    monkeypatch.setattr("app.services.disks.get_settings", lambda: SimpleNamespace(host_agent_base_url="https://host:8090"))
     # The simulated tasks are 2 s apart whatever the real time: "now" follows them.
     monkeypatch.setattr("app.services.direct_retention.time", SimpleNamespace(time=lambda: vzd.clock + 1, monotonic=time.monotonic, sleep=time.sleep))
     monkeypatch.setattr(e2e, "journals", lambda bench, since: [])
     monkeypatch.setattr(e2e, "WORK", tmp_path)
     console = e2e.Console(e2e.Redactor())
-    made = Simulated({"USB_DISK": "b"}, WebApi(web), e2e.State(tmp_path / "state.json"), console, Usb(host, session_factory), threading.Event(), Commands(host, vzd))
+    made = Simulated({"USB_DISK": "b", "DISK_SERIAL": "WD-123abcd"}, WebApi(web), e2e.State(tmp_path / "state.json"), console, Usb(host, session_factory), threading.Event(), Commands(host, vzd))
     made.folder, made.host, made.node = folder, host, "pve1"
     made.disk_id, made.storage = 1, STORAGE
     return made
@@ -234,6 +267,51 @@ def test_the_scenarios_pass_against_the_api(bench, host):  # noqa: F811
     assert bench.disk()["effective_retention"] == retention
     assert bench.api.get("/external-backups/runs") == [] and not bench.state.leftovers()
     assert not host.mounted and bench.disk()["status"] == "known" and bench.disk()["connected"]
+
+
+def test_a_disk_whose_port_was_powered_off_by_an_eject_comes_back(bench, host):  # noqa: F811
+    bench.mount()
+    bench.eject()
+    disk = bench.disk()
+    assert (host.present, bench.bridge.attached, disk["connected"], disk["status"]) == (False, True, False, "ejected")
+    bench.bridge.usb("plug", "b")  # alone, it changes nothing
+    assert not host.present and bench.disk()["status"] == "ejected"
+
+    bench.bridge.orders.clear()
+    assert bench.plug()["status"] == "known" and host.present
+    assert bench.bridge.orders == ["unplug", "plug"]
+    bench.unplug()
+    assert bench.plug()["connected"]  # already out: the error of this unplug is expected
+    bench.mount()
+    bench.locked_disk()
+    assert not host.mounted and bench.disk()["direct_disk"]["state"] == "locked"
+    bench.mount()
+    bench.close_disk()
+    assert not host.mounted and bench.disk()["connected"]
+
+
+def test_a_usb_script_that_does_nothing_is_blamed_once(bench, host, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(e2e, "USB_SECONDS", 0.05)
+    bench.mount()
+    bench.eject()
+    bench.bridge.broken = True
+    failed, skipped = e2e.play(bench, [14, 3])
+    assert (failed.status, skipped.status) == ("FAIL", "SKIP")
+    assert "USB script" in failed.expected and "not PBO" in failed.observed
+    orders = list(bench.bridge.orders)
+    bench.closing = True
+    monkeypatch.setattr(e2e.time, "sleep", lambda _seconds: pytest.fail("the cleanup waits again"))
+    assert any("USB script" in problem for problem in bench.cleanup())
+    assert bench.bridge.orders == orders
+
+
+def test_an_unplug_that_fails_while_the_disk_is_there_is_not_forgiven(bench, monkeypatch):
+    def refused(action, name):
+        raise e2e.UsbFailed("USB unplug b: error: the USB script failed")
+
+    monkeypatch.setattr(bench.bridge, "usb", refused)
+    with pytest.raises(e2e.UsbFailed):
+        bench.plug()
 
 
 def test_a_failure_is_reported_with_its_journal_and_the_next_scenarios_run(bench, host, vzd):  # noqa: F811

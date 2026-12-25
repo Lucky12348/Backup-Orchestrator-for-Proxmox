@@ -54,6 +54,7 @@ IDS = range(990, 1000)
 VM_BYTES = 2 * 1024**3  # incompressible, so that an interruption falls in the middle
 STARTED_BYTES = 64 * 1024**2  # a copy that wrote this much is well under way
 MIB = 1024**2
+USB_SECONDS = 20  # for this host to show a disk that was just plugged in
 
 REPORT_MARK = "===== PBO E2E REPORT ====="
 REPORT_LINES = 40
@@ -455,6 +456,10 @@ class Console:
                 self.broken = True
 
 
+class UsbFailed(RuntimeError):
+    """The other side answered that the order failed."""
+
+
 class Bridge:
     """The answers to our USB orders, and the request to stop, on the standard input."""
 
@@ -486,7 +491,7 @@ class Bridge:
         except queue.Empty:
             raise RuntimeError(f"no answer to USB {action} {name}") from None
         if answer != "ok":
-            raise RuntimeError(f"USB {action} {name}: {one_line(answer, 200)}")
+            raise UsbFailed(f"USB {action} {name}: {one_line(answer, 200)}")
 
 
 def run_command(*args: str, timeout: float = 120, check: bool = True) -> subprocess.CompletedProcess[str]:
@@ -512,6 +517,7 @@ class Bench:
         self.baseline: dict[str, tuple[int, int]] | None = None
         self.run_ids: list[int] = []  # of the scenario being played
         self._place: str | None = None
+        self._usb_fault: Blocking | None = None
 
     say = property(lambda self: self.console.say)
 
@@ -597,10 +603,47 @@ class Bench:
 
     def unplug(self) -> None:
         self.usb("unplug")
-        self.wait("PBO sees the disk leave", lambda: not self.disk()["connected"], 90)
+        self._wait_gone()
+
+    def _wait_gone(self) -> None:
+        def gone() -> bool:
+            disk = self.disk()
+            if disk["status"] == "ejected":
+                # The port was already off: pulling the disk out makes no event, so no
+                # report. Without one, PBO would keep "ejected" once it is back.
+                with contextlib.suppress(ApiError):
+                    self.api.post("/disks/rescan", timeout=120)
+                disk = self.disk()
+            return not disk["connected"] and disk["status"] != "ejected"
+
+        self.wait("PBO sees the disk leave", gone, 90, every=2, observed=self._disk_words)
+
+    def on_host(self) -> bool:
+        """This host shows the disk, whatever PBO says."""
+        serials = self.sh("lsblk", "--nodeps", "--noheadings", "--output", "SERIAL").stdout.splitlines()
+        return normalized(self.env["DISK_SERIAL"]) in map(normalized, serials)
 
     def plug(self) -> dict[str, Any]:
+        """Out, then in. An eject powers the port off: the disk is no longer seen, by
+        PBO nor by this host, but it is still in the port and `plug` alone does nothing."""
+        if self._usb_fault:
+            raise self._usb_fault
+        try:
+            self.usb("unplug")
+        except UsbFailed:
+            if self.on_host():
+                raise
+            self.say("the USB disk was already out", quiet=True)
+        self._wait_gone()
         self.usb("plug")
+        try:
+            self.wait("the disk on this host", self.on_host, USB_SECONDS, every=0.5)
+        except CheckFailed:
+            self._usb_fault = Blocking(
+                "the USB script really plugs the disk in",
+                f"it answered ok, but lsblk on the test host does not show the disk after {USB_SECONDS} s: check the USB script, not PBO",
+            )
+            raise self._usb_fault from None
         return self.wait("PBO sees the disk, closed and usable", lambda: self._usable(("locked", "ready")), 120, observed=self._disk_words)
 
     def _usable(self, states: tuple[str, ...]) -> dict[str, Any] | None:
@@ -622,8 +665,6 @@ class Bench:
             self.api.post(f"/disks/{self.disk_id}/reactivate", timeout=120)
             self.wait("the disk is usable again", lambda: self._usable(("locked", "ready", "mounted")), 120, observed=self._disk_words)
             return
-        if self.disk()["connected"]:
-            self.unplug()
         self.plug()
 
     def mount(self) -> None:
@@ -648,7 +689,6 @@ class Bench:
         self.usable_disk()
         if self.mounted():
             self.eject()
-            self.unplug()
             self.plug()
 
     # --- files ---
@@ -1184,8 +1224,6 @@ class Scenarios(Bench):
         guest = self.container("a")
         if self.mounted():
             self.eject()
-        if self.disk()["connected"]:
-            self.unplug()
         try:
             disk = self.plug()
         except CheckFailed as exc:
