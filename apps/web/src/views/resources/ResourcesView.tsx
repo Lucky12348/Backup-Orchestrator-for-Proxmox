@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useMemo, useState } from "react";
-import { ExternalLink, EyeOff, HardDrive, Shield } from "lucide-react";
+import { ArchiveRestore, ExternalLink, EyeOff, HardDrive, Shield } from "lucide-react";
 
 import { getProxmoxApiUrl } from "../../api";
 import { ActionMenuArea, ActionMenuButton, type MenuAction } from "../../ui/ActionMenu";
@@ -14,6 +14,8 @@ import { DOT_COLOR, StatusDot, type DotTone } from "../../ui/StatusDot";
 import type { Language, TranslationDictionary } from "../../i18n";
 import type { ExternalCopy, ProxmoxBackupJob, VirtualMachine } from "../../types";
 import { PageTitle } from "../../ui/PageTitle";
+import { useBackupMode } from "../../backupMode";
+import { useCommands } from "../commands";
 import { useErrorToast, useToast } from "../../ui/toast";
 import { formatGib } from "../../units";
 import { fill, formatWhen } from "../format";
@@ -65,6 +67,8 @@ export function ResourcesView({ vms, jobs, language, t, onIgnore, onJobSelection
   // "today / yesterday" follow the clock even when the page stays open overnight.
   const now = useNow(fixedNow);
   const text = t.resourcesV2;
+  const direct = useBackupMode() === "direct";
+  const commands = useCommands();
   const { toast } = useToast();
   const toastError = useErrorToast(t);
   const location = useLocation();
@@ -117,6 +121,9 @@ export function ResourcesView({ vms, jobs, language, t, onIgnore, onJobSelection
           return next;
         }),
       },
+      ...(direct
+        ? [{ key: "restore", label: t.restore.action, icon: ArchiveRestore, disabled: !(vm.external_copies ?? []).length, onSelect: () => commands.restore({ guest: `${vm.vm_type === "ct" ? "ct" : "vm"}/${id}` }) }]
+        : []),
       { key: "pve", label: menu.openPve, icon: ExternalLink, disabled: !link, onSelect: () => void window.open(link ?? "", "_blank", "noopener,noreferrer") },
       {
         key: "protect",
@@ -178,6 +185,13 @@ export function ResourcesView({ vms, jobs, language, t, onIgnore, onJobSelection
       <div className="flex flex-wrap items-center gap-3">
         <PageTitle tip={text.info}>{text.title}</PageTitle>
         <span className="flex-1" />
+        {/* Also the machines deleted from Proxmox: they are in no line below. */}
+        {direct ? (
+          <button type="button" className={cn(ghost, "flex items-center gap-2")} onClick={() => commands.restore({})} data-restore-any>
+            <ArchiveRestore className="h-4 w-4" />
+            {t.restore.button}
+          </button>
+        ) : null}
         <span className="flex flex-wrap gap-1.5">
           {PROTECTIONS.map((protection) => (
             <button
@@ -266,7 +280,7 @@ export function ResourcesView({ vms, jobs, language, t, onIgnore, onJobSelection
         </div>
       ) : null}
 
-      <section className="overflow-x-auto rounded-lg border border-solid border-border bg-surface">
+      <section className="relative overflow-x-auto rounded-lg border border-solid border-border bg-surface">
         {shown.length === 0 ? (
           <p className="m-0 px-5 py-8 text-center text-[13px] text-faint">{vms.length ? text.noMatch : text.empty}</p>
         ) : (

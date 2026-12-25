@@ -43,6 +43,20 @@ class VerifyFailed(RuntimeError):
     code = "verify_failed"
 
 
+@dataclass(frozen=True)
+class RestoreRequest:
+    """What the operator asks: this copy (as named by `restore_copies`), to a new
+    number, or over the machine it comes from (`name` typed, loss of `snapshots`
+    accepted)."""
+
+    copy: str
+    replace: bool = False
+    vmid: str | None = None  # None = the next free one
+    storage: str | None = None  # None = where it was
+    name: str | None = None
+    snapshots: tuple[str, ...] = ()
+
+
 @dataclass
 class RunContext:
     """One run, shared by its steps. An engine may extend it."""
@@ -94,6 +108,22 @@ class BackupEngine(ABC):
         """Reasons to refuse this run (none = go) and the estimated copy."""
 
     @abstractmethod
+    def restore_copies(self, db: Session, *, guest: str | None, disk_id: int | None) -> list[dict[str, Any]]:
+        """The copies that can be restored, on every disk, plugged in or not."""
+
+    @abstractmethod
+    def restore_preview(self, db: Session, disk: ExternalDisk, request: RestoreRequest) -> dict[str, Any]:
+        """What this restore would do and why it is refused (coded reasons)."""
+
+    @abstractmethod
+    def restore_checks(self, db: Session, disk: ExternalDisk, request: RestoreRequest) -> dict[str, Any]:
+        """The same, all of it: the run is created when `reasons` is empty."""
+
+    @abstractmethod
+    def record_restore(self, db: Session, run: ExternalBackupRun, disk: ExternalDisk, request: RestoreRequest, checked: dict[str, Any]) -> None:
+        """Writes the request with its run, in the same transaction."""
+
+    @abstractmethod
     def plan(self, disk: ExternalDisk, source: str | None) -> ExternalBackupPlan:
         """Source, target path and mode written on the new run."""
 
@@ -129,6 +159,10 @@ class BackupEngine(ABC):
     @abstractmethod
     def repair(self, ctx: RunContext) -> str:
         """Repair run: replaces the damaged versions; its final message."""
+
+    @abstractmethod
+    def restore(self, ctx: RunContext) -> str:
+        """Restore run: puts one machine back in Proxmox; its final message."""
 
     # --- end of a run ---------------------------------------------------------------------
     @abstractmethod

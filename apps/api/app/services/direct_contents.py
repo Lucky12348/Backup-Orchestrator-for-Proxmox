@@ -115,7 +115,7 @@ def _reason(code: str, message: str, **params: Any) -> dict[str, Any]:
     return {"code": code, "message": message, **params}
 
 
-def _busy_reasons(disk: ExternalDisk) -> list[dict[str, Any]]:
+def busy_reasons(disk: ExternalDisk) -> list[dict[str, Any]]:
     from app.services import direct_backup
 
     try:
@@ -130,12 +130,12 @@ def verify_reasons(db: Session, disk: ExternalDisk) -> list[dict[str, Any]]:
     """Refusals of "Verify the disk"."""
     if not own_copies(db, disk):
         return [_reason("nothing_to_verify", "There is no backup made by PBO on this disk.")]
-    return _busy_reasons(disk)
+    return busy_reasons(disk)
 
 
 def start_reasons(db: Session, disk: ExternalDisk, group_filter: list[str] | None = None) -> tuple[list[dict[str, Any]], list[dict[str, Any]], dict[str, Any] | None]:
     """(refusals, warnings, estimate) of a backup on a prepared disk."""
-    reasons = _busy_reasons(disk)
+    reasons = busy_reasons(disk)
     if any(item["code"] == "pve_unreachable" for item in reasons):
         return reasons, [], None
     free = None  # asked now when the disk is mounted, else the last known value
@@ -217,7 +217,7 @@ def read_contents(db: Session, disk: ExternalDisk) -> None:
     own = {copy.file_name: copy for copy in db.scalars(done)}
     _follow_files(own, {_name(item): item for item in items})
     zone = effective_settings(db).timezone
-    snapshots = []
+    snapshots, foreign = [], []
     for item in items:
         guest = vzdump.guest_of(_name(item))
         copy = own.get(_name(item))
@@ -226,7 +226,12 @@ def read_contents(db: Session, disk: ExternalDisk) -> None:
             continue
         kind, vmid = guest.split("/", 1)
         snapshots.append({"backup-type": kind, "backup-id": vmid, "backup-time": when, "size": int(item["size"]), "foreign": copy is None, "damaged": bool(copy and copy.is_damaged)})
+        if copy is None:
+            at = datetime.fromtimestamp(when, tz=timezone.utc).replace(tzinfo=None).isoformat(timespec="seconds") + "Z"
+            foreign.append({"copy": _name(item), "guest": guest, "at": at, "size_bytes": int(item["size"])})
     disk_contents.store_contents(db, disk, snapshots)
+    # PBO's own backups are in `direct_copies`: only the others are kept by name.
+    disk.contents_cache = {**disk.contents_cache, "foreign": foreign}
     mark_damaged(db, disk)
     record_backups(db)
 

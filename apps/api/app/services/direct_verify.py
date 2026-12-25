@@ -22,7 +22,7 @@ from fastapi import HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.models import DirectCopy, ExternalDisk
+from app.models import DirectCopy, ExternalDisk, GuestRestore
 from app.services import direct_backup, direct_contents, direct_disks, run_control
 from app.services.direct_backup import CopyFailure
 from app.services.direct_disks import DirectFailure
@@ -79,6 +79,11 @@ def verify_disk(ctx: RunContext) -> str:
         clear_verify_recommended(ctx.disk)
         ctx.db.commit()
     return RESULT.format(ok=sum(copy.verify_result == "ok" for copy in copies), total=len(copies))
+
+
+def read_one(ctx: RunContext, copy: DirectCopy | GuestRestore) -> None:
+    """Before a restore. A `GuestRestore` stands for a backup PBO did not make."""
+    _verify(ctx, [copy])
 
 
 def _done(ctx: RunContext, copy: DirectCopy) -> bool:
@@ -180,7 +185,7 @@ def _progress(
     if last and now > last[0] and read > last[1]:
         copy.speed = f"{(read - last[1]) / (now - last[0]) / MIB:.1f} MiB/s"
     run.current_group, run.current_speed = copy.guest, copy.speed
-    if run.verify_only:
+    if run.verify_only or run.restore:
         run.progress_percent = round(100 * (before + read) / total, 1) if total else None
         run.downloaded_bytes = before + read
     run.last_progress_at = datetime.utcnow()

@@ -47,6 +47,7 @@ export interface RunLike {
   auto_eject_after_success?: boolean;
   verify_only?: boolean | null;
   repair?: boolean | null;
+  kind?: string | null;
 }
 
 const ACTIVE = new Set(["pending", "running"]);
@@ -225,13 +226,14 @@ export function nameConfirmed(disk: DiskLike, typed: string): boolean {
 
 export interface HistoryItem {
   id: number;
-  kind: "backup" | "eject" | "verify" | "repair";
+  kind: "backup" | "eject" | "verify" | "repair" | "restore";
   tone: Tone;
   at: string;
   status: string;
 }
 
-export function runKind(run: RunLike): "backup" | "eject" | "verify" | "repair" {
+export function runKind(run: RunLike): HistoryItem["kind"] {
+  if (run.kind === "restore") return "restore";
   if (run.repair) return "repair";
   if (run.verify_only) return "verify";
   // A manual eject run starts and ends on eject steps; a backup with auto-eject

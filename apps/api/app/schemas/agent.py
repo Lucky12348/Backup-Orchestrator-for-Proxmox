@@ -29,6 +29,8 @@ class AgentUsbLocation(BaseModel):
     id_path: str | None = Field(default=None, max_length=255)
     # Negotiated link speed in Mbit/s (sysfs `speed`: 1.5, 12, 480, 5000…).
     speed_mbps: float | None = Field(default=None, ge=0, le=100000)
+    # When this USB device arrived on the bus; None if unknown, or since the start of the host.
+    plugged_at: datetime | None = None
 
 
 class AgentPartition(BaseModel):

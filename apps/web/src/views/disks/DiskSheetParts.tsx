@@ -2,6 +2,7 @@ import { useState } from "react";
 import { ChevronRight } from "lucide-react";
 import { Link } from "react-router-dom";
 
+import { useBackupMode, type BackupMode } from "../../backupMode";
 import { cn } from "../../components/ui/utils";
 import type { Language, TranslationDictionary } from "../../i18n";
 import { openRunModal } from "../../runs/openRun";
@@ -21,7 +22,7 @@ const GLYPH: Record<Tone, { kind: StatusKind; className?: string }> = {
   err: { kind: "failed" },
   off: { kind: "skipped" },
 };
-const KINDS: HistoryKindFilter[] = ["all", "backup", "verify", "repair"];
+const KINDS: Record<BackupMode, HistoryKindFilter[]> = { pbs: ["all", "backup", "verify", "repair"], direct: ["all", "backup", "verify", "restore"] };
 
 /**
  * Phase 5h.1: a disk's runs, newest first — 5 in the Disks panel, 10 in the
@@ -44,6 +45,7 @@ export function DiskHistoryList({
   filterable?: boolean;
 }) {
   const text = t.disksV2;
+  const mode = useBackupMode();
   const now = useNow();
   const [kind, setKind] = useState<HistoryKindFilter>("all");
   const [shown, setShown] = useState(pageSize);
@@ -53,7 +55,7 @@ export function DiskHistoryList({
     <div className="flex flex-col gap-1" data-history={disk.id}>
       {filterable && all.length ? (
         <div role="group" aria-label={text.historyFilter} className="mb-1 flex flex-wrap gap-1.5">
-          {KINDS.map((key) => (
+          {KINDS[mode].map((key) => (
             <button
               key={key}
               type="button"

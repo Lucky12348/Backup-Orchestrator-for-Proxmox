@@ -15,10 +15,14 @@ from __future__ import annotations
 
 import os
 import re
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
 SYS_ROOT = Path("/sys")
+UPTIME = Path("/proc/uptime")
+# A device that arrived this soon after the start of the host was already plugged in.
+BOOT_SECONDS = 120.0
 _DEVPATH_RE = re.compile(r"^\d+(?:\.\d+)*$")
 
 
@@ -36,6 +40,19 @@ def _speed(value: str | None) -> float | None:
     except ValueError:
         return None
     return speed if speed and speed > 0 else None
+
+
+def _plugged_at(device: Path) -> str | None:
+    """When the kernel saw this device arrive. None: it does not say, or the
+    device was there when the host started (nobody plugged it since)."""
+    try:
+        connected = int(_read(device / "power" / "connected_duration") or "") / 1000
+        uptime = float(UPTIME.read_text(encoding="ascii").split()[0])
+    except (OSError, ValueError, IndexError):
+        return None
+    if uptime - connected < BOOT_SECONDS:
+        return None
+    return (datetime.now(timezone.utc) - timedelta(seconds=connected)).isoformat()
 
 
 def usb_location_from_device_path(device_path: Path, *, stop_at: Path = SYS_ROOT) -> dict[str, Any] | None:
@@ -60,6 +77,7 @@ def usb_location_from_device_path(device_path: Path, *, stop_at: Path = SYS_ROOT
             "product": _read(candidate / "product"),
             # Negotiated link speed, Mbit/s (480 = USB 2.0, 5000 = USB 3.0…).
             "speed_mbps": _speed(_read(candidate / "speed")),
+            "plugged_at": _plugged_at(candidate),
         }
     return None
 

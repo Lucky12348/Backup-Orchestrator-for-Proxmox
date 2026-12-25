@@ -3,9 +3,10 @@
 The disk (mount, eject, removal without eject, watch) is in
 services/direct_disks.py, the copy with vzdump in services/direct_backup.py, the
 room and the contents in services/direct_contents.py, the verification in
-services/direct_verify.py, the retention in services/direct_retention.py. This
-class only says which of them does each step. There is no repair: a damaged
-backup is replaced by another backup of the machine.
+services/direct_verify.py, the retention in services/direct_retention.py, the
+restore in services/restore_plan.py and services/direct_restore.py. This class
+only says which of them does each step. There is no repair: a damaged backup is
+replaced by another backup of the machine.
 """
 
 from __future__ import annotations
@@ -20,8 +21,8 @@ from sqlalchemy.orm import Session
 
 from app.core.config import BACKUP_MODE_DIRECT, get_settings
 from app.models import BackupRunStatus, ExternalBackupMode, ExternalBackupRun, ExternalDisk
-from app.services import direct_backup, direct_contents, direct_disks, direct_retention, direct_verify
-from app.services.engines.base import BackupEngine, BackupModeNotAvailable, RunContext
+from app.services import direct_backup, direct_contents, direct_disks, direct_restore, direct_retention, direct_verify, restore_plan
+from app.services.engines.base import BackupEngine, BackupModeNotAvailable, RestoreRequest, RunContext
 
 logger = logging.getLogger(__name__)
 
@@ -67,6 +68,18 @@ class DirectEngine(BackupEngine):
         reasons, _warnings, estimate = direct_backup_checks(db, disk, group_filter, verify_only=verify_only)
         return reasons, estimate
 
+    def restore_copies(self, db: Session, *, guest: str | None, disk_id: int | None) -> list[dict[str, Any]]:
+        return restore_plan.copies(db, guest=guest, disk_id=disk_id)
+
+    def restore_preview(self, db: Session, disk: ExternalDisk, request: RestoreRequest) -> dict[str, Any]:
+        return restore_plan.examine(db, disk, request)
+
+    def restore_checks(self, db: Session, disk: ExternalDisk, request: RestoreRequest) -> dict[str, Any]:
+        return direct_restore.check(db, disk, request)
+
+    def record_restore(self, db: Session, run: ExternalBackupRun, disk: ExternalDisk, request: RestoreRequest, checked: dict[str, Any]) -> None:
+        direct_restore.record(db, run, disk, request, checked)
+
     def plan(self, disk: ExternalDisk, source: str | None) -> Any:
         from app.services.external_backups import ExternalBackupPlan
 
@@ -111,6 +124,9 @@ class DirectEngine(BackupEngine):
 
     def repair(self, ctx: RunContext) -> NoReturn:
         _not_available()
+
+    def restore(self, ctx: RunContext) -> str:
+        return direct_restore.restore(ctx)
 
     # --- end of a run -------------------------------------------------------------------
     def release(self, ctx: RunContext) -> None:

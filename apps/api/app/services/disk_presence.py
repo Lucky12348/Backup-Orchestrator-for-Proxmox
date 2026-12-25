@@ -114,6 +114,7 @@ def mark_not_usable(db: Session, disk: ExternalDisk, usb_present: bool | None) -
 
     if usb_present:
         disk.handoff_status = EJECTED
+        disk.ejected_at = datetime.utcnow()
         disk.presence_state = "present"
     else:
         disk.presence_state = "absent"

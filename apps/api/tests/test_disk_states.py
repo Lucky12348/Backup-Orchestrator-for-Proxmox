@@ -1,7 +1,7 @@
 """Phase 5b: disk states (B25 "ejected" until unplugged), anti double click
 (B25), approval flow (decision) and "Run detection again" (rescan)."""
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
 import pytest
@@ -11,7 +11,7 @@ from app.models.external_disk import ExternalDisk
 from app.schemas.agent import AgentDiskReportCreate
 from app.services import backup_readiness, events, run_events
 from app.services.disk_eject import mark_disk_ejected
-from app.services.disks import ingest_agent_disk_report
+from app.services.disks import REPLUG_AFTER_SECONDS, ingest_agent_disk_report
 from app.services.host_agent import HostAgentError
 
 ADMIN = {"username": "admin", "password": "correct horse battery"}
@@ -93,6 +93,40 @@ def test_unplug_publishes_removed_then_replug_makes_it_usable_again(db):
     assert disk.connected is True and disk.status == "known"
     assert [(kind, data["status"]) for kind, data in _types(since)] == [("disk.added", "known")]
     assert backup_readiness.local_disk_reasons(db, disk) == []
+
+
+def _plugged(seconds_after_eject, disk):
+    return {"busnum": 2, "devpath": "3", "port_id": "2-3", "plugged_at": disk.ejected_at + timedelta(seconds=seconds_after_eject)}
+
+
+def test_quick_replug_between_two_reports_makes_the_disk_usable_again(db):
+    """No report ever showed the disk absent: only the moment of its plug tells."""
+    disk = _ejected_disk(db)
+    since = _last_id()
+    _report(db, [_item(usb_location=_plugged(40, disk))])
+    db.refresh(disk)
+    assert (disk.status, disk.connected, disk.handoff_status) == ("known", True, None)
+    assert [kind for kind, _ in _types(since)] == ["disk.added"]
+    assert backup_readiness.local_disk_reasons(db, disk) == []
+
+
+@pytest.mark.parametrize("seconds", [-3600, -1, 0, 3, REPLUG_AFTER_SECONDS - 1])
+def test_a_bridge_that_reconnects_by_itself_after_the_eject_stays_ejected(db, seconds):
+    disk = _ejected_disk(db)
+    since = _last_id()
+    for _ in range(2):  # and the next reports, minutes later, say the same
+        _report(db, [_item(usb_location=_plugged(seconds, disk))])
+    db.refresh(disk)
+    assert (disk.status, disk.connected) == ("ejected", False)
+    assert _types(since) == []
+
+
+def test_without_the_moment_of_the_plug_the_disk_stays_ejected(db):
+    """Older agent, or the disk was there when the host started."""
+    disk = _ejected_disk(db)
+    _report(db, [_item(usb_location={"busnum": 2, "devpath": "3", "port_id": "2-3"})])
+    db.refresh(disk)
+    assert disk.status == "ejected"
 
 
 def test_partitions_reported_by_the_agent_are_stored(db):

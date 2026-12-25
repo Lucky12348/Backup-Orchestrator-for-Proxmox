@@ -1,6 +1,6 @@
 import { Download, Eye, RotateCcw, Square } from "lucide-react";
 
-import { getRunJournal, repairDisk, startDiskVerify } from "../api";
+import { getExternalBackupRun, getRunJournal, repairDisk, startDiskVerify } from "../api";
 import type { Language, TranslationDictionary } from "../i18n";
 import type { MenuAction } from "../ui/ActionMenu";
 import { useErrorToast } from "../ui/toast";
@@ -17,6 +17,7 @@ interface RunRef {
   status: string;
   verify_only?: boolean | null;
   repair?: boolean | null;
+  kind?: string | null;
   auto_eject_after_success?: boolean;
   current_step?: string | null;
   started_at: string;
@@ -58,7 +59,10 @@ export function useRunMenu(run: RunRef | undefined, t: TranslationDictionary, la
       if (!disk) return;
       if (kind === "backup") commands.backup(disk);
       else if (kind === "eject") commands.eject(disk);
-      else {
+      else if (kind === "restore") {
+        const item = (await getExternalBackupRun(run.id)).restoration;
+        if (item) commands.restore({ guest: item.guest, diskId: disk.id, copy: item.copy_name });
+      } else {
         const started = kind === "repair" ? await repairDisk(disk.id) : await startDiskVerify(disk.id, false);
         openRunModal(started.run_id);
         await commands.refresh();

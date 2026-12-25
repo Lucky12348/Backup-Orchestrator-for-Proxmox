@@ -187,7 +187,7 @@ def manual_items(db: Session, start: datetime, end: datetime, now: datetime, lin
     items: list[dict] = []
     for run, disk in rows:
         finished = run.finished_at or now
-        if finished < start or run.id in linked or run_kind(run, disk) == "eject":
+        if finished < start or run.id in linked or run_kind(run, disk) in {"eject", "restore"}:
             continue
         items.append(
             {

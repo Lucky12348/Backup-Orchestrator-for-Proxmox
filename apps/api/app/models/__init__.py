@@ -10,6 +10,7 @@ from app.models.disk_assignment import DiskAssignment
 from app.models.disk_preparation_run import DiskPreparationMode, DiskPreparationRun
 from app.models.external_disk import ExternalDisk
 from app.models.external_backup_run import ExternalBackupMode, ExternalBackupRun
+from app.models.guest_restore import GuestRestore
 from app.models.notification import InboxItem, NotificationChannel, NotificationDelivery
 from app.models.notification_preferences import NotificationPreferences
 from app.models.pbs_usb_mapping import PbsUsbMapping
@@ -46,6 +47,7 @@ __all__ = [
     "ExternalDisk",
     "ExternalBackupMode",
     "ExternalBackupRun",
+    "GuestRestore",
     "NotificationPreferences",
     "RegisteredAgent",
     "ScheduledBackupEvent",

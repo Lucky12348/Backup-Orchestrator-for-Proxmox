@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { useNow } from "../../ui/useNow";
 import { useReconnect } from "../../useConnection";
-import { CalendarClock, ChevronDown, HardDrive, Search, ShieldCheck, Trash2, Unplug, Wrench } from "lucide-react";
+import { ArchiveRestore, CalendarClock, ChevronDown, HardDrive, Search, ShieldCheck, Trash2, Unplug, Wrench } from "lucide-react";
 import { Link, useLocation } from "react-router-dom";
 
 import { getActivityFeed, type ActivityItem } from "../../api";
@@ -35,12 +35,12 @@ import {
 } from "./activityModel";
 
 const STATE_KIND: Record<ActivityState, StatusKind | null> = { ok: "success", failed: "failed", running: "running", info: null };
-const TYPE_ICON: Record<ActivityType, typeof HardDrive> = { backup: HardDrive, eject: Unplug, verify: ShieldCheck, repair: Wrench, detection: HardDrive, planning: CalendarClock };
+const TYPE_ICON: Record<ActivityType, typeof HardDrive> = { backup: HardDrive, eject: Unplug, verify: ShieldCheck, repair: Wrench, restore: ArchiveRestore, detection: HardDrive, planning: CalendarClock };
 
 /** Failure step code → its translated label (usb_device_not_found, copy_disk_full…). */
 function failureTexts(t: TranslationDictionary, direct: boolean): Record<string, string> {
   const entries = HANDOFF_CODES.map((code) => [code, t.handoff[code].step]);
-  return { ...Object.fromEntries(entries), ...(direct ? t.direct.failure : {}) };
+  return { ...Object.fromEntries(entries), ...(direct ? { ...t.direct.failure, ...t.restore.failure } : {}) };
 }
 
 const select = "h-8 rounded-lg border border-solid border-border bg-subtle px-2 text-[13px] text-fg outline-none focus:border-accent";
@@ -314,7 +314,7 @@ function RunActivityRow({
   children: ReactNode;
 }) {
   const run = item.run_id !== null
-    ? { id: item.run_id, disk_id: item.disk_id ?? 0, status: item.status, started_at: item.at, verify_only: (item.type as string) === "verify", repair: (item.type as string) === "repair", current_step: item.type === "eject" ? "ejected" : item.step }
+    ? { id: item.run_id, disk_id: item.disk_id ?? 0, status: item.status, started_at: item.at, verify_only: (item.type as string) === "verify", repair: (item.type as string) === "repair", kind: item.type, current_step: item.type === "eject" ? "ejected" : item.step }
     : undefined;
   const actions = useRunMenu(run, t, language);
   const label = fill(t.menu.label, { name: item.disk_label });

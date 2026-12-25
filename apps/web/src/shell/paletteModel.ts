@@ -9,6 +9,7 @@ export type PaletteTarget =
   | { kind: "backup"; diskId: number }
   | { kind: "eject"; diskId: number }
   | { kind: "verify"; diskId: number }
+  | { kind: "restore"; guest?: string }
   | { kind: "run"; runId: number }
   | { kind: "theme"; value: "system" | "light" | "dark" }
   | { kind: "language"; value: "en" | "fr" };

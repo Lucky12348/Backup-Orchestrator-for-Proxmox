@@ -5,6 +5,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   Activity,
+  ArchiveRestore,
   BellPlus,
   CalendarDays,
   CornerDownLeft,
@@ -82,6 +83,8 @@ function iconOf(entry: PaletteEntry): typeof Search {
       return HardDriveDownload;
     case "verify":
       return ShieldCheck;
+    case "restore":
+      return ArchiveRestore;
     case "run":
       return History;
     case "theme":
@@ -197,6 +200,7 @@ export function CommandPalette({
       target: { kind: "language", value: otherLanguage },
     });
 
+    if (mode === "direct") result.push({ id: "action:restore", group: "actions", label: text.restore, keywords: text.restoreKeywords, target: { kind: "restore" }, suggested: true });
     const lang = language === "fr" ? "fr" : "en";
     for (const disk of disks) {
       const status = diskUiStatus(disk, runs);
@@ -216,6 +220,9 @@ export function CommandPalette({
     }
     for (const vm of vms) {
       const kind = vm.vm_type === "ct" ? "CT" : "VM";
+      if (mode === "direct" && vm.external_id && vm.external_copies?.length) {
+        result.push({ id: `action:restore:${vm.id}`, group: "actions", label: fill(text.restoreGuest, { guest: vm.name }), hint: `${kind} ${vm.external_id}`, keywords: text.restoreKeywords, target: { kind: "restore", guest: `${kind.toLowerCase()}/${vm.external_id}` } });
+      }
       result.push({
         id: `guest:${vm.id}`,
         group: "guests",
@@ -282,6 +289,9 @@ export function CommandPalette({
           commands.refresh();
           break;
         }
+        case "restore":
+          commands.restore({ guest: target.guest });
+          break;
         case "run":
           openRunModal(target.runId);
           break;

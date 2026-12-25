@@ -6,13 +6,15 @@ export interface CancellableRun {
   status: string;
   verify_only?: boolean | null;
   repair?: boolean | null;
+  kind?: string | null;
   cancellable?: boolean;
   cancel_requested?: boolean;
 }
 
-export type CancelKind = "backup" | "verify" | "repair";
+export type CancelKind = "backup" | "verify" | "repair" | "restore";
 
-export function cancelKind(run: Pick<CancellableRun, "verify_only" | "repair">): CancelKind {
+export function cancelKind(run: Pick<CancellableRun, "verify_only" | "repair" | "kind">): CancelKind {
+  if (run.kind === "restore") return "restore";
   return run.repair ? "repair" : run.verify_only ? "verify" : "backup";
 }
 

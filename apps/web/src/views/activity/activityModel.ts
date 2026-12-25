@@ -4,7 +4,7 @@
 import { isCancelledRun } from "../../runs/runState.ts";
 import { formatBytes, type Lang } from "../../units.ts";
 
-export type ActivityType = "backup" | "eject" | "verify" | "repair" | "detection" | "planning";
+export type ActivityType = "backup" | "eject" | "verify" | "repair" | "restore" | "detection" | "planning";
 export type ActivityState = "ok" | "failed" | "running" | "info";
 
 export interface ActivityLike {
@@ -27,7 +27,7 @@ export interface ActivityLike {
   message: string | null;
 }
 
-export const ACTIVITY_TYPES: readonly ActivityType[] = ["backup", "eject", "verify", "repair", "detection", "planning"];
+export const ACTIVITY_TYPES: readonly ActivityType[] = ["backup", "eject", "verify", "repair", "restore", "detection", "planning"];
 export const ACTIVITY_STATES: readonly ActivityState[] = ["ok", "failed", "running", "info"];
 export const PERIODS = [1, 7, 30, 90, 366] as const;
 
@@ -38,6 +38,8 @@ export function activityState(item: ActivityLike): ActivityState {
   if (item.status === "failed" || item.status === "missed") return "failed";
   return "info";
 }
+
+const RUN_TYPES: readonly ActivityType[] = ["backup", "eject", "verify", "repair", "restore"];
 
 /** "runs" = backups and ejects (the default filter). */
 export type ActivityTypeFilter = ActivityType | "runs" | "";
@@ -56,7 +58,7 @@ export function filterActivity<T extends ActivityLike>(items: readonly T[], filt
   const since = now.getTime() - filters.days * 24 * 3600 * 1000;
   const needle = compact(filters.query.trim());
   return items.filter((item) => {
-    if (filters.type === "runs" && item.type !== "backup" && item.type !== "eject" && item.type !== "verify" && item.type !== "repair") return false;
+    if (filters.type === "runs" && !RUN_TYPES.includes(item.type)) return false;
     if (filters.type && filters.type !== "runs" && item.type !== filters.type) return false;
     if (filters.state && activityState(item) !== filters.state) return false;
     if (filters.diskId !== null && item.disk_id !== filters.diskId) return false;
@@ -99,6 +101,10 @@ export interface SummaryTexts {
   repairOk: string;
   repairFailed: string;
   repairRunning: string;
+  restoreOk: string;
+  restoreFailed: string;
+  restoreRunning: string;
+  restoreCancelled: string;
   missed: string;
   cancelled: string;
   to_confirm: string;
@@ -110,10 +116,14 @@ export interface SummaryTexts {
 export function activitySummary(item: ActivityLike, texts: SummaryTexts, lang: Lang, stepTexts: Record<string, string> = {}): string {
   const reason = (item.step && stepTexts[item.step]) || item.message || "";
   const state = activityState(item);
-  if (isCancelledRun({ status: item.status, current_step: item.step }) && item.type !== "planning" && item.type !== "detection") return texts.runCancelled;
+  if (isCancelledRun({ status: item.status, current_step: item.step }) && item.type !== "planning" && item.type !== "detection") return item.type === "restore" ? texts.restoreCancelled : texts.runCancelled;
   if (item.type === "detection") {
     if (item.status === "unsafe_removal") return texts.unsafeRemoval;
     return item.status === "replugged" ? texts.replugged : item.status === "plugged" ? texts.plugged : texts.unplugged;
+  }
+  if (item.type === "restore") {
+    if (state === "running") return texts.restoreRunning;
+    return state === "ok" ? texts.restoreOk : texts.restoreFailed.replace("{reason}", reason);
   }
   if (item.type === "repair") {
     if (state === "running") return texts.repairRunning;

@@ -183,7 +183,12 @@ def checkpoint(ctx: RunContext) -> None:
 def make_available(ctx: RunContext) -> None:
     """Unlocks and mounts the disk when it is not. A copy found running after a
     restart of PBO needs nothing: the disk is mounted, or this copy is lost."""
+    from app.services.direct_restore import row_of
+
     disk = ctx.disk
+    restoring = row_of(ctx.db, ctx.run.id) if ctx.run.restore else None
+    if restoring is not None and restoring.status == "running":
+        return
     if any(copy.status == "running" for copy in copies_of(ctx.db, ctx.run.id)) or direct_disks.is_leaving(disk, ctx.run):
         return
     ctx.log(step="direct_mount", message=MOUNTING)
@@ -442,17 +447,21 @@ def _refused(ctx: RunContext, copy: DirectCopy, exc: Exception) -> None:
 
 
 def _find_task(ctx: RunContext, copy: DirectCopy) -> str | None:
+    known = set(ctx.db.scalars(select(DirectCopy.upid).where(DirectCopy.upid.is_not(None))))
+    return find_task("vzdump", copy.vmid, copy.launching_at, known)
+
+
+def find_task(kind: str, vmid: str, launching_at: datetime, known: set[str | None]) -> str | None:
     """The task PBO asked for but whose UPID it never received. No checkpoint in
     here: a task that may exist is found before the run is allowed to stop."""
     client, node, user = _client(), _node(), get_settings().pve_api_token_id
-    since = direct_contents.epoch(copy.launching_at) - 5
-    known = set(ctx.db.scalars(select(DirectCopy.upid).where(DirectCopy.upid.is_not(None))))
+    since = direct_contents.epoch(launching_at) - 5
     for attempt in range(FIND_ATTEMPTS):
         if attempt:
             time.sleep(POLL_SECONDS)
-        for task in _ask(lambda: client.list_tasks(node, source="all", typefilter="vzdump", vmid=copy.vmid, since=since, limit=50)):
+        for task in _ask(lambda: client.list_tasks(node, source="all", typefilter=kind, vmid=vmid, since=since, limit=50)):
             match = vzdump.parse_upid(task.get("upid"))
-            if match and match["id"] == copy.vmid and match["user"] == user and int(match["start"], 16) >= since and task["upid"] not in known:
+            if match and match["type"] == kind and match["id"] == vmid and match["user"] == user and int(match["start"], 16) >= since and task["upid"] not in known:
                 return str(task["upid"])
     return None
 
@@ -686,19 +695,25 @@ def interrupt(db: Session, disk: ExternalDisk) -> None:
     run = db.scalar(select(ExternalBackupRun).where(ExternalBackupRun.disk_id == disk.id, ExternalBackupRun.status.in_(ACTIVE_RUN)).limit(1))
     if run is None or run_kind(run, disk) == "eject" or run.interrupted:
         return
+    from app.services.direct_restore import row_of
+
     copies = copies_of(db, run.id)
-    stage = "during_verify" if run.verify_only else "after_copy" if copies and all(copy.status in FINAL for copy in copies) else "during_copy"
+    restoring = row_of(db, run.id) if run.restore else None
+    if restoring is not None:
+        stage = "after_restore" if restoring.status == "done" else "during_restore"
+    else:
+        stage = "during_verify" if run.verify_only else "after_copy" if copies and all(copy.status in FINAL for copy in copies) else "during_copy"
     append_external_backup_run_log(db, run.id, step="disk_pulled", message=INTERRUPTION_MESSAGES[stage], stream="stderr")
     db.refresh(run)
     run.interrupted = stage
     _apply_interruption(run)
     db.commit()
-    for copy in copies:
+    for copy in [*copies, *([restoring] if restoring is not None else [])]:
         if copy.status == "running" and copy.upid:
             try:
                 _client().stop_task(_node(), copy.upid)
             except Exception as exc:  # noqa: BLE001 - the thread of the run asks again
-                logger.warning("vzdump task %s not stopped yet (%s)", copy.upid, type(exc).__name__)
+                logger.warning("Proxmox task %s not stopped yet (%s)", copy.upid, type(exc).__name__)
 
 
 # --- unfinished files ---------------------------------------------------------------------------------
@@ -827,7 +842,7 @@ def resume_runs(session_factory: Callable[[], Session]) -> list[int]:
         runs = [
             run.id
             for run in db.scalars(select(ExternalBackupRun).where(ExternalBackupRun.status.in_(ACTIVE_RUN)))
-            if run_kind(run, db.get(ExternalDisk, run.disk_id)) in {"backup", "verify"}
+            if run_kind(run, db.get(ExternalDisk, run.disk_id)) in {"backup", "verify", "restore"}
         ]
     for run_id in runs:
         _spawn(execute_external_backup_run, run_id)

@@ -1,8 +1,13 @@
-from sqlalchemy import create_engine, inspect
+from datetime import datetime
+
+from alembic import command
+from sqlalchemy import create_engine, inspect, text
+from sqlalchemy.orm import Session
 
 import app.models  # noqa: F401  (register tables on Base.metadata)
 from app.db.base import Base
-from app.db.migrate import run_migrations
+from app.db.migrate import alembic_config, run_migrations
+from app.models import BackupRunStatus, ExternalBackupMode, ExternalBackupRun, ExternalDisk, GuestRestore
 
 
 def test_upgrade_creates_every_table_and_is_idempotent(tmp_path):
@@ -27,4 +32,45 @@ def test_update_command_of_older_installs_still_finds_create_tables(tmp_path, mo
     init.create_tables()
     run_migrations(engine)
     assert "external_disks" in inspect(engine).get_table_names()
+    engine.dispose()
+
+
+def downgrade(engine, revision):
+    config = alembic_config()
+    with engine.begin() as connection:
+        config.attributes["connection"] = connection
+        command.downgrade(config, revision)
+
+
+def check_restores_both_ways(engine):
+    """0020: up, down with data, up again. Also run on PostgreSQL."""
+
+    def tables():
+        return {name: {column["name"] for column in inspect(engine).get_columns(name)} for name in inspect(engine).get_table_names()}
+
+    run_migrations(engine, "0019_verify_retention")
+    before = tables()
+    run_migrations(engine)
+    with Session(engine) as db:
+        db.add(ExternalDisk(id=1, serial_number="A", display_name="A"))
+        db.flush()
+        for number, restore in ((1, False), (2, True), (3, None)):
+            db.add(ExternalBackupRun(
+                id=number, disk_id=1, status=BackupRunStatus.SUCCESS, mode=ExternalBackupMode.DEDICATED, started_at=datetime(2026, 12, 25), created_at=datetime(2026, 12, 25),
+                datastore_name="x", target_path="/x", restore=restore,
+            ))  # fmt: skip
+        db.flush()
+        db.add(GuestRestore(run_id=2, disk_id=1, file_name="f", guest="vm/100", vmid="104"))
+        db.commit()
+    downgrade(engine, "0019_verify_retention")
+    assert tables() == before
+    with engine.connect() as connection:  # the older version never takes a restore for a backup
+        assert connection.execute(text("SELECT id FROM external_backup_runs ORDER BY id")).scalars().all() == [1, 3]
+    run_migrations(engine)
+    assert "guest_restores" in tables()
+
+
+def test_the_restores_migration_goes_both_ways(tmp_path):
+    engine = create_engine(f"sqlite:///{tmp_path / 'both.sqlite'}")
+    check_restores_both_ways(engine)
     engine.dispose()

@@ -57,6 +57,8 @@ def failure_stage(run: Any) -> str:
     step = str(getattr(run, "current_step", "") or "")
     if step == "copy_partial":
         return "partial"
+    if getattr(run, "restore", False):
+        return {"restore_refused": "readiness", "direct_mount_failed": "disk_mount", "restore_machine_lost": "restore_lost", "restore_copy_damaged": "restore_copy"}.get(step, "restore")
     if step in {"verify_failed", "copy_damaged"}:
         return "verify"
     stage = _stage_of(step)
@@ -70,6 +72,8 @@ def failure_stage(run: Any) -> str:
 
 
 def _kind(run: Any) -> str:
+    if getattr(run, "restore", False):
+        return "restore"
     if getattr(run, "repair", False):
         return "repair"
     return "verify" if getattr(run, "verify_only", False) else "backup"
@@ -88,7 +92,7 @@ def run_finished(run: Any, disk: Any) -> None:
         released = not getattr(disk, "pbs_handoff_slot", None)
         # B59: the operator's choice, not a problem, unless the disk stayed on the VM.
         # In direct mode the disk stays mounted on the host.
-        after = "cancelled" if get_engine().uses_pbs else "cancelled_direct"
+        after = "cancelled_restore" if getattr(run, "restore", False) else "cancelled" if get_engine().uses_pbs else "cancelled_direct"
         reason = catalog.STOP_REASONS[after if released else "cancelled_not_released"]
         emit("run_interrupted", disk=disk, dedup=dedup, level="info" if released else "warning", params={"kind": kind, "detail": reason})
         return
@@ -97,7 +101,9 @@ def run_finished(run: Any, disk: Any) -> None:
         emit("run_interrupted", disk=disk, dedup=dedup, params={"kind": kind, "detail": reason})
         return
     if status == "success":
-        if getattr(run, "repair", False):
+        if getattr(run, "restore", False):
+            emit("restore_completed", disk=disk, dedup=dedup, params={"guest": getattr(run, "current_group", None) or ""})
+        elif getattr(run, "repair", False):
             emit("repair_completed", disk=disk, dedup=dedup)
         elif not getattr(run, "verify_only", False):
             emit("run_success", disk=disk, dedup=dedup, params={"detail": _duration(run.started_at, run.finished_at)})

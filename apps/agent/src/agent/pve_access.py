@@ -47,6 +47,9 @@ PBO_PRIVILEGES = (
     "Datastore.Allocate",  # backup jobs: checked on /storage/<job storage>
     "VM.Backup",  # "Run now" on a backup job: POST /nodes/{node}/vzdump (per guest)
     "Datastore.AllocateSpace",  # the same vzdump writes to the job's storage
+    "VM.Allocate",  # restore: POST /nodes/{node}/qemu|lxc, DELETE of what a cancelled restore made
+    "VM.Config.Disk",  # restore of a container with rootfs/mpN given one by one
+    "SDN.Use",  # restore: checked on the bridge of each network card
 )
 PVE_CERT_FILES = (Path("/etc/pve/local/pveproxy-ssl.pem"), Path("/etc/pve/local/pve-ssl.pem"))
 PVE_NODES_DIR = Path("/etc/pve/nodes")

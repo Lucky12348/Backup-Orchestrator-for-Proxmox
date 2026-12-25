@@ -217,7 +217,7 @@ class Arguments(Case):
                 e2e.parse_only(text, range(1, 15))
 
     def test_the_scenarios_of_the_request_are_there(self):
-        self.assertEqual(sorted(e2e.SCENARIOS), list(range(1, 15)))
+        self.assertEqual(sorted(e2e.SCENARIOS), list(range(1, 23)))
         with self.assertRaises(ValueError):
             e2e.scenario(3, "again")(lambda bench: None)
 
@@ -324,6 +324,20 @@ class Cleanup(Case):
         self.assertEqual(self.commands[-1][:3], ("qm", "destroy", "990"))
         self.assertNotIn("990", bench.state["guests"])
 
+    def test_an_unfinished_restore_has_no_name_yet_and_goes(self):
+        bench = self.filled(lambda *args: subprocess.CompletedProcess(args, 0, "memory: 128\nlock: create"))
+        for kind, last in (("vm", ("qm", "destroy", "995")), ("ct", ("pct", "destroy", "995"))):
+            known = {"995": {"kind": kind, "name": "pbo-e2e-vm"}}
+            bench.state.set("guests", dict(known))
+            bench.state.set("restoring", None)
+            with self.assertRaises(RuntimeError):  # not the number of a restore
+                bench.destroy_guest(995)
+            bench.state.set("restoring", 995)
+            bench.destroy_guest(995)
+            self.assertEqual(self.commands[-1][:3], last)
+            self.assertEqual((bench.state["guests"], bench.state["restoring"]), ({}, None))
+        self.assertIn(("pct", "unlock", "995"), self.commands)
+
     def test_a_machine_already_gone_is_forgotten(self):
         bench = self.filled(lambda *args: subprocess.CompletedProcess(args, 2, ""))
         bench.state.set("guests", {"990": {"kind": "ct", "name": "pbo-e2e-a"}})
@@ -356,6 +370,23 @@ class Cleanup(Case):
         again = e2e.State(self.folder / "state.json")
         self.assertEqual((again["files"], again["guests"], again["ids"]), ([COPY], {}, [990, 991]))
         self.assertEqual(again.leftovers(), ["files"])
+
+
+class Tree(Case):
+    def test_only_the_folder_vzdump_adds_is_ignored(self):
+        root = self.folder / "root"
+        kept = ["etc/vzdump.conf", "etc/vzdump-other/x", "etc/vz/dump", "srv/etc/vzdump/pct.fw"]
+        for name in (*kept, "etc/vzdump/pct.conf", "etc/vzdump/pct.fw", "etc/vzdump/below/x"):
+            path = root / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("before")
+        before = e2e.tree(root)
+        self.assertEqual({name for name in before if (root / name).is_file()}, set(kept))
+        self.assertFalse([name for name in before if name == "etc/vzdump" or name.startswith("etc/vzdump/")])
+        (root / "etc/vzdump/pct.fw").write_text("after")
+        self.assertEqual(e2e.tree(root), before)
+        (root / "etc/vzdump.conf").write_text("after")
+        self.assertEqual({name for name, info in e2e.tree(root).items() if info != before[name]}, {"etc/vzdump.conf"})
 
 
 class Playing(Case):
@@ -404,7 +435,7 @@ class Playing(Case):
 
 
 class Report(Case):
-    def results(self, status, count=14):
+    def results(self, status, count=22):
         return [e2e.Result(number, "A title " * 5, status, 61, "a reason", "e" * 500, "o\n@@USB plug b" * 90, [f"line {i} " + "x" * 400 for i in range(10)]) for number in range(1, count + 1)]
 
     def test_never_more_than_forty_lines(self):

@@ -2,7 +2,7 @@
 // Data: GET /external-backups/runs/{id}, GET /external-backups/runs/{id}/log,
 // and the SSE events run.progress / run.log / run.finished.
 
-import type { ExcludedVolume, MachineCopy } from "../types.ts";
+import type { ExcludedVolume, MachineCopy, Restoration } from "../types.ts";
 
 export type RunStatus = "pending" | "running" | "success" | "failed";
 
@@ -37,6 +37,8 @@ export interface RunLike {
   target_path?: string | null;
   /** Direct mode (Phase 8.4): one copy per machine. */
   machines?: MachineCopy[] | null;
+  /** Phase 8.5: the machine put back in Proxmox. */
+  restoration?: Restoration | null;
 }
 
 export interface JournalEntry {
@@ -59,7 +61,9 @@ export const REPAIR_STEPS = ["detect", "passthrough", "mount", "repair", "sync",
  *  comes last: it only follows copies found good. */
 export const DIRECT_STEPS = ["detect", "mount", "sync", "contents", "verify", "cleanup", "eject"] as const;
 export const DIRECT_VERIFY_STEPS = ["detect", "mount", "verify"] as const;
-export type RunStepKey = (typeof RUN_STEPS)[number] | "release" | "repair" | "contents";
+/** Phase 8.5: one machine back in Proxmox, whatever the backup mode. */
+export const RESTORE_STEPS = ["detect", "mount", "verify", "restore", "eject"] as const;
+export type RunStepKey = (typeof RUN_STEPS)[number] | "release" | "repair" | "contents" | "restore";
 /** not_run (B44): steps after the one that failed were not executed. */
 export type StepState = "done" | "active" | "upcoming" | "failed" | "skipped" | "not_run";
 
@@ -108,11 +112,22 @@ const STEP_OF: Record<string, RunStepKey> = {
   copy_agent_unreachable: "sync",
   copy_damaged: "verify",
   contents: "contents",
+  // Phase 8.5: services/direct_restore.py.
+  restore: "restore",
+  restore_failed: "restore",
+  restore_refused: "restore",
+  restore_disk_unavailable: "restore",
+  restore_proxmox_unreachable: "restore",
+  restore_host_restarted: "restore",
+  restore_machine_lost: "restore",
+  restore_copy_damaged: "verify",
+  restore_copy_unverified: "verify",
 };
 
 /** PBS mode: reading the contents belongs to the cleanup step. */
 function keyOf(step: string | null | undefined, steps: readonly string[]): RunStepKey | undefined {
   const key = step ? STEP_OF[step] : undefined;
+  if (key === "sync" && steps.includes("restore")) return "restore"; // the lines of the Proxmox task
   return key === "contents" && !steps.includes("contents") ? "cleanup" : key;
 }
 
@@ -121,13 +136,14 @@ export function isDirectRun(run: Pick<RunLike, "machines" | "target_path">): boo
   return Boolean(run.machines) || (run.target_path ?? "").startsWith("/mnt/pbo/");
 }
 
-export function runSteps(run: Pick<RunLike, "verify_only" | "repair" | "machines" | "target_path">): readonly RunStepKey[] {
+export function runSteps(run: Pick<RunLike, "verify_only" | "repair" | "machines" | "target_path" | "kind">): readonly RunStepKey[] {
+  if (run.kind === "restore") return RESTORE_STEPS;
   if (isDirectRun(run)) return run.verify_only ? DIRECT_VERIFY_STEPS : DIRECT_STEPS;
   return run.repair ? REPAIR_STEPS : run.verify_only ? VERIFY_STEPS : RUN_STEPS;
 }
 
 /** The step a run is in, whatever its list of steps. */
-export function currentStep(run: Pick<RunLike, "current_step" | "verify_only" | "repair" | "machines" | "target_path">): RunStepKey | null {
+export function currentStep(run: Pick<RunLike, "current_step" | "verify_only" | "repair" | "machines" | "target_path" | "kind">): RunStepKey | null {
   return keyOf(run.current_step, runSteps(run)) ?? null;
 }
 
@@ -170,7 +186,7 @@ function failedStepIndex(steps: readonly string[], run: RunLike, entries: Journa
 /** Index in the steps of a backup (-1: known, but not a step of this list). */
 export function stepIndex(step: string | null | undefined, steps: readonly RunStepKey[] = RUN_STEPS): number | null {
   // Direct mode: "release" only says that the disk stays mounted, it is not an eject.
-  if (steps === DIRECT_STEPS && step === "release") return null;
+  if ((steps === DIRECT_STEPS || steps === RESTORE_STEPS) && step === "release") return null;
   const key = keyOf(step, steps);
   return key ? steps.indexOf(key) : null;
 }
@@ -185,7 +201,7 @@ function reachedIndex(run: RunLike, entries: JournalEntry[]): number {
 
 /** An eject run (no source datastore, only eject steps). */
 export function isEjectRun(run: RunLike, entries: JournalEntry[]): boolean {
-  if (run.source_datastore || run.machines?.length) return false;
+  if (run.source_datastore || run.machines?.length || run.kind === "restore") return false;
   const list = runSteps(run);
   const steps = entries.map((entry) => stepIndex(entry.step, list)).filter((index): index is number => index !== null);
   const current = stepIndex(run.current_step, list);
@@ -195,6 +211,7 @@ export function isEjectRun(run: RunLike, entries: JournalEntry[]): boolean {
 /** Steps this run does not do: no cleanup (agent mode), no verification
  *  (not asked), no copy (verify-only run). Old runs keep their verify step. */
 export function skippedSteps(run: RunLike, entries: JournalEntry[]): Set<number> {
+  if (run.kind === "restore") return new Set();
   const steps = runSteps(run);
   const index = (key: RunStepKey) => steps.indexOf(key);
   const own = (key: RunStepKey) => entries.filter((entry) => entry.step !== "success" && stepIndex(entry.step, steps) === index(key));
@@ -641,6 +658,7 @@ export const STEP_WEIGHT: Record<RunStepKey, number> = {
   eject: 8,
   release: 6,
   contents: 2,
+  restore: 55,
 };
 /** An active step without a measure of its own counts as a third done. */
 const ACTIVE_SHARE = 0.3;
@@ -658,7 +676,7 @@ export function overallPercent(run: RunLike, states: readonly StepState[], steps
     total += weight;
     if (state === "done") done += weight;
     else if (state === "active") {
-      const measured = key === "sync" ? (run.progress_percent ?? null) : key === "verify" ? readPercent(run) : null;
+      const measured = key === "sync" || key === "restore" ? (run.progress_percent ?? null) : key === "verify" ? readPercent(run) : null;
       done += weight * (measured !== null ? Math.max(0, Math.min(100, measured)) / 100 : ACTIVE_SHARE);
     }
   });
@@ -669,7 +687,7 @@ export function overallPercent(run: RunLike, states: readonly StepState[], steps
 /** Direct mode: how much of the copies was read back; null in PBS mode. */
 export function readPercent(run: RunLike): number | null {
   if (!isDirectRun(run)) return null;
-  if (run.verify_only) return run.progress_percent ?? null;
+  if (run.verify_only || run.kind === "restore") return run.progress_percent ?? null;
   const copied = (run.machines ?? []).filter((machine) => machine.status === "done");
   const total = copied.reduce((sum, machine) => sum + (machine.size_bytes ?? 0), 0);
   const read = copied.reduce((sum, machine) => sum + (isRead(run, machine) ? (machine.written_bytes ?? 0) : readByRun(run, machine) ? (machine.size_bytes ?? 0) : 0), 0);

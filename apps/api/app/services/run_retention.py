@@ -73,7 +73,7 @@ def plan(db: Session, policy: Policy, now: datetime | None = None) -> Plan:
         if run.disk_id not in latest:
             latest.add(run.disk_id)
             protected.add(run.id)
-        if run.disk_id not in latest_backup and run.status == BackupRunStatus.SUCCESS and not run.verify_only and not run.repair:
+        if run.disk_id not in latest_backup and run.status == BackupRunStatus.SUCCESS and not run.verify_only and not run.repair and not run.restore:
             latest_backup.add(run.disk_id)
             protected.add(run.id)
 

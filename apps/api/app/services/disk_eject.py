@@ -307,6 +307,7 @@ def mark_disk_ejected(disk: ExternalDisk) -> None:
     disk.pbs_handoff_slot = None
     disk.proxmox_usb_mapping = None
     disk.handoff_status = EJECTED_HANDOFF_STATUS
+    disk.ejected_at = datetime.utcnow()
 
 
 def _detach_usb_passthrough_from_pbs_vm(disk: ExternalDisk) -> str:

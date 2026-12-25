@@ -13,6 +13,7 @@ from alembic.autogenerate import compare_metadata
 from alembic.migration import MigrationContext
 from sqlalchemy import create_engine, inspect, text
 from sqlalchemy.engine import make_url
+from test_migrations import check_restores_both_ways
 
 import app.models  # noqa: F401  (register tables on Base.metadata)
 from app.db.base import Base
@@ -94,6 +95,10 @@ def test_new_database(engine):
     run_migrations(engine)
     _assert_matches_models(engine)
     _assert_second_run_changes_nothing(engine)
+
+
+def test_the_restores_migration_goes_both_ways(engine):
+    check_restores_both_ways(engine)
 
 
 @pytest.mark.parametrize(

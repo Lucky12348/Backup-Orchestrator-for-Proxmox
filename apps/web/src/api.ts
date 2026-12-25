@@ -8,6 +8,8 @@ import type {
   ExternalBackupRun,
   ExcludedVolume,
   ExternalDisk,
+  RestoreCopy,
+  RestorePreview,
   ScheduledBackupEvent,
   ScheduledBackupEventPayload,
   ScheduledBackupRun,
@@ -756,6 +758,27 @@ export function startDiskVerify(diskId: number, autoEject = false) {
     method: "POST",
     body: JSON.stringify({ confirmation: true, auto_eject_after_success: autoEject }),
   });
+}
+
+/** Every backup that can be restored, on every disk, also the unplugged ones. */
+export function getRestoreCopies() {
+  return request<RestoreCopy[]>("/restores/copies");
+}
+
+export interface RestoreChoice {
+  disk_id: number;
+  copy: string;
+  replace: boolean;
+  vmid: string | null;
+  storage: string | null;
+}
+
+export function previewRestore(choice: RestoreChoice) {
+  return request<RestorePreview>("/restores/preview", { method: "POST", body: JSON.stringify(choice) });
+}
+
+export function startRestore(choice: RestoreChoice & { confirm_name: string | null; snapshots: string[]; auto_eject_after_success: boolean }) {
+  return request<{ run_id: number; status: string }>("/restores", { method: "POST", body: JSON.stringify({ ...choice, confirmation: true }) });
 }
 
 export function repairDisk(diskId: number, confirmLost = false) {

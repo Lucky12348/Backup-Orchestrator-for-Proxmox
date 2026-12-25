@@ -21,7 +21,7 @@ export function RunPill({ t, className }: { t: TranslationDictionary; className?
   const percent = Math.floor(runPercent(run, entries));
   const ejecting = currentStep(run) === "eject";
   const disk = monitor.diskName(run.disk_id) ?? run.disk_name ?? `#${run.disk_id}`;
-  const kind = run.repair ? t.runModal.kind.repair : run.verify_only ? t.runModal.kind.verify : ejecting ? t.runModal.kind.eject : t.runModal.kind.backup;
+  const kind = run.kind === "restore" ? t.runModal.kind.restore : run.repair ? t.runModal.kind.repair : run.verify_only ? t.runModal.kind.verify : ejecting ? t.runModal.kind.eject : t.runModal.kind.backup;
   const label = fill(t.runModal.pill, { kind, disk });
   return (
     <span className={cn("flex items-center gap-1", className)}>

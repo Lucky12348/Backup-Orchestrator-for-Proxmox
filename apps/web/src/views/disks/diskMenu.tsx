@@ -1,4 +1,4 @@
-import { Copy, ExternalLink, EyeOff, HardDriveDownload, KeyRound, Palette, Play, RefreshCw, ShieldCheck, Unplug, Wrench } from "lucide-react";
+import { ArchiveRestore, Copy, ExternalLink, EyeOff, HardDriveDownload, KeyRound, Palette, Play, RefreshCw, ShieldCheck, Unplug, Wrench } from "lucide-react";
 import { useInRouterContext, useLocation, useNavigate } from "react-router-dom";
 
 import { decideDisk, reactivateDisk, startDiskVerify } from "../../api";
@@ -22,7 +22,7 @@ export function diskMenuKeys(disk: ExternalDisk, runs: readonly RunLike[] = [], 
   const busy = status === "running" || (mode === "direct" && directView(disk, status) === "busy");
   const keys: { key: string; disabled: boolean }[] =
     mode === "direct"
-      ? [...(panel.includes("backup") ? ["backup", "verify"] : []), ...directActions(disk, status)].map((key) => ({ key, disabled: busy }))
+      ? [...(panel.includes("backup") ? ["backup", "verify"] : []), ...(disk.direct_disk?.storage_id ? ["restore"] : []), ...directActions(disk, status)].map((key) => ({ key, disabled: busy }))
       : [
           { key: "backup", disabled: !ready },
           { key: "verify", disabled: !(ready && disk.prepared_as_pbs_datastore && disk.pbs_datastore_name) },
@@ -70,6 +70,7 @@ export function useDiskMenu(disk: ExternalDisk | undefined, t: TranslationDictio
           await commands.refresh();
         }),
     },
+    restore: { label: t.restore.actionDisk, icon: ArchiveRestore, onSelect: () => commands.restore({ diskId: disk.id }) },
     prepare: directEntry("prepare", Wrench),
     prepareAgain: directEntry("prepareAgain", Wrench),
     mount: directEntry("mount", HardDriveDownload),

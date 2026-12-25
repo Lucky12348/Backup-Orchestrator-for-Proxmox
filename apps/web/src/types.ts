@@ -412,6 +412,88 @@ export interface MachineCopy {
   excluded: ExcludedVolume[];
 }
 
+/** A backup that can be restored (GET /restores/copies). */
+export interface RestoreCopy {
+  copy: string;
+  guest: string;
+  name: string | null;
+  at: string | null;
+  size_bytes: number | null;
+  /** Made in Proxmox, not by PBO. */
+  foreign: boolean;
+  verified: "ok" | "damaged" | "read_error" | null;
+  verified_at: string | null;
+  disk_id: number;
+  disk_name: string;
+  connected: boolean;
+  mounted: boolean;
+  /** The machine is still in Proxmox. */
+  exists: boolean;
+}
+
+export interface RestoreIssue {
+  code: string;
+  message: string;
+  command?: string;
+  storage?: string;
+  storages?: string;
+  needed_bytes?: number;
+  free_bytes?: number;
+  privileges?: string;
+  devices?: string;
+}
+
+/** What a restore would do (POST /restores/preview, restore_plan.examine). */
+export interface RestorePreview {
+  copy: string;
+  guest: string | null;
+  name: string | null;
+  at: string | null;
+  size_bytes: number | null;
+  foreign: boolean;
+  verified: RestoreCopy["verified"];
+  /** The configuration is inside the backup: the disk must be mounted first. */
+  needs_mount: boolean;
+  replace: boolean;
+  vmid: string | null;
+  next_vmid: string | null;
+  original: { vmid: string; name: string | null; running: boolean; same_type: boolean; here: boolean } | null;
+  unique: boolean;
+  storage: string | null;
+  original_storages: string[];
+  original_available: boolean;
+  storages: { id: string; type: string | null; free_bytes: number; total_bytes: number }[];
+  targets: { id: string; needed_bytes: number; free_bytes: number }[];
+  not_restored: { volume: string; path: string; reason: string }[];
+  current_name: string | null;
+  snapshots: string[];
+  missing: { volume: string; path: string; reason: string }[];
+  reasons: RestoreIssue[];
+  warnings: RestoreIssue[];
+}
+
+/** The restore of a run (direct_restore.public). */
+export interface Restoration {
+  copy_name: string;
+  guest: string;
+  target: string;
+  name: string | null;
+  replace: boolean;
+  unique: boolean;
+  status: string;
+  percent: number | null;
+  speed: string | null;
+  written_bytes: number | null;
+  size_bytes: number | null;
+  /** What is left after a failure (t.restore.outcome). */
+  outcome: string | null;
+  commands: string[];
+  clean_pending: boolean;
+  code: string | null;
+  reason: string | null;
+  url: string | null;
+}
+
 export interface ExternalBackupRun {
   id: number;
   disk_id: number;
@@ -447,7 +529,7 @@ export interface ExternalBackupRun {
   elapsed_seconds: number | null;
   auto_eject_after_success: boolean;
   /** "backup" | "eject" | "verify" (API run_log.run_kind). */
-  kind?: "backup" | "eject" | "verify" | "repair";
+  kind?: "backup" | "eject" | "verify" | "repair" | "restore";
   /** Phase 5f: PBS verify after the sync; verify-only run. */
   verify_after_backup?: boolean | null;
   verify_only?: boolean | null;
@@ -460,6 +542,7 @@ export interface ExternalBackupRun {
   cancel_requested?: boolean;
   /** Direct mode, single run only. */
   machines?: MachineCopy[] | null;
+  restoration?: Restoration | null;
   mode: ExternalBackupMode;
   created_at: string;
 }

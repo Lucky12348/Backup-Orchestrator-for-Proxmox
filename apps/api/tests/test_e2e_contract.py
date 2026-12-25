@@ -12,13 +12,16 @@ import re
 import sys
 import threading
 import time
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from subprocess import CompletedProcess
 from types import SimpleNamespace
 
 import pytest
+from restore_fake import Restores
 from test_direct_backup import STORAGE, vzd  # noqa: F401 - fixtures
 from test_direct_mode import host, web  # noqa: F401 - fixtures
+from test_disk_states import _item, _report
 
 from app.models import ExternalDisk
 
@@ -30,6 +33,7 @@ spec.loader.exec_module(e2e)
 
 FOREIGN = "vzdump-qemu-100-2026_01_02-03_04_05.vma.zst"  # a backup of the operator
 DESCRIPTOR = -77
+PLAYED = [3, 4, 5, 8, 12, 14, 15, 16, 17, 20, 21, 22]
 
 
 class Files(dict):
@@ -38,9 +42,13 @@ class Files(dict):
     def __init__(self, folder: Path) -> None:
         super().__init__()
         self.folder = folder
+        self.configs = lambda: {}
+        self.saved = {}  # backup -> the machine as it was then
 
     def __setitem__(self, name, size):
         super().__setitem__(name, size)
+        if name.endswith(".zst") and name not in self.saved:
+            self.saved[name] = dict(self.configs().get("/".join(name.split("-")[1:3]), {}))
         if not (self.folder / name).exists():
             (self.folder / name).write_bytes(bytes(64))
 
@@ -70,14 +78,16 @@ class WebApi:
         return self.call("GET", path)
 
     def post(self, path, body=None, *, timeout=60):
+        if path.endswith("/cancel") and self.get(path.removesuffix("/cancel"))["status"] == "failed":
+            return None  # already cancelled from inside
         return self.call("POST", path, {} if body is None else body)
 
 
 class Commands:
     """pct, qm, pvesm, pvesh and vzdump, on the simulated Proxmox."""
 
-    def __init__(self, host, vzd):  # noqa: F811
-        self.host, self.pve, self.vzd, self.lines = host, host.pve, vzd, []
+    def __init__(self, host, vzd, restores):  # noqa: F811
+        self.host, self.pve, self.vzd, self.restores, self.lines = host, host.pve, vzd, restores, []
 
     def __call__(self, *args, timeout=0, check=True):
         self.lines.append(" ".join(args))
@@ -94,9 +104,24 @@ class Commands:
         if action == "create":
             assert not any(name.endswith(f"/{vmid}") for name in self.pve.guests)
             name = options[options.index("--hostname" if kind == "lxc" else "--name") + 1]
-            self.pve.guests[key] = {"hostname" if kind == "lxc" else "name": name}
+            slot, volume = "rootfs" if kind == "lxc" else "scsi0", f"local-lvm:vm-{vmid}-disk-0"
+            self.restores.volumes.add(volume)
+            net = f"name=eth0,bridge=vmbr0,hwaddr=BC:24:11:00:0{int(vmid) % 10}:01" if kind == "lxc" else f"virtio=BC:24:11:00:0{int(vmid) % 10}:02,bridge=vmbr0"
+            self.pve.guests[key] = {"hostname" if kind == "lxc" else "name": name, slot: f"{volume},size=2G", "net0": net, "description": "as created", "unprivileged": "1"}
         elif action == "destroy":
-            del self.pve.guests[key]
+            config = self.pve.guests.pop(key)
+            self.restores.volumes -= {str(value).split(",")[0] for value in config.values()}
+        elif action == "status":
+            return "status: running" if key in self.restores.running else "status: stopped"
+        elif action == "set" and options[0] == "--mp0":
+            self.restores.volumes.add(f"local-lvm:vm-{vmid}-disk-9")
+            self.pve.guests[key]["mp0"] = f"local-lvm:vm-{vmid}-disk-9,mp=/mnt/pbo-e2e,backup=0,size=1G"
+        elif action == "set" and options[0] == "--delete":
+            volume = self.pve.guests[key].pop(options[1]).split(",")[0]
+            if options[1] == "mp0":
+                self.pve.guests[key]["unused0"] = volume
+            else:
+                self.restores.volumes.discard(volume)
         elif action == "set":
             self.pve.guests[key]["lock"] = options[1]
             self.vzd.plan[f"vm/{vmid}"] = "locked"
@@ -117,11 +142,15 @@ class Commands:
     def pvesm(self, action, *options):
         if action == "free":
             self.pve._delete(options[0])
+        if action == "list":
+            return "\n".join(["Volid Format Type Size VMID", *sorted(name for name in self.restores.volumes if f":vm-{options[2]}-" in name)])
         return ""
 
     def pvesh(self, action, path, *options):
         if path == "/cluster/resources":
             return json.dumps([{"vmid": int(name.split("/")[1])} for name in self.pve.guests])
+        if path.endswith("/network"):
+            return json.dumps([{"iface": "vmbr0"}])
         if path.startswith("/storage/"):
             return json.dumps(self.pve.storages[path.removeprefix("/storage/")])
         name = path.rsplit("/", 1)[-1]
@@ -154,17 +183,14 @@ class Usb:
             return answer
 
         host.unmount = eject
-        setattr(host, "/disk/rescan", lambda _payload: self.report())
 
     def report(self):
-        """What a report of the agent does (services/disks.py): an ejected disk that is
-        still seen stays ejected; no longer seen, its eject is over."""
+        """A report of the agent, as the host is now. The bench waits before it plugs a
+        disk back in (RECONNECT_SECONDS, 0 here): the plug is dated as if it had."""
+        plug = {"busnum": 2, "devpath": "3", "port_id": "2-3", "plugged_at": datetime.now(timezone.utc) + timedelta(seconds=17)}
         with self.sessions() as db:
-            disk = db.get(ExternalDisk, 1)
-            if not (self.host.present and disk.handoff_status == "ejected"):
-                disk.connected, disk.presence_state, disk.handoff_status = self.host.present, "present" if self.host.present else "absent", None
-            db.commit()
-        return {"ok": True}
+            serial = db.get(ExternalDisk, 1).serial_number
+            _report(db, [_item(serial=serial, usb_location=plug)] if self.host.present else [])
 
     def usb(self, action, name):
         assert name == "b" and not (action == "unplug" and self.host.mounted)
@@ -175,7 +201,7 @@ class Usb:
             return  # the script says 0 all the same
         seen, self.attached = self.host.present, action == "plug"
         self.host.present = self.attached
-        if seen != self.host.present:  # else the kernel says nothing, and no report leaves
+        if self.host.present or seen:  # else the kernel says nothing, and no report leaves
             self.report()
 
 
@@ -204,6 +230,21 @@ class Simulated(e2e.Scenarios):
         self.sync()
         return f"vm/{vmid}"
 
+    def place(self):
+        return "local-lvm"
+
+    def content(self, guest):
+        kind, vmid = guest.split("/")
+        return self.config(kind, int(vmid))["description"]
+
+    def change(self, guest):
+        self.host.pve.guests[guest.replace("vm/", "qemu/").replace("ct/", "lxc/")]["description"] = "changed since"
+
+    def interruptible_restore(self, copy, vmid):
+        """The runs end before they answer here: the cancellation comes from inside."""
+        self.sh.restores.at[1] = lambda: self.api.post(f"/external-backups/runs/{max(run['id'] for run in self.api.get('/external-backups/runs'))}/cancel")
+        return self.start_restore(copy, vmid)
+
     def check_sums(self, names):
         for name in names:
             assert (self.dump / f"{name}.sha256").is_file(), name
@@ -215,6 +256,9 @@ def bench(web, host, vzd, session_factory, tmp_path, monkeypatch):  # noqa: F811
     folder.mkdir()
     host.files = Files(folder)
     host.files[FOREIGN] = 5
+    restores = Restores(host, vzd)
+    restores.saved_of, restores.new_mac = host.files.saved, "BC:24:11:FF:00:01"
+    host.files.configs = lambda: host.pve.guests
     host.before_check = lambda name: host.verdict.update({name: ("damaged", "checksum_mismatch")} if any((folder / name).read_bytes()) else {})
     read = host.pve._read
 
@@ -240,13 +284,13 @@ def bench(web, host, vzd, session_factory, tmp_path, monkeypatch):  # noqa: F811
     monkeypatch.setattr(e2e.os, "close", lambda number: host.fail.clear() if number == DESCRIPTOR else close(number))
     monkeypatch.setattr(e2e.os, "listdir", lambda path: [] if path == "/dev/mapper" else listdir(path))
     monkeypatch.setattr("app.services.sync_state.SessionLocal", session_factory)
-    monkeypatch.setattr("app.services.disks.get_settings", lambda: SimpleNamespace(host_agent_base_url="https://host:8090"))
     # The simulated tasks are 2 s apart whatever the real time: "now" follows them.
     monkeypatch.setattr("app.services.direct_retention.time", SimpleNamespace(time=lambda: vzd.clock + 1, monotonic=time.monotonic, sleep=time.sleep))
     monkeypatch.setattr(e2e, "journals", lambda bench, since: [])
     monkeypatch.setattr(e2e, "WORK", tmp_path)
+    monkeypatch.setattr(e2e, "RECONNECT_SECONDS", 0)
     console = e2e.Console(e2e.Redactor())
-    made = Simulated({"USB_DISK": "b", "DISK_SERIAL": "WD-123abcd"}, WebApi(web), e2e.State(tmp_path / "state.json"), console, Usb(host, session_factory), threading.Event(), Commands(host, vzd))
+    made = Simulated({"USB_DISK": "b", "DISK_SERIAL": "WD-123abcd"}, WebApi(web), e2e.State(tmp_path / "state.json"), console, Usb(host, session_factory), threading.Event(), Commands(host, vzd, restores))
     made.folder, made.host, made.node = folder, host, "pve1"
     made.disk_id, made.storage = 1, STORAGE
     return made
@@ -255,9 +299,9 @@ def bench(web, host, vzd, session_factory, tmp_path, monkeypatch):  # noqa: F811
 def test_the_scenarios_pass_against_the_api(bench, host):  # noqa: F811
     guests = dict(host.pve.guests)
     retention = bench.disk()["effective_retention"]
-    results = e2e.play(bench, [3, 4, 5, 8, 12, 14])
-    assert [(item.number, item.status, item.observed) for item in results] == [(number, "PASS", "") for number in (3, 4, 5, 8, 12, 14)]
-    assert set(bench.state["ids"]) == {990, 991, 992}
+    results = e2e.play(bench, PLAYED)
+    assert [(item.number, item.status, item.observed) for item in results] == [(number, "PASS", "") for number in PLAYED]
+    assert set(bench.state["ids"]) == {990, 991, 992, 993, 994}
 
     bench.closing = True
     assert e2e.check_baseline(bench).status == "PASS"

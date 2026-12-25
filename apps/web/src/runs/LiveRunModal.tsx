@@ -7,8 +7,9 @@ import { StatusIcon, type StatusKind } from "../ui/StatusIcon";
 import { useBackupMode } from "../backupMode";
 import { ExcludedList } from "../views/disks/ExcludedList";
 import { formatDay, formatTime } from "../views/format";
+import { RestoreReport } from "../views/restore/RestoreReport";
 
-import { CancelRunButton, canCancel, cancelKind, isStopping, useCancelRun } from "./CancelRun";
+import { CancelRunButton, canCancel, cancelKind, cancelText, isStopping, useCancelRun } from "./CancelRun";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "../components/ui/dialog";
 import { cn } from "../components/ui/utils";
 import type { Language, TranslationDictionary } from "../i18n";
@@ -126,7 +127,20 @@ export function RunView({ run: loaded, t, language }: { run: RunLike; t: Transla
   const phase = currentStep(run);
   const machine = currentMachine(run);
 
-  const title = eject
+  const restoring = run.kind === "restore";
+  const title = restoring
+    ? running
+      ? phase === "verify"
+        ? text.title.restoreVerify
+        : text.title.restore
+      : run.status === "success"
+        ? text.title.restoreOk
+        : cancelled
+          ? text.title.cancelled
+          : run.current_step === "disk_pulled"
+            ? text.title.interrupted
+            : text.title.restoreFailed
+    : eject
     ? run.status === "failed"
       ? text.title.ejectFailed
       : running
@@ -176,7 +190,7 @@ export function RunView({ run: loaded, t, language }: { run: RunLike; t: Transla
   // over), then the size, how long, what was left out.
   const copied = copiedCount(run);
   const outcome = run.machines?.length ? (running || run.verify_only ? null : machinesSummary(run, t.direct.run, stats.elapsedSeconds, lang)) : summary ? copySummary(summary, text, lang) : null;
-  const statsLine = [
+  const statsLine = restoring ? formatRate(running ? run.restoration?.speed : null, lang) : [
     machine ? fill(machine.reading ? t.direct.run.reading : t.direct.run.machine, { n: machine.n, total: machine.total, guest: machine.machine.name ?? machine.machine.group }) : null,
     outcome
       ? outcome
@@ -234,7 +248,7 @@ export function RunView({ run: loaded, t, language }: { run: RunLike; t: Transla
         <div className="flex min-w-0 flex-1 flex-col gap-1">
           <DialogTitle className="m-0 text-[17px] font-semibold tracking-[-0.01em]">{title}</DialogTitle>
           <DialogDescription id="run-subtitle" className="m-0 flex flex-wrap items-center gap-x-1.5 text-[13px] text-muted">
-            <span>{eject ? text.kind.eject : run.repair ? text.kind.repair : run.verify_only ? text.kind.verify : text.kind.backup}</span>
+            <span>{restoring ? text.kind.restore : eject ? text.kind.eject : run.repair ? text.kind.repair : run.verify_only ? text.kind.verify : text.kind.backup}</span>
             <span aria-hidden>·</span>
             <span>{fill(text.subtitle, { time: clockTime(run.started_at.endsWith("Z") ? run.started_at : `${run.started_at}Z`) })}</span>
             <span aria-hidden>·</span>
@@ -288,7 +302,9 @@ export function RunView({ run: loaded, t, language }: { run: RunLike; t: Transla
       </div>
 
       <div className="flex min-h-0 flex-1 flex-wrap overflow-auto border-0 border-t border-solid border-border">
-        {resources.rows.length ? (
+        {run.restoration ? (
+          <RestoreReport item={run.restoration} diskId={run.disk_id} running={running} onAgain={monitor.close} language={language} t={t} />
+        ) : resources.rows.length ? (
           <ResourceList rows={resources.rows} pending={resources.pending} t={t} lang={lang} groupName={monitor.groupName} now={now}>
             {running ? null : <ExcludedList items={excludedVolumes(run.machines)} t={t} className="mx-4 mb-4" />}
           </ResourceList>
@@ -329,7 +345,7 @@ export function RunView({ run: loaded, t, language }: { run: RunLike; t: Transla
 
       {confirmCancel && canCancel(run) ? (
         <div className="flex flex-wrap items-center gap-3 border-0 border-t border-solid border-border bg-danger/10 px-6 py-3" role="alertdialog" aria-label={text.cancelTitle[cancelKind(run)]}>
-          <span className="flex-1 text-[13px] text-danger-text">{text.cancelConfirm}</span>
+          <span className="flex-1 text-[13px] text-danger-text">{cancelText(run, t)}</span>
           <button type="button" onClick={() => setConfirmCancel(false)} className="rounded-lg border border-border bg-surface px-3 py-1.5 text-[13px] font-medium hover:bg-subtle">
             {text.keepGoing}
           </button>
@@ -432,7 +448,7 @@ export function StepBar({
         const word =
           state === "skipped" ? text.stepSub.skipped : state === "not_run" ? text.stepSub.notRun : state === "upcoming" ? text.waiting : state === "failed" ? text.stepFailed : null;
         const label = [text.steps[key], seconds !== null ? formatDuration(seconds, lang) : null, word].filter(Boolean).join(" · ");
-        const measured = key === "sync" ? run?.progress_percent : key === "verify" && run?.machines ? readPercent(run as RunLike) : null;
+        const measured = key === "sync" || key === "restore" ? run?.progress_percent : key === "verify" && (run?.machines || run?.kind === "restore") ? readPercent(run as RunLike) : null;
         const copy = typeof measured === "number" ? Math.max(2, Math.min(100, measured)) : null;
         return (
           <li key={key} className="group relative min-w-0 flex-1 py-1.5" data-state={state} data-step={key}>

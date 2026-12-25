@@ -19,6 +19,7 @@ from app.api.routes import (
     overview,
     planning,
     proxmox,
+    restores,
     settings,
     setup,
     system,
@@ -51,6 +52,7 @@ protected_router.include_router(vms.router)
 protected_router.include_router(disks.router)
 protected_router.include_router(direct_disks.router)
 protected_router.include_router(external_backups.router)
+protected_router.include_router(restores.router)
 protected_router.include_router(backup_runs.router)
 protected_router.include_router(datastores.router)
 protected_router.include_router(integrations.router)

@@ -20,6 +20,8 @@ import { IntegrationsView } from "./views/integrations/IntegrationsView";
 import { NotificationsView } from "./views/notifications/NotificationsView";
 import { SettingsView } from "./views/settings/SettingsView";
 import { CommandsProvider } from "./views/commands";
+import { RestoreDialog } from "./views/restore/RestoreDialog";
+import type { RestoreTarget } from "./views/restore/restoreModel";
 import { CommandPalette } from "./shell/CommandPalette";
 import { ResourcesView } from "./views/resources/ResourcesView";
 import { ProxmoxJobsSection } from "./views/resources/ProxmoxJobsSection";
@@ -101,6 +103,9 @@ function AuthenticatedApp() {
   // Phase 8.3: preparation or new recovery key of a disk kept on the Proxmox host.
   const [directDialog, setDirectDialog] = useState<{ request: "prepare" | "recoveryKey"; diskId: number } | null>(null);
 
+  // Phase 8.5: put a VM or a container back in Proxmox.
+  const [restoreTarget, setRestoreTarget] = useState<RestoreTarget | null>(null);
+
   function handleExternalBackupRequest(disk: ExternalDisk) {
     if (!disk.trusted) {
       openConfirm({
@@ -164,12 +169,13 @@ function AuthenticatedApp() {
 
   return (
     <BackupModeProvider value={mode}>
+      {/* Around the shell: the run window (in the shell) starts commands too. */}
+      <CommandsProvider value={{ backup: handleExternalBackupRequest, eject: handleDiskEjectRequest, direct: (request, disk) => setDirectDialog({ request, diskId: disk.id }), restore: setRestoreTarget, refresh }}>
       <AppShellV2 language={language} onLanguageChange={handleLanguageChange} t={t} disks={data.disks} vms={data.vms}>
         {/* B26: no global banner, every notice is a toast. */}
         <ConnectionToast t={t} />
         <NoticeToasts notices={notices} onShown={dismissNotice} t={t} />
 
-        <CommandsProvider value={{ backup: handleExternalBackupRequest, eject: handleDiskEjectRequest, direct: (request, disk) => setDirectDialog({ request, diskId: disk.id }), refresh }}>
         {/* B55: ⌘K, inside the commands (back up / eject a disk from the palette). */}
         <CommandPalette t={t} language={language} onLanguageChange={handleLanguageChange} disks={data.disks} vms={data.vms} runs={data.externalBackupRuns} />
         <Routes>
@@ -277,7 +283,6 @@ function AuthenticatedApp() {
           <Route element={<NotificationsView language={language} t={t} />} path="/notifications" />
           <Route element={<SettingsView language={language} t={t} />} path="/settings" />
         </Routes>
-        </CommandsProvider>
 
       <LaunchBackupDialog disk={launchDisk} onClose={() => setLaunchDisk(null)} onStart={startLaunch} language={language} t={t} />
       <DirectDialogs
@@ -288,6 +293,7 @@ function AuthenticatedApp() {
         language={language}
         t={t}
       />
+      <RestoreDialog target={restoreTarget} disks={data.disks} onClose={() => setRestoreTarget(null)} onStarted={refresh} language={language} t={t} />
       <ConfirmModal
         cancelLabel={confirmState?.cancelLabel ?? t.cancel}
         confirmLabel={confirmState?.confirmLabel ?? t.confirm}
@@ -300,6 +306,7 @@ function AuthenticatedApp() {
         tone={confirmState?.tone ?? "warning"}
       />
       </AppShellV2>
+      </CommandsProvider>
     </BackupModeProvider>
   );
 }

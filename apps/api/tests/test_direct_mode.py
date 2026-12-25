@@ -218,10 +218,13 @@ class Proxmox:
         self.storages: dict[str, dict] = {"local": {"storage": "local", "type": "dir", "path": "/var/lib/vz"}}
         self.calls: list[tuple] = []
         self.down = False
+        self.restores = None  # restore_fake.Restores: what a restore asks and changes
 
     def request(self, method, path, *, data=None):
         if self.down:
             raise RuntimeError("HTTP 596: no answer")
+        if self.restores is not None and (found := self.restores.request(method, path, data)) is not None:
+            return found[0]
         if method == "GET":
             return self._read(path)
         if path.endswith("/vzdump"):
@@ -311,7 +314,7 @@ def host(session_factory, secret_key, monkeypatch):
         Settings(), backup_mode=BACKUP_MODE_DIRECT, host_agent_base_url="https://host:8090", pve_api_url="https://pve:8006",
         pve_api_token_id="pbo@pve!pbo", pve_api_token_secret="pve-secret", pve_node_name="pve1",
     )
-    for module in ("engines", "engines.direct", "host_agent", "proxmox_client", "direct_storage", "direct_backup", "direct_contents", "direct_retention", "proxmox_sync"):
+    for module in ("engines", "engines.direct", "host_agent", "proxmox_client", "direct_storage", "direct_backup", "direct_contents", "direct_retention", "direct_restore", "restore_plan", "proxmox_sync"):
         monkeypatch.setattr(f"app.services.{module}.get_settings", lambda: settings)
     monkeypatch.setattr("app.services.host_agent.HostAgentClient._request", lambda self, *args, **kwargs: machine.request(*args, **kwargs))
     monkeypatch.setattr("app.services.proxmox_client.ProxmoxClient._request", lambda self, *args, **kwargs: pve.request(*args, **kwargs))

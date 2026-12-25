@@ -1,5 +1,5 @@
 import logging
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 
 from sqlalchemy import and_, exists, or_, select
 from fastapi import HTTPException, status
@@ -19,6 +19,8 @@ from app.services.planning_scheduler import handle_disk_detected
 logger = logging.getLogger(__name__)
 # A disk plugged in again within 30 min is not detected again.
 DISK_DETECTION_COOLDOWN_SECONDS = 1800
+# Some USB bridges reconnect by themselves within seconds of being powered off.
+REPLUG_AFTER_SECONDS = 15
 # B43: the run is ejecting this disk (detach, spin-down / power-off): it
 # disappearing from the host is expected, not a removal without eject.
 EJECT_RUN_STEPS = frozenset({"eject", "eject_flush", "auto_eject", "ejected", "release", "success"})
@@ -199,19 +201,22 @@ def ingest_agent_disk_report(db: Session, payload: AgentDiskReportCreate) -> lis
             disk_guards.mark_unsafe_removal(db, disk, reason="mounted_on_pbs")
         if disk.handoff_status == "pulled" and item.connected:
             disk.handoff_status = None  # back on the host after a removal without eject
-        if is_ejected(disk) and item.connected:
+        replugged = is_ejected(disk) and item.connected and _plugged_again(disk, item)
+        if replugged:
+            previous_presence = "absent"  # pulled out and back between two reports: none showed it
+        if is_ejected(disk) and item.connected and not replugged:
             # B25: still plugged in after a safe eject. It stays "ejected" (not
             # usable, no disk.added) until it is unplugged and plugged back.
             disk.connected = False
             disk.presence_state = "present"
         else:
             if is_ejected(disk):
-                disk.handoff_status = None  # reported but gone: the eject is over
+                disk.handoff_status = None  # gone, or plugged again: the eject is over
             disk.connected = True if _is_pbs_handoff_disk(disk) else item.connected
             disk.presence_state = "present" if disk.connected else "absent"
         disk.last_seen_at = observed_at
         if item.usb_location is not None:
-            disk.usb_location = item.usb_location.model_dump()
+            disk.usb_location = item.usb_location.model_dump(exclude={"plugged_at"})
             disk.usb_location_seen_at = observed_at
         if item.partitions is not None:
             disk.partitions = [part.model_dump() for part in item.partitions]
@@ -286,6 +291,8 @@ def ingest_agent_disk_report(db: Session, payload: AgentDiskReportCreate) -> lis
         if stays_ejected or becomes_ejected:
             # Ejected until its USB device leaves the bus (unplugged) or the
             # operator reactivates it: an agent/app restart never makes it usable.
+            if not stays_ejected:
+                disk.ejected_at = datetime.utcnow()
             disk.handoff_status = EJECTED
             disk.connected = False
             disk.presence_state = "present" if usb_there else "absent"
@@ -334,6 +341,17 @@ def ingest_agent_disk_report(db: Session, payload: AgentDiskReportCreate) -> lis
             continue
 
     return upserted
+
+
+def _plugged_again(disk: ExternalDisk, item) -> bool:
+    """The host saw its USB device arrive well after the eject. One that arrives
+    just after is a bridge that reconnects by itself: nobody touched the disk."""
+    plugged_at = item.usb_location.plugged_at if item.usb_location is not None else None
+    if plugged_at is None or disk.ejected_at is None:
+        return False
+    if plugged_at.tzinfo is not None:
+        plugged_at = plugged_at.astimezone(timezone.utc).replace(tzinfo=None)
+    return plugged_at >= disk.ejected_at + timedelta(seconds=REPLUG_AFTER_SECONDS)
 
 
 def _apply_hardware(

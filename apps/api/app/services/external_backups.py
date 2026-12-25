@@ -14,7 +14,7 @@ from app.core.config import get_settings
 from app.db.session import SessionLocal
 from app.models import BackupRunStatus, ExternalBackupMode, ExternalBackupRun, ExternalDisk
 from app.services.disk_handoff import handoff_disk_to_pbs  # noqa: F401 — looked up here by engines/pbs.py
-from app.services.engines import BackupEngine, BackupModeNotAvailable, RunContext, VerifyFailed, get_engine
+from app.services.engines import BackupEngine, BackupModeNotAvailable, RestoreRequest, RunContext, VerifyFailed, get_engine
 from app.services.external_backup_agent import AgentCommandError
 from app.services.external_backup_agent import get_external_backup_agent_bridge
 from app.services.external_backup_execution import build_export_target_path
@@ -152,11 +152,12 @@ def _detach_planned_runs(db: Session, run_ids: list[int]) -> None:
         return
     from sqlalchemy import update
 
-    from app.models import DirectCopy, ScheduledBackupRun
+    from app.models import DirectCopy, GuestRestore, ScheduledBackupRun
 
     db.execute(update(ScheduledBackupRun).where(ScheduledBackupRun.backup_run_id.in_(run_ids)).values(backup_run_id=None))
     # Direct mode: what tells PBO's own files on a disk outlives the run.
-    db.execute(update(DirectCopy).where(DirectCopy.run_id.in_(run_ids)).values(run_id=None))
+    for table in (DirectCopy, GuestRestore):
+        db.execute(update(table).where(table.run_id.in_(run_ids)).values(run_id=None))
     db.flush()
 
 
@@ -227,6 +228,7 @@ def run_external_backup(
     verify_only: bool = False,
     repair: bool = False,
     confirm_lost: bool = False,
+    restore: RestoreRequest | None = None,
     on_created: Callable[[ExternalBackupRun], None] | None = None,
 ) -> ExternalBackupRun:
     """`on_created`: what must be written with the run, in the same transaction."""
@@ -245,10 +247,17 @@ def run_external_backup(
         # rejected, another run) creates no run: 409 with the coded reasons.
         from app.services.backup_readiness import local_disk_reasons
 
-        reasons = local_disk_reasons(db, disk, smart_override=smart_override)
-        engine_reasons, estimate = engine.start_checks(
-            db, disk, source=datastore_name, group_filter=group_filter, verify_only=verify_only, repair=repair, confirm_lost=confirm_lost
-        )
+        # A failing disk is one more reason to restore what it holds.
+        reasons = local_disk_reasons(db, disk, smart_override=smart_override or restore is not None)
+        checked: dict = {}
+        if restore is not None:
+            # A disk that cannot be used says it all: nothing is asked to Proxmox.
+            checked = {"reasons": []} if reasons else engine.restore_checks(db, disk, restore)
+            engine_reasons, estimate = checked["reasons"], None
+        else:
+            engine_reasons, estimate = engine.start_checks(
+                db, disk, source=datastore_name, group_filter=group_filter, verify_only=verify_only, repair=repair, confirm_lost=confirm_lost
+            )
         reasons.extend(engine_reasons)
         if reasons:
             raise HTTPException(
@@ -286,10 +295,14 @@ def run_external_backup(
             verify_after_backup=verify_after_backup or verify_only,
             verify_only=verify_only or None,
             repair=repair or None,
+            restore=True if restore is not None else None,
             mode=plan.mode,
             created_at=now,
         )
         db.add(run)
+        if restore is not None:
+            db.flush()
+            engine.record_restore(db, run, disk, restore, checked)
         if on_created is not None:
             db.flush()
             on_created(run)
@@ -300,7 +313,8 @@ def run_external_backup(
     created = {
         "repair": "Repair run created, starting shortly.",
         "verify": "Verification run created, starting shortly.",
-    }.get("repair" if repair else "verify" if verify_only else "", "External backup run created. Background execution will start shortly.")
+        "restore": "Restore run created, starting shortly.",
+    }.get("restore" if restore is not None else "repair" if repair else "verify" if verify_only else "", "External backup run created. Background execution will start shortly.")
     append_external_backup_run_log(db, run.id, step="starting", message=created)
     from app.services import disk_profile
 
@@ -394,7 +408,7 @@ def _execute_external_backup_run(run_id: int) -> None:
         db.add(run)
         db.commit()
         db.refresh(run)
-        starting = "Starting the repair." if run.repair else "Starting the verification." if run.verify_only else "Starting external backup execution."
+        starting = "Starting the restore." if run.restore else "Starting the repair." if run.repair else "Starting the verification." if run.verify_only else "Starting external backup execution."
         if resumed:
             starting = "PBO restarted: the run goes on where it stopped."
         append_external_backup_run_log(db, run.id, step="starting", message=starting)
@@ -404,7 +418,9 @@ def _execute_external_backup_run(run_id: int) -> None:
             engine.make_available(ctx)
             check_interrupted(db, run)
 
-            if run.repair:
+            if run.restore:
+                run.message = engine.restore(ctx)
+            elif run.repair:
                 run.message = engine.repair(ctx)
             elif run.verify_only:
                 run.message = engine.verify_disk(ctx)
@@ -437,11 +453,12 @@ def _execute_external_backup_run(run_id: int) -> None:
             run.progress_message = run.message
             run.last_log_at = datetime.utcnow()
             backup_message = run.message
-            check_interrupted(db, run)
+            if not run.restore:  # a machine that is back in Proxmox is a success, whatever follows
+                check_interrupted(db, run)
             if ctx.failure is None:
                 append_external_backup_run_log(db, run.id, step="success", message=run.message)
 
-            if run.auto_eject_after_success or run.verify_only or run.repair:
+            if run.auto_eject_after_success or run.verify_only or run.repair or run.restore:
                 if run.auto_eject_after_success:
                     engine.eject_within_run(ctx)
                 else:
@@ -587,6 +604,8 @@ INTERRUPTION_MESSAGES = {
     "during_copy": "Interrupted: the disk was pulled out during the copy. The machine being copied is not saved; its unfinished file is removed the next time the disk is mounted.",
     "after_copy": "Interrupted: the disk was pulled out before it was ejected. The last copies are not guaranteed: verify the disk once it is plugged back in.",
     "during_verify": "Interrupted: the disk was pulled out during the verification. Nothing is concluded about the backup being read.",
+    "during_restore": "Interrupted: the disk was pulled out during the restore. The backup on the disk is not modified.",
+    "after_restore": "The disk was pulled out before it was ejected. The restored machine is complete.",
 }
 
 

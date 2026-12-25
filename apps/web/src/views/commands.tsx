@@ -1,6 +1,7 @@
 import { createContext, useContext, type ReactNode } from "react";
 
 import type { ExternalDisk } from "../types";
+import type { RestoreTarget } from "./restore/restoreModel";
 
 /**
  * App-level commands the context menus of any page can run (Phase 5h): the
@@ -11,10 +12,12 @@ export interface Commands {
   eject: (disk: ExternalDisk) => void;
   /** Direct mode (Phase 8.3): opens the preparation or the recovery key dialog. */
   direct: (dialog: "prepare" | "recoveryKey", disk: ExternalDisk) => void;
+  /** Phase 8.5: opens the restore window, on a machine, a disk or nothing chosen. */
+  restore: (target: RestoreTarget) => void;
   refresh: () => Promise<void> | void;
 }
 
-const noop: Commands = { backup: () => undefined, eject: () => undefined, direct: () => undefined, refresh: () => undefined };
+const noop: Commands = { backup: () => undefined, eject: () => undefined, direct: () => undefined, restore: () => undefined, refresh: () => undefined };
 const CommandsContext = createContext<Commands>(noop);
 
 export function CommandsProvider({ value, children }: { value: Commands; children: ReactNode }) {

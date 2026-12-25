@@ -29,25 +29,43 @@ against the PVE source (`PVE/API2/Backup.pm`, `PVE/API2/Hardware/USB.pm`,
 | `Datastore.Allocate` | vzdump jobs: PVE checks it on `/storage/<job storage>` when a job is created or its storage changed. Direct mode (docs/DIRECT_MODE.md): `GET /storage` (find the storage of a disk), `POST /storage` (create it), `PUT /storage/{id}` (enable, disable); only storages PBO created, `services/direct_storage.py`. Direct mode backups: PVE asks for it on the storage as soon as a vzdump carries `prune-backups` (PBO sends `keep-all=1`, so that nothing is deleted); list of the backups of the storage | `Backup.pm: assert_param_permission_create/update`; `Storage/Config.pm: perm /storage Datastore.Allocate` |
 | `VM.Backup` | `POST /nodes/{node}/vzdump` with a job's parameters: "Run now" on a Proxmox backup job (`services/pve_job_runs.py`, same call as PVE's own "Run now" button); followed with `GET /nodes/{node}/tasks/{upid}/status` (the token reads its own tasks). Direct mode: the same call, once per machine, on the storage of the disk (`services/direct_backup.py`); its task is stopped with `DELETE /nodes/{node}/tasks/{upid}` (the token stops its own tasks); with `Datastore.AllocateSpace`, `DELETE /nodes/{node}/storage/{storage}/content/{volid}` deletes one old or damaged backup PBO made (`services/direct_retention.py`) | `perm /vms/{vmid} VM.Backup` (checked per guest) |
 | `Datastore.AllocateSpace` | the same vzdump writes its archive to the job's storage, or to the disk in direct mode, where it also allows deleting a backup (row above) | `perm /storage/<job storage> Datastore.AllocateSpace` |
+| `VM.Allocate` | Restore, direct mode (`services/direct_restore.py`): `POST /nodes/{node}/qemu` (`archive`) and `POST /nodes/{node}/lxc` (`ostemplate`, `restore=1`), to a free number or over an existing machine; `DELETE /nodes/{node}/{qemu\|lxc}/{vmid}`, only for the machine this restore has just made, when the operator cancels at the very end | `PVE/API2/Qemu.pm` and `PVE/API2/LXC.pm`, `create_vm`: `VM.Allocate` on `/vms/{vmid}`; `destroy_vm`: the same |
+| `VM.Config.Disk` | Restore of a container with folders or devices of the host, or whose volumes were on several storages: PBO then has to name each volume (`rootfs`, `mpN`) in the request | `PVE/API2/LXC.pm`, `create_vm` → `PVE/LXC.pm`, `check_ct_modify_config_perm` |
+| `SDN.Use` | Restore of any machine with a network card: Proxmox checks the right to use its bridge | `/sdn/zones/localnetwork/{bridge}`: `PVE/QemuServer.pm`, `check_restore_permissions` → `check_bridge_access`; `PVE/LXC.pm`, `check_bridge_access` |
 
-The direct mode needs no privilege of its own, backups and retention included
+The last three are for the restores of the direct mode (Phase 8.5), and used by
+nothing else. The room on the target storage needs `Datastore.AllocateSpace`, and a
+**privileged** container `Sys.Modify`: both are already there. PBO asks Proxmox for
+the effective rights of its token (`GET /access/permissions?path=…`) before a
+restore starts, and shows the command below if one is missing.
+
+The backups and the retention of the direct mode need no privilege of their own
 (Phases 8.4 and 8.4.1): the tasks of other users, read to know whether a backup is
 writing on the disk, and the time zone of the host (`GET /nodes/{node}/time`, for
 the weeks and months of the retention) need `Sys.Audit`. It uses none of the PBS access below.
 
-A token provisioned before Phase 5h.1 lacks the last two: "Run now" answers
-`pve_permission_missing`, and a backup in direct mode fails for each machine, with the command that adds them without re-creating
-the token: `pveum role modify PBO --privs "Sys.Audit,Sys.Modify,VM.Audit,Datastore.Allocate,VM.Backup,Datastore.AllocateSpace"`
+**Existing installs** (before Phase 8.5), on the Proxmox host. The token stays the
+same:
+
+```bash
+pveum role modify PBO --privs "Sys.Audit,Sys.Modify,VM.Audit,Datastore.Allocate,VM.Backup,Datastore.AllocateSpace,VM.Allocate,VM.Config.Disk,SDN.Use"
+```
+
+A token provisioned before Phase 5h.1 also lacks `VM.Backup` and `Datastore.AllocateSpace`: "Run now" answers
+`pve_permission_missing`, and a backup in direct mode fails for each machine, with the same command
 (or Integrations › Proxmox › Reconfigure, which re-creates the token).
 
 Not granted, on purpose:
 
-- `VM.Config.HWType` / `VM.Config.*`: the USB passthrough (`qm set -usbN`) is
+- `VM.Config.HWType` and the other `VM.Config.*` (except `VM.Config.Disk` above): the USB passthrough (`qm set -usbN`) is
   done by the **host agent** as root (raw `host=` USB passthrough is
   restricted to `root@pam` by PVE anyway).
 - `VM.GuestAgent.Audit` (PVE 9) / `VM.Monitor` (PVE 8): the PBS VM address
   shown by the wizard is read by the host agent (`qm guest cmd <vmid>
   network-get-interfaces`, root, local), not through the API token.
+- `VM.PowerMgmt`: PBO never starts nor stops a machine.
+- `Mapping.Use`: a VM that uses devices of the host is refused, with the command to
+  restore it as root.
 - The vzdump parameters `tmpdir`, `dumpdir`, `script` and `job-id`, reserved to
   root: PBO never sends them.
 
@@ -111,7 +129,7 @@ The wizard's "Manual configuration (advanced)" sections print the exact
 commands (`GET /api/v1/setup/manual-commands`), for example on PVE:
 
 ```bash
-pveum role add PBO --privs "Sys.Audit,Sys.Modify,VM.Audit,Datastore.Allocate"
+pveum role add PBO --privs "Sys.Audit,Sys.Modify,VM.Audit,Datastore.Allocate,VM.Backup,Datastore.AllocateSpace,VM.Allocate,VM.Config.Disk,SDN.Use"
 pveum user add pbo@pve --comment "Proxmox Backup Orchestrator"
 pveum user token add pbo@pve pbo --privsep 1
 pveum acl modify / --users pbo@pve --roles PBO

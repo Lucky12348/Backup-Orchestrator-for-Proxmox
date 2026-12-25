@@ -14,11 +14,16 @@ import { canCancel, cancelKind, isStopping, type CancellableRun } from "./cancel
 
 export { canCancel, cancelKind, isStopping, type CancellableRun } from "./cancelModel";
 
+/** What cancelling does. */
+export function cancelText(run: CancellableRun, t: TranslationDictionary): string {
+  return cancelKind(run) === "restore" ? t.runModal.cancelRestore : t.runModal.cancelConfirm;
+}
+
 export function cancelConfirmOptions(run: CancellableRun, t: TranslationDictionary) {
   const text = t.runModal;
   return {
     title: text.cancelTitle[cancelKind(run)],
-    description: text.cancelConfirm,
+    description: cancelText(run, t),
     confirmLabel: text.confirmCancel,
   };
 }

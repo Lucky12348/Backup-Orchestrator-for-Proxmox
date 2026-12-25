@@ -262,13 +262,9 @@ def external_backup_readiness(
     }
 
 
-def direct_backup_checks(
-    db: Session, disk: ExternalDisk, group_filter: list[str] | None = None, *, verify_only: bool = False
-) -> tuple[list[dict[str, Any]], list[dict[str, Any]], dict[str, Any] | None]:
-    """BACKUP_MODE=direct: (refusals, warnings, estimate) of a backup, besides
-    `local_disk_reasons`. A disk that is locked or not mounted is not a refusal:
-    the run mounts it."""
-    from app.services import direct_contents
+def direct_agent_reasons(db: Session, disk: ExternalDisk) -> list[dict[str, Any]]:
+    """BACKUP_MODE=direct: what every run needs, Proxmox, the host agent and a
+    prepared disk."""
     from app.services.direct_disks import CAPABILITY, CLEAN_CAPABILITY, VERIFY_CAPABILITY
 
     settings = effective_settings(db)
@@ -292,7 +288,18 @@ def direct_backup_checks(
             reasons.append(_reason("host_agent_outdated", f"The host agent is too old (missing: {', '.join(missing)}).", missing=missing))
     if disk.direct is None or disk.direct.state == "unprepared" or not disk.direct.storage_id:
         reasons.append(_reason("disk_not_prepared", "The disk is not prepared."))
-    if reasons:  # nothing to ask Proxmox about yet
+    return reasons
+
+
+def direct_backup_checks(
+    db: Session, disk: ExternalDisk, group_filter: list[str] | None = None, *, verify_only: bool = False
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]], dict[str, Any] | None]:
+    """BACKUP_MODE=direct: (refusals, warnings, estimate) of a backup, besides
+    `local_disk_reasons`. A disk that is locked or not mounted is not a refusal:
+    the run mounts it."""
+    from app.services import direct_contents
+
+    if reasons := direct_agent_reasons(db, disk):  # nothing to ask Proxmox about yet
         return reasons, [], None
     if verify_only:
         return direct_contents.verify_reasons(db, disk), [], None

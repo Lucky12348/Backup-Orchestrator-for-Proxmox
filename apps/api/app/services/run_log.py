@@ -37,6 +37,8 @@ FAILURE_STEPS = {
     "failure", "verify_failed", "disk_pulled", "eject_not_finished", "usb_device_not_found", "usb_location_not_in_proxmox", "disk_not_plugged", "usb_device_ambiguous",
     "direct_mount_failed", "copy_partial", "copy_failed", "copy_disk_full", "copy_disk_unavailable", "copy_storage_unavailable",
     "copy_proxmox_unreachable", "copy_agent_unreachable", "copy_host_restarted", "copy_damaged",
+    "restore_failed", "restore_refused", "restore_copy_damaged", "restore_copy_unverified", "restore_disk_unavailable",
+    "restore_proxmox_unreachable", "restore_host_restarted", "restore_machine_lost",
 }
 
 # Step of the lines copied from the log of a vzdump task, "INFO: text".
@@ -216,6 +218,36 @@ PBO_MESSAGES: tuple[tuple[str, re.Pattern[str]], ...] = tuple(
         ("retention_untouched_unverified", r"^Every backup of (?P<guest>\S+) is kept: its new copy was not verified\.$"),
         ("retention_result", r"^Retention done: (?P<removed>\d+) backup\(s\) deleted, (?P<kept>\d+) kept\.$"),
         ("disk_pulled_during_verify", r"^Interrupted: the disk was pulled out during the verification\. Nothing is concluded about the backup being read\.$"),
+        # Restore of one machine (direct_restore.py).
+        ("run_created_restore", r"^Restore run created, starting shortly\.$"),
+        ("run_starting_restore", r"^Starting the restore\.$"),
+        ("restore_already_verified", r"^Backup already read back and good: it is not read again\.$"),
+        ("restore_to_new", r"^Restoring (?P<guest>\S+) to the number (?P<vmid>\d+): (?P<file>\S+)$"),
+        ("restore_to_replace", r"^Restoring (?P<guest>\S+) over the existing machine, whose current content is replaced: (?P<file>\S+)$"),
+        *(
+            (f"restore_leaves_out_{why}", rf"^Warning: (?P<volume>\S+) of (?P<guest>\S+) is not restored \({why}\): (?P<path>.+)$")
+            for why in ("no_backup", "bind_mount", "device", "custom_setting")
+        ),
+        ("restore_task_started", r"^Proxmox restore task started: (?P<upid>\S+)$"),
+        ("restore_followed_again", r"^The restore was started before PBO stopped: PBO follows it again\.$"),
+        ("restore_done", r"^(?P<guest>\S+) is restored, in (?P<seconds>\d+) s\. It is not started\.$"),
+        ("restore_refused", r"^The restore was not started \((?P<reason_code>[a-z_]+)\): (?P<reason>.+)$"),
+        ("restore_copy_damaged", r"^The backup of (?P<guest>\S+) is damaged: nothing was restored\.$"),
+        ("restore_copy_unverified", r"^The backup of (?P<guest>\S+) could not be read back: nothing was restored\.$"),
+        ("restore_failed", r"^The restore of (?P<guest>\S+) failed: (?P<reason>.+)$"),
+        ("restore_disk_unavailable", r"^The disk is no longer mounted on the Proxmox host: the restore stopped\.$"),
+        ("restore_proxmox_unreachable", r"^Proxmox does not answer any more: PBO stopped following the restore\.$"),
+        ("restore_host_restarted", r"^The Proxmox host restarted during the restore of (?P<guest>\S+)\.$"),
+        ("restore_nothing_left", r"^Nothing is left of the unfinished machine (?P<guest>\S+)\.$"),
+        ("restore_left", r"^The unfinished machine (?P<guest>\S+) is still in Proxmox\. On the Proxmox host, run: (?P<command>.+)$"),
+        ("restore_unsure", r"^Something is left under the number (?P<guest>\S+), and PBO cannot be sure it comes from this restore: look at it in Proxmox\.$"),
+        ("restore_intact", r"^(?P<guest>\S+) was not changed\.$"),
+        ("restore_locked", r"^(?P<guest>\S+) was not changed, but Proxmox left it locked\. On the Proxmox host, run: (?P<command>.+)$"),
+        ("restore_machine_lost", r"^(?P<guest>\S+) is no longer usable: its former content was already removed\. Restore it again from the same backup\.$"),
+        ("restore_finish_command", r"^To tidy up (?P<guest>\S+), on the Proxmox host, run: (?P<command>.+)$"),
+        ("restore_outcome_unknown", r"^PBO cannot say yet what is left of (?P<guest>\S+): it looks again as soon as Proxmox answers\.$"),
+        ("disk_pulled_during_restore", r"^Interrupted: the disk was pulled out during the restore\. The backup on the disk is not modified\.$"),
+        ("disk_pulled_after_restore", r"^The disk was pulled out before it was ejected\. The restored machine is complete\.$"),
         ("contents_failed", r"^Warning: the contents of the disk could not be read: (?P<reason>.+)$"),
         ("direct_kept_mounted", r"^The disk stays mounted on the Proxmox host, ready for another backup\.$"),
         ("disk_pulled_during_copy", r"^Interrupted: the disk was pulled out during the copy\. The machine being copied is not saved; its unfinished file is removed the next time the disk is mounted\.$"),
@@ -437,7 +469,9 @@ def datastore_pair(run: Any, disk: Any | None) -> dict[str, str | None]:
 def run_kind(run: Any, disk: Any | None) -> str:
     """"eject" for a manual eject run (it only knows the target datastore),
     "verify" for a verify-only run (Phase 5f), "backup" otherwise (a backup
-    with auto-eject included, B24)."""
+    with auto-eject included, B24), "restore" (Phase 8.5)."""
+    if getattr(run, "restore", False):
+        return "restore"
     if getattr(run, "repair", False):
         return "repair"
     if getattr(run, "verify_only", False):

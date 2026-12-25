@@ -220,7 +220,7 @@ export function DashboardView(props: DashboardViewProps) {
                   <Loader2 className="h-4 w-4 flex-none animate-spin text-accent-text" />
                   <span className="text-sm font-medium">
                     {withDisk(
-                      runKind(current.run) === "eject" ? text.ejecting : runKind(current.run) === "verify" ? text.verifying : runKind(current.run) === "repair" ? text.repairing : text.running,
+                      runKind(current.run) === "restore" ? text.restoring : runKind(current.run) === "eject" ? text.ejecting : runKind(current.run) === "verify" ? text.verifying : runKind(current.run) === "repair" ? text.repairing : text.running,
                       <DiskTag id={current.run.disk_id} fallback={current.run.disk_name} t={t} />,
                     )}
                   </span>
@@ -438,7 +438,7 @@ export function DashboardView(props: DashboardViewProps) {
                 <StatusIcon kind={tone === "ok" ? "success" : tone === "err" ? "failed" : tone === "off" ? "skipped" : "running"} progress={tone === "run" ? runPercent(run as never) : undefined} />
                 <span className="flex min-w-0 flex-1 items-center truncate text-sm">
                   {withDisk(
-                    runKind(run) === "eject" ? text.runEject : runKind(run) === "verify" ? text.runVerify : runKind(run) === "repair" ? text.runRepair : text.runBackup,
+                    runKind(run) === "restore" ? text.runRestore : runKind(run) === "eject" ? text.runEject : runKind(run) === "verify" ? text.runVerify : runKind(run) === "repair" ? text.runRepair : text.runBackup,
                     <DiskTag id={run.disk_id} fallback={run.disk_name} t={t} className="mx-1" />,
                   )}
                 </span>

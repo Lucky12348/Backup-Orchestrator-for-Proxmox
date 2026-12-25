@@ -63,6 +63,8 @@ class ExternalDisk(Base):
     # "serial", "id_path"…}. Used for a deterministic USB passthrough.
     usb_location: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     usb_location_seen_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=False), nullable=True)
+    # Last eject: a USB device that arrives well after it was plugged by hand (services/disks.py).
+    ejected_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=False), nullable=True)
     last_detection_notified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=False))
     # Operator decision on a detected disk: None, "ignored" (until it is
     # plugged again) or "rejected" (always). Approval is `trusted`.

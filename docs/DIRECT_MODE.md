@@ -4,8 +4,8 @@ In the `direct` mode, the USB disk stays on the Proxmox host. PBO prepares it,
 encrypts it, mounts it and ejects it there; no PBS server is involved.
 
 **State: experimental.** The disk is managed; backups, started by hand or by a
-planning, are verified and old ones are removed. Restores from PBO (Phase 8.5) do
-not exist yet. The choice between the two modes comes to
+planning, are verified and old ones are removed; whole machines are restored from
+PBO. The choice between the two modes comes to
 the first-run wizard in Phase 8.6. Everything else in the documentation describes
 the `pbs` mode, unless it says otherwise.
 
@@ -335,6 +335,86 @@ of the task. `prunebackups` is never used: it would also count and delete what y
 added by hand. The journal says what is kept and why. A problem here is a
 warning: the backup remains a success.
 
+## Restore
+
+Step by step, for the operator, and without PBO: [RESTORE.md](RESTORE.md). Here: what
+is checked, and what Proxmox really does.
+
+A restore is a run like a backup: history, live progress, journal, notifications,
+cancellation. One operation at a time: a planning that comes due waits, and neither
+the retention nor "Delete" can remove a backup being restored. The disk is unlocked
+and mounted by the run, and stays mounted unless "Eject the disk at the end" is
+ticked.
+
+### Calls
+
+| | VM | Container |
+| --- | --- | --- |
+| Request (token of PBO) | `POST /nodes/{node}/qemu`, `archive` | `POST /nodes/{node}/lxc`, `ostemplate`, `restore=1` |
+| Task | `qmrestore` | `vzrestore` |
+
+- `unique=1` (new MAC addresses) when the original still exists. `start` is never sent.
+- `force=1` is sent **only** to replace a machine. No other way exists: without it,
+  Proxmox refuses a number in use (`check_vmid_unused`, `create_vm` of
+  `PVE/API2/Qemu.pm` and `PVE/API2/LXC.pm`). Deleting the machine first would be
+  worse: it would be gone before the archive is even opened.
+- No root command of the agent is used.
+
+### What Proxmox destroys when it replaces a machine
+
+Read in qemu-server 9.2.26 and 8.4.10, pve-container 6.1.30 and 5.3.6:
+
+- **VM**, `$restore_cleanup_oldconf`, called by `restore_vma_archive`
+  (`PVE/QemuServer.pm`): once the header of the archive is read, each current disk
+  whose slot (`scsi0`...) is also in the backup is destroyed, **before** the new one
+  is allocated. The other disks stay, as `unusedN`. A failure after this point leaves
+  a machine without its disks.
+- **Container**, `create_vm` (`PVE/API2/LXC.pm`), then `destroy_lxc_container`
+  (`PVE/LXC.pm`): the new volumes are made first, so the storage must hold the old and
+  the new ones together. Then **every** volume the container owns is destroyed,
+  those with `backup=0` and the unused ones included. Bind mounts and device mounts
+  are dropped from the configuration. The archive is extracted afterwards: a failure
+  then leaves nothing.
+
+This is why PBO refuses, with no way to force it, as soon as one volume of the machine
+is not in the backup.
+
+### Replacing: all the conditions
+
+Checked by the API, again before the backup is read back, and once more just before
+the request to Proxmox:
+
+- same type, same number, on this node, and a backup made by PBO;
+- stopped, not locked, not protected, not a template, not managed by HA;
+- its snapshots, which are lost, were shown and accepted one by one by name; the
+  volumes named in the snapshots count too;
+- its exact name was typed;
+- no volume is missing from the backup: `backup=0`, bind mounts, device mounts,
+  unused volumes, volumes added since. A volume with another name than in the backup
+  is only recognised if PBO itself restored it;
+- enough room for the full size of the disks;
+- the backup was read back **by this run**: checksum, or full test the first time.
+
+### Interruptions
+
+- The request is written in the database before it is sent, and the identifier of the
+  task right after. PBO restarted: the same task is followed, never a second one.
+- Before the request, PBO notes what exists under the target number. After a
+  cancellation, a failure or a disk pulled out, Proxmox itself removes what it had
+  started (`create_vm`). PBO looks at what is left and says it: nothing, or the exact
+  commands. It deletes a machine itself in one case only: the task had just succeeded
+  when the operator cancelled, and no other task made a machine with this number.
+- A replaced machine whose old disks were already destroyed is reported as **no longer
+  usable**, with "Restore again from this backup".
+
+### What Proxmox does not put back
+
+- Volumes with `backup=0`: a VM comes back without them, a container gets them back
+  **empty**.
+- Bind mounts, devices, and `lxc.*` settings of a container: only root may set them.
+- A VM with USB or PCI devices of the host is refused: Proxmox only lets root restore
+  it. PBO shows the command.
+
 ## Plannings
 
 Same screens and same rules as in the `pbs` mode: expected disk, window, rotation,
@@ -423,12 +503,13 @@ zstd -dc /mnt/pbo/<id>/dump/<file>.vma.zst | vma verify -   # VM: what PBO runs
 qm config <vmid> | grep lock         # nothing (pct config for a container)
 ```
 
-Until PBO restores by itself, the only proof that a backup works is a restore from
-Proxmox: storage `pbo-<id>` › Backups › Restore, to a **new** machine number.
+The best proof that a backup works is a restore to a **new** number, from PBO, then a
+start with its network card disconnected.
 
 ## What does not work yet
 
-- Restore: from Proxmox only.
+- Restoring single files, or one disk of a machine.
+- Restoring to another node of the cluster than the one of PBO.
 
 ## Tests
 
@@ -455,7 +536,10 @@ Proxmox: storage `pbo-<id>` › Backups › Restore, to a **new** machine number
   still has a good backup. `fixtures/pve_prune.json` holds the answers of the
   original Perl code of Proxmox to 74 series.
 - `apps/api/tests/test_direct_planning.py`: plannings, restarts, waits.
+- `apps/api/tests/test_direct_restore.py`: every refusal, the restarts, what is left
+  after a failure. `restore_fake.py` does what the sources of Proxmox say, step by
+  step; a real Proxmox only runs in the [bench](E2E.md).
 - `apps/api/tests/test_direct_mode.py`: the mode, the keys, the storage, the
   watch, and a search for the keys in every output.
-- `apps/web/tests/phase83.test.ts`, `phase84.test.ts`, `phase841.test.ts`: the pages, the texts, the run
+- `apps/web/tests/phase83.test.ts`, `phase84.test.ts`, `phase841.test.ts`, `phase85.test.ts`: the pages, the texts, the run
   window.

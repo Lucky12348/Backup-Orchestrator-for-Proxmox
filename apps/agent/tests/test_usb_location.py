@@ -1,5 +1,6 @@
 import os
 import tempfile
+from datetime import datetime, timezone
 from pathlib import Path
 from unittest import TestCase, skipUnless
 from unittest.mock import patch
@@ -52,6 +53,21 @@ class UsbLocationTests(TestCase):
         location = usb_location_from_device_path(scsi, stop_at=self.root)
         self.assertEqual(location["port_id"], "3-1.4")
         self.assertEqual(location["serial"], "ABC123")
+
+    def test_moment_of_the_plug(self):
+        scsi = _tree(self.root, "3")
+        uptime = self.root / "uptime"
+        power = scsi.parents[3] / "power"
+        power.mkdir()
+        with patch("agent.usb_location.UPTIME", uptime):
+            for connected, known in (("61000", True), ("4950000", False), ("-", False)):
+                uptime.write_text("5000.10 9.0")
+                (power / "connected_duration").write_text(f"{connected}\n")
+                plugged = usb_location_from_device_path(scsi, stop_at=self.root)["plugged_at"]
+                self.assertEqual(plugged is not None, known, connected)
+                if known:
+                    ago = (datetime.now(timezone.utc) - datetime.fromisoformat(plugged)).total_seconds()
+                    self.assertAlmostEqual(ago, 61, delta=5)
 
     def test_not_a_usb_disk(self):
         sata = self.root / "devices" / "pci0000_00" / "ata1" / "host0" / "target0_0_0" / "0_0_0_0"

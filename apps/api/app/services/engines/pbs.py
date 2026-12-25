@@ -12,16 +12,17 @@ from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import dataclass, replace
 from datetime import datetime
-from typing import Any
+from typing import Any, NoReturn
 
 from fastapi import HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.core.config import BACKUP_MODE_PBS
 from app.models import ExternalBackupRun, ExternalDisk
 from app.services import external_backups as core
 from app.services import post_sync
-from app.services.engines.base import BackupEngine, RunContext, VerifyFailed
+from app.services.engines.base import BackupEngine, BackupModeNotAvailable, RestoreRequest, RunContext, VerifyFailed
 from app.services.external_backup_agent import AgentCommandError, AgentCompatibilityError
 from app.services.pbs_progress import summarize_pbs_failure
 
@@ -99,6 +100,22 @@ class PbsEngine(BackupEngine):
                 reasons.append(reason)
         reasons.extend(_token_privilege_reasons(db))
         return reasons, estimate
+
+    # Restoring from PBS comes later: same screen, same run.
+    def restore_copies(self, db: Session, *, guest: str | None, disk_id: int | None) -> NoReturn:
+        raise BackupModeNotAvailable(BACKUP_MODE_PBS)
+
+    def restore_preview(self, db: Session, disk: ExternalDisk, request: RestoreRequest) -> NoReturn:
+        raise BackupModeNotAvailable(BACKUP_MODE_PBS)
+
+    def restore_checks(self, db: Session, disk: ExternalDisk, request: RestoreRequest) -> NoReturn:
+        raise BackupModeNotAvailable(BACKUP_MODE_PBS)
+
+    def record_restore(self, db: Session, run: ExternalBackupRun, disk: ExternalDisk, request: RestoreRequest, checked: dict[str, Any]) -> NoReturn:
+        raise BackupModeNotAvailable(BACKUP_MODE_PBS)
+
+    def restore(self, ctx: PbsRunContext) -> NoReturn:
+        raise BackupModeNotAvailable(BACKUP_MODE_PBS)
 
     def plan(self, disk: ExternalDisk, source: str | None) -> core.ExternalBackupPlan:
         return replace(core.build_external_backup_plan(disk), source=source or core.get_settings().pbs_datastore)

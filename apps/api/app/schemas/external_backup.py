@@ -41,6 +41,30 @@ class DirectCopyRead(UTCDateTimeModel):
     excluded: list[dict[str, str]]
 
 
+class GuestRestoreRead(BaseModel):
+    """Restore run: the machine put back in Proxmox (direct_restore.public)."""
+
+    copy_name: str
+    guest: str
+    target: str
+    name: str | None
+    replace: bool
+    unique: bool
+    # waiting | running | done | failed | cancelled | interrupted
+    status: str
+    percent: float | None  # VM only: Proxmox gives none for a container
+    speed: str | None
+    written_bytes: int | None
+    size_bytes: int | None
+    # After a failure: removed | left | unsure | intact | locked | lost.
+    outcome: str | None
+    commands: list[str]
+    clean_pending: bool
+    code: str | None
+    reason: str | None
+    url: str | None
+
+
 class ExternalBackupRunRead(UTCDateTimeModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -92,6 +116,7 @@ class ExternalBackupRunRead(UTCDateTimeModel):
     repair: bool | None = None
     # Direct mode: the VMs and containers of the run (DirectCopy.public).
     machines: list[DirectCopyRead] | None = None
+    restoration: GuestRestoreRead | None = None
     created_at: datetime
 
 

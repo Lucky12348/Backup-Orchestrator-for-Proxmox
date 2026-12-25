@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { ArrowLeft, Camera, Loader2, Pencil, Play, RefreshCw, ShieldCheck, Trash2, Unplug } from "lucide-react";
+import { ArchiveRestore, ArrowLeft, Camera, Loader2, Pencil, Play, RefreshCw, ShieldCheck, Trash2, Unplug } from "lucide-react";
 import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
 
 import {
@@ -355,6 +355,8 @@ function VerifyBanner({
 export function ContentsCard({ disk, t, language, initial }: { disk: ExternalDisk; t: TranslationDictionary; language: Language; initial?: DiskContents }) {
   const text = t.diskSheet;
   const toastError = useErrorToast(t);
+  const commands = useCommands();
+  const direct = useBackupMode() === "direct";
   const [contents, setContents] = useState<DiskContents | null>(initial ?? null);
   const [busy, setBusy] = useState(false);
   useEffect(() => {
@@ -396,15 +398,16 @@ export function ContentsCard({ disk, t, language, initial }: { disk: ExternalDis
       {items.length === 0 ? (
         <p className="m-0 text-[13px] text-faint">{contents?.cached_at ? text.contentsEmpty : text.contentsNever}</p>
       ) : (
-        <div className="overflow-x-auto">
+        <div className="relative overflow-x-auto">
           <table className="w-full min-w-[520px] border-collapse text-[13px]" data-contents={items.length}>
             <thead>
               <tr className="border-0 border-b border-solid border-border text-left text-[13px] text-muted">
                 <th className="py-1.5 font-medium">{text.col.guest}</th>
                 <th className="py-1.5 text-right font-medium">{text.col.versions}</th>
-                <th className="py-1.5 font-medium">{text.col.oldest}</th>
+                <th className="py-1.5 pl-4 font-medium">{text.col.oldest}</th>
                 <th className="py-1.5 font-medium">{text.col.newest}</th>
                 <th className="py-1.5 text-right font-medium">{text.col.size}</th>
+                {direct ? <th className="w-10 py-1.5"><span className="sr-only">{t.restore.action}</span></th> : null}
               </tr>
             </thead>
             <tbody>
@@ -417,9 +420,23 @@ export function ContentsCard({ disk, t, language, initial }: { disk: ExternalDis
                     {item.damaged ? <span className="block text-xs text-danger-text" data-damaged-versions={item.damaged}>{fill(t.direct.verify.count, { n: item.damaged })}</span> : null}
                   </td>
                   <td className="py-2 text-right">{item.versions}</td>
-                  <td className="py-2 text-muted">{date(item.oldest)}</td>
+                  <td className="py-2 pl-4 text-muted">{date(item.oldest)}</td>
                   <td className="py-2">{date(item.newest)}</td>
                   <td className="py-2 text-right text-muted">{formatBytes(item.size_bytes, language)}</td>
+                  {direct ? (
+                    <td className="py-1 pl-2 text-right">
+                      <button
+                        type="button"
+                        className="inline-flex h-8 w-8 items-center justify-center rounded-lg border-0 bg-transparent text-muted hover:bg-hover hover:text-fg"
+                        aria-label={fill(t.shell.palette.restoreGuest, { guest: item.name ?? item.group })}
+                        title={t.restore.action}
+                        onClick={() => commands.restore({ guest: item.group, diskId: disk.id })}
+                        data-restore-group={item.group}
+                      >
+                        <ArchiveRestore className="h-4 w-4" />
+                      </button>
+                    </td>
+                  ) : null}
                 </tr>
               ))}
             </tbody>

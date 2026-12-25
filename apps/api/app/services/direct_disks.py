@@ -582,7 +582,7 @@ def _do_eject(db: Session, disk: ExternalDisk, resumed: bool) -> None:
     run = db.get(ExternalBackupRun, (disk.direct.operation or {}).get("run_id") or 0)
     if run is None:
         raise DirectFailure("interrupted", "The eject was interrupted: start it again.")
-    within_backup = run_kind(run, disk) == "backup"  # the run goes on after its eject
+    within_backup = run_kind(run, disk) in {"backup", "restore"}  # the run goes on after its eject
     try:
         _eject_steps(db, disk, run)
         if not within_backup:
@@ -793,10 +793,12 @@ async def watch(session_factory: Callable[[], Session], interval_seconds: float 
     """At the start of the app, then every 30 s. The first time, the backups that
     a stop of PBO left unfinished go on."""
     from app.services.direct_backup import resume_runs
+    from app.services.direct_restore import settle_leftovers
 
     def once() -> None:
         with session_factory() as db:
             reconcile(db)
+            settle_leftovers(db)
 
     to_resume = True
     while True:

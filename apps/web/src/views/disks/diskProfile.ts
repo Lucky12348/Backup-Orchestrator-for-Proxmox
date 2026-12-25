@@ -277,7 +277,7 @@ export function gibScale(points: readonly UsagePoint[]): { min: number; max: num
   return { min, max, ticks: [min, (min + max) / 2, max], thresholds };
 }
 
-export type HistoryKindFilter = "all" | "backup" | "verify" | "repair";
+export type HistoryKindFilter = "all" | "backup" | "verify" | "repair" | "restore";
 
 /** Disk history page: newest first, optionally one run type, `shown` entries. */
 export function historyPage<I extends { kind: string }>(items: readonly I[], kind: HistoryKindFilter, shown: number): { items: I[]; more: boolean } {

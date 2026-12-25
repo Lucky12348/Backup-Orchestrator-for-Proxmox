@@ -616,6 +616,11 @@ should reach them — and every call is additionally protected with an
   bus (unplugged) or **Reactivate** ends it, never an agent/app restart nor
   the block device coming back. Without USB data (port unknown, old agent)
   the B25 rule applies. A fresh plug (was absent) is never marked ejected.
+  Phase 8.5: a disk pulled out and plugged back in between two reports is
+  recognised by `plugged_at` (sysfs `power/connected_duration`, agent
+  `usb_location.py`) later than `external_disks.ejected_at` + 15 s; earlier = the
+  bridge reconnected by itself, still ejected. Not the USB devnum: it also
+  changes on such a reconnection.
 - Reactivate: `POST /disks/{id}/reactivate` (`services/disk_presence.py`) →
   host agent `POST /disk/reactivate` (capability `disk-reactivate`,
   `agent/usb_reset.py`): `authorized` 0→1 of the USB device, or the hub
@@ -943,8 +948,8 @@ should reach them — and every call is additionally protected with an
 ## Direct mode: the disk stays on the Proxmox host (Phase 8.3, read before touching it)
 
 User documentation and checks on a real host: `docs/DIRECT_MODE.md`.
-Backups: Phases 8.4 and 8.4.1 below. Restores come in 8.5, the choice in the
-wizard in 8.6.
+Backups: Phases 8.4 and 8.4.1 below; restores: Phase 8.5. The choice in the wizard
+comes in 8.6.
 
 - **Agent** (`apps/agent/src/agent/direct_disk.py`, host role, capability
   `direct-disk`): `/direct-disk/{state,prepare,mount,unmount,recovery-key}`. It
@@ -1053,6 +1058,37 @@ wizard in 8.6.
   `RetentionCard` asks `POST /disks/{id}/retention/preview` before saving.
 - CI has no real `vma` (Proxmox repository): `tests/vma_standin.py` replaces it there.
 
+## Direct mode: restore a machine (Phase 8.5, read before touching it)
+
+Operator: `docs/RESTORE.md`. What Proxmox destroys, with file and function:
+`docs/DIRECT_MODE.md` "Restore".
+
+- `services/restore_plan.py` **examines** (reads only): the same `examine()` serves
+  the window (`POST /restores/preview`), the start (`final=True`) and the last look
+  before the request to Proxmox. Every refusal is a `_reason(code, …)`, with its text
+  in `t.restore.reasons`. `volumes_missing` has no force option: never add one.
+- `services/direct_restore.py` **does**: `GuestRestore` (`guest_restores`, Alembic
+  `0020`), one per run (`run_kind` "restore"). Order to keep: examine, read the
+  backup back, examine again, photograph the target number (`before`), commit
+  `launching_at`, request, commit the UPID.
+- `force=1` only to replace; never `start`, never skiplock, never a root command.
+- After a failure `settle()` reads what is left: `outcome` removed | left | unsure |
+  intact | locked | lost, plus exact `commands`. PBO deletes one thing only: the
+  machine its own task had just finished when the operator cancelled. In doubt:
+  `unsure`, nothing removed. `clean_pending` = asked again by the watch.
+- `guest_restores.volumes` maps the volume names of a backup to those of the restored
+  machine: without it, an older backup could never replace a machine twice.
+- Engine methods `restore_copies`, `restore_preview`, `restore`…: `PbsEngine` answers
+  409 `backup_mode_not_available` until 8.5.1. The UI hides the action with
+  `useBackupMode()`.
+- New privileges: `PVE_PRIVILEGES`, the agent's `PBO_PRIVILEGES` and
+  `docs/PERMISSIONS.md` together; `_check_privileges` finds a missing one first.
+- **Web**: `views/restore/` (`restoreModel.ts` pure, `RestoreDialog.tsx`,
+  `RestoreReport.tsx` in the run window); open it with `useCommands().restore(target)`.
+  `CommandsProvider` is around the shell: the run window needs it.
+- Tests: `test_direct_restore.py` on `restore_fake.py` (what the sources of Proxmox do,
+  step by step), `tests/phase85.test.ts`.
+
 ## End-to-end bench of the direct mode (Phase 8.4.2, `scripts/e2e`, docs/E2E.md)
 
 - Two programs with a strict border: `pbo-e2e-host.sh` (outer host, installed by
@@ -1066,7 +1102,7 @@ wizard in 8.6.
   why; it is never a success. The names, addresses and serials of a real environment
   stay in the configuration files.
 - CI cannot run the bench. `apps/api/tests/test_e2e_contract.py` plays scenarios 3, 4,
-  5, 8, 12 and 14 against the real API with the simulated host: a change of an API
+  5, 8, 12, 14 to 17 and 20 to 22 against the real API with the simulated host: a change of an API
   answer that breaks the bench fails there.
 
 ## Concurrent first load, agent re-pairing, wizard texts, 500 (Phase 8.3.2)

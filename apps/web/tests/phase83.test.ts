@@ -298,7 +298,7 @@ test("disk sheet: the contents, a backup, the retention and the verification, wi
 
 test("disk menu: the direct actions, the same as the buttons", () => {
   const keys = (direct: DirectDiskInfo | null, mode = "direct") => ui.diskMenuKeys({ ...fullDisk, direct_disk: direct }, [], mode).map((item: { key: string }) => item.key);
-  assert.deepEqual(keys(info({ state: "locked" })), ["backup", "verify", "mount", "prepareAgain", "recoveryKey", "eject", "open", "rename", "copySerial", "hide"]);
+  assert.deepEqual(keys(info({ state: "locked" })), ["backup", "verify", "restore", "mount", "prepareAgain", "recoveryKey", "eject", "open", "rename", "copySerial", "hide"]);
   assert.ok(!keys(null).includes("backup"), "not prepared yet");
   assert.deepEqual(keys(info(), "pbs").slice(0, 2), ["backup", "verify"]);
   const busy = ui.diskMenuKeys({ ...fullDisk, direct_disk: info({ operation: operation() }) }, [], "direct");

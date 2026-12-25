@@ -14,9 +14,9 @@ the engine; it never tests the mode itself.
 from __future__ import annotations
 
 from app.core.config import BACKUP_MODE_DIRECT, BACKUP_MODE_PBS, get_settings
-from app.services.engines.base import BackupEngine, BackupModeNotAvailable, RunContext, VerifyFailed
+from app.services.engines.base import BackupEngine, BackupModeNotAvailable, RestoreRequest, RunContext, VerifyFailed
 
-__all__ = ["BackupEngine", "BackupModeNotAvailable", "RunContext", "VerifyFailed", "get_engine"]
+__all__ = ["BackupEngine", "BackupModeNotAvailable", "RestoreRequest", "RunContext", "VerifyFailed", "get_engine"]
 
 
 def get_engine() -> BackupEngine:

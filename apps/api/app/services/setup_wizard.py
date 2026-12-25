@@ -52,7 +52,10 @@ PVE_USER = "pbo@pve"
 PVE_TOKEN_NAME = "pbo"
 PVE_ROLE = "PBO"
 # Phase 5h.1: VM.Backup + Datastore.AllocateSpace for "Run now" on a Proxmox job (vzdump).
-PVE_PRIVILEGES = ("Sys.Audit", "Sys.Modify", "VM.Audit", "Datastore.Allocate", "VM.Backup", "Datastore.AllocateSpace")
+# Phase 8.5: VM.Allocate + VM.Config.Disk + SDN.Use to restore a machine.
+PVE_PRIVILEGES = (
+    "Sys.Audit", "Sys.Modify", "VM.Audit", "Datastore.Allocate", "VM.Backup", "Datastore.AllocateSpace", "VM.Allocate", "VM.Config.Disk", "SDN.Use",
+)  # fmt: skip
 
 
 class SetupError(RuntimeError):

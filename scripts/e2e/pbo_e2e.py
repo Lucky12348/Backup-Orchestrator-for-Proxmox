@@ -55,6 +55,7 @@ VM_BYTES = 2 * 1024**3  # incompressible, so that an interruption falls in the m
 STARTED_BYTES = 64 * 1024**2  # a copy that wrote this much is well under way
 MIB = 1024**2
 USB_SECONDS = 20  # for this host to show a disk that was just plugged in
+RECONNECT_SECONDS = 17  # PBO waits 15 s before it believes a disk that comes back after its eject
 
 REPORT_MARK = "===== PBO E2E REPORT ====="
 REPORT_LINES = 40
@@ -69,6 +70,7 @@ REPO = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9._-]+")
 USB_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,31}")
 STORAGE = re.compile(r"pbo-[A-Za-z0-9][A-Za-z0-9_-]*")
 BACKUP = re.compile(r"vzdump-(?P<kind>qemu|lxc)-(?P<vmid>\d+)-\d{4}_\d\d_\d\d-\d\d_\d\d_\d\d\.(?:vma|tar)\.zst")
+MAC = re.compile(r"(?:[0-9A-F]{2}:){5}[0-9A-F]{2}", re.IGNORECASE)
 ARCHIVE_LINE = re.compile(r"creating vzdump archive '(?:[^']*/)?(?P<name>vzdump-[^'/]+)'")
 FAILED_LOG = re.compile(r"vzdump-(?:qemu|lxc)-(?P<vmid>\d+)-(?P<at>\d{4}_\d\d_\d\d-\d\d_\d\d_\d\d)\.log")
 UNFINISHED = re.compile(r"\.?vzdump-(?:qemu|lxc)-(?P<vmid>\d+)-.*\.(?:dat|tmp)")
@@ -278,7 +280,7 @@ def parse_only(text: str | None, known: Iterable[int]) -> list[int]:
 class State:
     """Written before each creation. The cleanup only removes what is in here."""
 
-    EMPTY: dict[str, Any] = {"ids": [], "guests": {}, "files": [], "runs": [], "plannings": [], "temporary": [], "retention": None, "verify_recommended": None}
+    EMPTY: dict[str, Any] = {"ids": [], "guests": {}, "files": [], "runs": [], "plannings": [], "temporary": [], "retention": None, "verify_recommended": None, "restoring": None}
 
     def __init__(self, path: Path) -> None:
         self.path = path
@@ -288,6 +290,9 @@ class State:
 
     def __getitem__(self, key: str) -> Any:
         return self.data[key]
+
+    def __setitem__(self, key: str, value: Any) -> None:
+        self.data[key] = value
 
     def set(self, key: str, value: Any) -> None:
         self.data[key] = value
@@ -517,6 +522,7 @@ class Bench:
         self.baseline: dict[str, tuple[int, int]] | None = None
         self.run_ids: list[int] = []  # of the scenario being played
         self._place: str | None = None
+        self._spare: int | None = None  # one number for every restore: PBO gives it no backup
         self._usb_fault: Blocking | None = None
 
     say = property(lambda self: self.console.say)
@@ -606,17 +612,9 @@ class Bench:
         self._wait_gone()
 
     def _wait_gone(self) -> None:
-        def gone() -> bool:
-            disk = self.disk()
-            if disk["status"] == "ejected":
-                # The port was already off: pulling the disk out makes no event, so no
-                # report. Without one, PBO would keep "ejected" once it is back.
-                with contextlib.suppress(ApiError):
-                    self.api.post("/disks/rescan", timeout=120)
-                disk = self.disk()
-            return not disk["connected"] and disk["status"] != "ejected"
-
-        self.wait("PBO sees the disk leave", gone, 90, every=2, observed=self._disk_words)
+        """After an eject, nothing to wait for: the port was already off, so pulling the
+        disk out makes no event and PBO keeps "ejected". Plugging it in must be enough."""
+        self.wait("PBO sees the disk leave", lambda: not self.disk()["connected"], 90, observed=self._disk_words)
 
     def on_host(self) -> bool:
         """This host shows the disk, whatever PBO says."""
@@ -628,6 +626,11 @@ class Bench:
         PBO nor by this host, but it is still in the port and `plug` alone does nothing."""
         if self._usb_fault:
             raise self._usb_fault
+        if self.disk()["status"] == "ejected":
+            # A disk that comes back within seconds of its eject is, for PBO, a bridge
+            # that reconnects by itself: nobody plugs it back that fast.
+            ready = time.monotonic() + RECONNECT_SECONDS
+            self.wait("a plug that cannot be taken for a reconnection", lambda: time.monotonic() >= ready, RECONNECT_SECONDS + 5)
         try:
             self.usb("unplug")
         except UsbFailed:
@@ -818,15 +821,21 @@ class Bench:
         config = self.config(known["kind"], vmid)
         if config is not None:
             name = config.get("name" if known["kind"] == "vm" else "hostname")
-            if not self.state.owns_guest(vmid, known["kind"], name):
+            # Until its restore ends, a machine has no name: the number was ours, and written down.
+            unfinished = name is None and self.state["restoring"] == vmid
+            if not unfinished and not self.state.owns_guest(vmid, known["kind"], name):
                 raise RuntimeError(f"machine {vmid} is no longer the one the bench created: left alone")
             if known["kind"] == "vm":
                 self.sh("qm", "destroy", str(vmid), "--purge", "1", "--skiplock", "1", timeout=300)
             else:
                 if config.get("lock") == "mounted":
                     self.sh("pct", "unmount", str(vmid), check=False)
+                elif unfinished and config.get("lock"):
+                    self.sh("pct", "unlock", str(vmid))
                 self.sh("pct", "destroy", str(vmid), "--purge", "1", "--force", "1", timeout=300)
         del self.state["guests"][str(vmid)]
+        if self.state["restoring"] == vmid:
+            self.state["restoring"] = None
         self.state.save()
 
     def place(self) -> str:
@@ -844,6 +853,13 @@ class Bench:
             self._place = max(both, key=lambda name: both[name])
         return self._place
 
+    def bridge_name(self) -> str:
+        """For the MAC address of our machines: they are never started."""
+        found = json.loads(self.sh("pvesh", "get", f"/nodes/{self.node}/network", "--type", "bridge", "--output-format", "json").stdout)
+        if not found:
+            raise RuntimeError("no network bridge on this host")
+        return min(str(item["iface"]) for item in found)
+
     def template(self) -> str:
         if self.env.get("CT_TEMPLATE"):
             return self.env["CT_TEMPLATE"]
@@ -858,7 +874,7 @@ class Bench:
 
     def _find(self, name: str) -> str | None:
         for vmid, known in self.state["guests"].items():
-            if known["name"] == NAME_PREFIX + name and self.config(known["kind"], int(vmid)):
+            if known["name"] == NAME_PREFIX + name and int(vmid) != self._spare and self.config(known["kind"], int(vmid)):
                 return f"{known['kind']}/{vmid}"
         return None
 
@@ -870,7 +886,7 @@ class Bench:
         self.say(f"creating container {vmid}", quiet=True)
         self.sh(
             "pct", "create", str(vmid), self.template(), "--hostname", NAME_PREFIX + name, "--rootfs", f"{self.place()}:2",
-            "--memory", "128", "--cores", "1", "--unprivileged", "1", "--onboot", "0", timeout=300,
+            "--memory", "128", "--cores", "1", "--unprivileged", "1", "--onboot", "0", "--net0", f"name=eth0,bridge={self.bridge_name()}", timeout=300,
         )  # fmt: skip
         with self.rootfs(vmid) as root:
             folder = root / "root" / "pbo-e2e"
@@ -906,11 +922,58 @@ class Bench:
         self.say(f"creating VM {vmid}", quiet=True)
         self.sh(
             "qm", "create", str(vmid), "--name", NAME_PREFIX + "vm", "--memory", "128", "--cores", "1", "--ostype", "l26", "--onboot", "0",
-            "--kvm", str(int(Path("/dev/kvm").exists())), "--scsi0", f"{self.place()}:0,import-from={raw}", timeout=600,
+            "--kvm", str(int(Path("/dev/kvm").exists())), "--scsi0", f"{self.place()}:0,import-from={raw}",
+            "--net0", f"virtio,bridge={self.bridge_name()}", timeout=600,
         )  # fmt: skip
         self._drop_temporary(str(raw))
         self.sync()
         return f"vm/{vmid}"
+
+    # --- what a machine holds ---
+    def content(self, guest: str) -> Any:
+        """Its files, or the checksum of its disk. The machine is stopped."""
+        kind, vmid = guest.split("/")
+        if kind == "ct":
+            with self.rootfs(int(vmid)) as root:
+                return tree(root)
+        digest = hashlib.sha256()
+        with self._vm_disk(int(vmid)).open("rb") as file:
+            while block := file.read(4 * MIB):
+                digest.update(block)
+        return digest.hexdigest()
+
+    def change(self, guest: str) -> None:
+        """Something its earlier backups do not have."""
+        kind, vmid = guest.split("/")
+        if kind == "ct":
+            with self.rootfs(int(vmid)) as root:
+                (root / "root" / "pbo-e2e" / "written since.txt").write_text("not in the backup\n", encoding="utf-8")
+            return
+        with self._vm_disk(int(vmid)).open("r+b") as file:
+            invert(file, VM_BYTES // 2)
+
+    def _vm_disk(self, vmid: int) -> Path:
+        volume = (self.config("vm", vmid) or {})["scsi0"].split(",")[0]
+        path = Path(self.sh("pvesm", "path", volume).stdout.strip())
+        if path.suffix == ".qcow2":
+            raise Skip("the disk of the VM is a qcow2 file: set STORAGE to a storage that keeps raw disks")
+        if not path.exists():  # LVM: closed while the machine is stopped
+            self.sh("lvchange", "--activate", "y", "--ignoreactivationskip", str(path))
+        return path
+
+    def macs(self, guest: str) -> set[str]:
+        kind, vmid = guest.split("/")
+        config = self.config(kind, int(vmid)) or {}
+        return {match.upper() for key, value in config.items() if re.fullmatch(r"net\d+", key) for match in MAC.findall(value)}
+
+    def volumes(self, vmid: int) -> list[str]:
+        """What Proxmox keeps for this number on the storage of our machines."""
+        return [line.split()[0] for line in self.sh("pvesm", "list", self.place(), "--vmid", str(vmid)).stdout.splitlines()[1:]]
+
+    def check_stopped(self, guest: str) -> None:
+        kind, vmid = guest.split("/")
+        check_equal("machine after the restore", self.sh("qm" if kind == "vm" else "pct", "status", vmid).stdout.strip(), "status: stopped")
+        check_equal("lock", self.lock_of(guest), None)
 
     def _drop_temporary(self, path: str) -> None:
         with contextlib.suppress(FileNotFoundError):
@@ -933,6 +996,55 @@ class Bench:
 
     def start_verify(self) -> int:
         return self._started(int(self.api.post(f"/disks/{self.disk_id}/verify", {"confirmation": True})["run_id"]))
+
+    def spare(self, name: str, kind: str) -> int:
+        """A free number for a restore, which gives the machine the name of its original."""
+        self._spare = self.new_guest(name, kind, self._spare)
+        self.state.set("restoring", self._spare)
+        return self._spare
+
+    def start_restore(self, copy: str, vmid: int | None = None, *, name: str | None = None) -> int:
+        """To the number `vmid`; without one, over the existing machine called `name`."""
+        body = {"disk_id": self.disk_id, "copy": copy, "replace": vmid is None, "vmid": None if vmid is None else str(vmid), "confirm_name": name, "confirmation": True}
+        return self._started(int(self.api.post("/restores", body)["run_id"]))
+
+    def refusal(self, copy: str, vmid: int | None = None, *, name: str | None = None) -> str:
+        """The code of the refusal: PBO must not even start."""
+        try:
+            self.start_restore(copy, vmid, name=name)
+        except ApiError as exc:
+            return str(exc.code)
+        return "accepted"
+
+    def restored(self, copy: str, vmid: int | None = None, *, name: str | None = None) -> dict[str, Any]:
+        """A restore that must succeed."""
+        run = self.follow(self.start_restore(copy, vmid, name=name), timeout=1800)
+        check(run["status"] == "success", f"the restore of {copy} succeeds", f"{run['status']}, {run['current_step']}: {run['message']}")
+        return run
+
+    def interruptible_restore(self, copy: str, vmid: int) -> int:
+        """The restore of the VM, well started and not finished."""
+        run_id = self.start_restore(copy, vmid)
+        run = self.follow(run_id, until=lambda run: run["restoration"]["status"] == "running" and (run["restoration"]["written_bytes"] or 0) > 0)
+        if run["status"] not in ("pending", "running"):
+            check(run["status"] == "success", "the restore starts", f"{run['status']}: {run['message']}")
+            raise Skip("the restore ended before it could be interrupted: this disk is too fast")
+        return run_id
+
+    def check_nothing_left(self, run_id: int, vmid: int) -> None:
+        """Proxmox or PBO removed the unfinished machine, or PBO shows the commands that do."""
+
+        def known() -> dict[str, Any] | None:
+            item = self.api.get(f"/external-backups/runs/{run_id}")["restoration"]
+            return item if item["outcome"] and not item["clean_pending"] else None
+
+        item = self.wait("PBO says what is left of the unfinished machine", known, 180)
+        for command in item["commands"]:
+            ours = rf"(?:qm|pct) (?:unlock|destroy) {vmid}(?: --destroy-unreferenced-disks 1)?|pvesm free \S+[:/](?:vm|subvol)-{vmid}-\S+"
+            check(re.fullmatch(ours, command), f"a command about machine {vmid} only", command)
+            self.say(f"command shown by PBO: {command}")
+            self.sh(*command.split(), timeout=300)
+        check_equal(f"what is left of machine {vmid}", (self.config("vm", vmid), self.config("ct", vmid), self.volumes(vmid)), (None, None, []))
 
     def follow(self, run_id: int, until: Callable[[dict[str, Any]], Any] | None = None, timeout: float = 900) -> dict[str, Any]:
         """The run once it is over, or once `until` holds."""
@@ -998,9 +1110,9 @@ class Bench:
             raise Skip("the copy ended before it could be interrupted: this disk is too fast")
         return run_id
 
-    def tasks(self, guest: str, since: float) -> list[dict[str, Any]]:
-        """vzdump tasks of this machine, asked to Proxmox."""
-        args = ("--typefilter", "vzdump", "--vmid", guest.split("/")[1], "--since", str(int(since)), "--source", "all", "--output-format", "json")
+    def tasks(self, guest: str, since: float, kind: str = "vzdump") -> list[dict[str, Any]]:
+        """Tasks of this machine, asked to Proxmox."""
+        args = ("--typefilter", kind, "--vmid", guest.split("/")[1], "--since", str(int(since)), "--source", "all", "--output-format", "json")
         return json.loads(self.sh("pvesh", "get", f"/nodes/{self.node}/tasks", *args).stdout)
 
     @contextlib.contextmanager
@@ -1124,6 +1236,16 @@ def timestamp(text: str) -> float:
     return (moment if moment.tzinfo else moment.replace(tzinfo=timezone.utc)).timestamp()
 
 
+def invert(file: Any, offset: int) -> None:
+    """Changes 16 bytes, for good."""
+    file.seek(offset)
+    block = file.read(16)
+    file.seek(offset)
+    file.write(bytes(byte ^ 0xFF for byte in block))
+    file.flush()
+    os.fsync(file.fileno())
+
+
 def tree(root: Path) -> dict[str, tuple[Any, ...]]:
     """Each file of a container: kind, rights, owner, content."""
     found: dict[str, tuple[Any, ...]] = {}
@@ -1133,6 +1255,8 @@ def tree(root: Path) -> dict[str, tuple[Any, ...]]:
             relative = path.relative_to(root).as_posix()
             if re.match(r"(?:tmp|var/tmp)/.|var/run/.*\.pid$|run/.*\.pid$", relative):
                 continue  # vzdump leaves these out on purpose
+            if relative == "etc/vzdump" or relative.startswith("etc/vzdump/"):
+                continue  # vzdump adds it to the archive: pct.conf, pct.fw
             info = path.lstat()
             content: Any = None
             if stat.S_ISREG(info.st_mode):
@@ -1342,16 +1466,7 @@ class Scenarios(Bench):
         self.trim()
         self.need_copies([a])
         victim = self.verified(a)[-1]
-        if not self.state.owns_file(victim):
-            raise RuntimeError(f"{victim} is not in the state file: not modified")
-        with (self.dump / victim).open("r+b") as file:
-            middle = file.seek(0, os.SEEK_END) // 2
-            file.seek(middle)
-            block = file.read(16)
-            file.seek(middle)
-            file.write(bytes(byte ^ 0xFF for byte in block))
-            file.flush()
-            os.fsync(file.fileno())
+        self.corrupt(victim)
         run = self.follow(self.start_verify(), timeout=1800)
         check_equal("end of the verification", run["current_step"], "copy_damaged")
         found = self._damaged(victim)
@@ -1364,6 +1479,12 @@ class Scenarios(Bench):
         check(not (self.dump / victim).exists(), "the damaged copy is deleted from PBO", "the file is still there")
         check_equal("damaged copy after the deletion", self._damaged(victim), None)
         self.state.drop("files", victim)
+
+    def corrupt(self, name: str) -> None:
+        if not self.state.owns_file(name):
+            raise RuntimeError(f"{name} is not in the state file: not modified")
+        with (self.dump / name).open("r+b") as file:
+            invert(file, file.seek(0, os.SEEK_END) // 2)
 
     def _damaged(self, name: str) -> dict[str, Any] | None:
         return next((item for item in self.disk()["damaged_snapshots"] or [] if item["file"] == name), None)
@@ -1459,15 +1580,20 @@ class Scenarios(Bench):
         vmid = self.new_guest("restored", "ct")
         try:
             self.sh("pct", "restore", str(vmid), f"{self.storage}:backup/{copy}", "--storage", self.place(), "--hostname", NAME_PREFIX + "restored", timeout=600)
-            with self.rootfs(int(a.split("/")[1])) as original, self.rootfs(vmid) as restored:
-                expected, found = tree(original), tree(restored)
-            check(len(expected) > 100, "the original container has files", len(expected))
-            different = sorted(name for name in expected.keys() | found.keys() if expected.get(name) != found.get(name))
-            check(not different, f"{len(expected)} identical files", f"{len(different)} differ: {different[:5]}")
+            self.check_same(self.content(f"ct/{vmid}"), self.content(a))
         finally:
             self.destroy_guest(vmid)
 
-    @scenario(14, "Eject refused while the disk is used, then accepted")
+    def check_same(self, found: Any, expected: Any) -> None:
+        """Two answers of `content`."""
+        if isinstance(expected, str):
+            check_equal("checksum of the disk", found, expected)
+            return
+        check(len(expected) > 100, "the original container has files", len(expected))
+        different = sorted(name for name in expected.keys() | found.keys() if expected.get(name) != found.get(name))
+        check(not different, f"{len(expected)} identical files", f"{len(different)} differ: {different[:5]}")
+
+    @scenario(14, "Eject refused while the disk is used, then accepted; a quick replug is enough")
     def eject_in_use(self) -> None:
         self.mount()
         descriptor = os.open(self.dump, os.O_RDONLY)
@@ -1488,6 +1614,173 @@ class Scenarios(Bench):
         check_equal("encrypted volumes open", [item for item in os.listdir("/dev/mapper") if item.startswith("pbo-") and name in item], [])
         config = json.loads(self.sh("pvesh", "get", f"/storage/{self.storage}", "--output-format", "json").stdout)
         check_equal("Proxmox storage disabled", bool(int(config.get("disable") or 0)), True)
+        check_equal("disk", self.disk()["status"], "ejected")
+        self.plug()  # out and in at once: no report of the agent ever showed the disk absent
+        self.mount()
+
+    # --- restores made by PBO ---
+    def _to_new_number(self, original: str) -> None:
+        kind = original.split("/")[0]
+        self.need_copies([original])
+        config = self.config(kind, int(original.split("/")[1]))
+        name = self.state["guests"][original.split("/")[1]]["name"].removeprefix(NAME_PREFIX)
+        vmid = self.spare(name, kind)
+        restored = f"{kind}/{vmid}"
+        try:
+            self.restored(self.verified(original)[-1], vmid)
+            self.check_stopped(restored)
+            self.check_same(self.content(restored), self.content(original))
+            check(self.macs(restored) and not self.macs(restored) & self.macs(original), "a new MAC address", f"{self.macs(restored)}, original {self.macs(original)}")
+            check_equal("original machine", self.config(kind, int(original.split("/")[1])), config)
+        finally:
+            self.destroy_guest(vmid)
+            self.sync()
+
+    @scenario(15, "Container restored by PBO to a new number: same files, new MAC address, stopped")
+    def restore_container(self) -> None:
+        self._to_new_number(self.container("a"))
+
+    @scenario(16, "VM restored by PBO to a new number: same content of its disk, stopped")
+    def restore_vm(self) -> None:
+        self._to_new_number(self.machine())
+
+    @scenario(17, "Machine replaced: refused with a wrong name or data missing from the backup, else identical to it")
+    def replace(self) -> None:
+        a, vm = self.container("a"), self.machine()
+        self.need_copies([a, vm])
+        self._replace_refused(a)
+        for guest in (a, vm):
+            kind, vmid = guest.split("/")
+            copy, expected, macs = self.verified(guest)[-1], self.content(guest), self.macs(guest)
+            self.state.set("restoring", int(vmid))
+            try:
+                self.change(guest)
+                check(self.content(guest) != expected, "the machine is no longer the one of its backup", "the same content")
+                self.restored(copy, name=self.state["guests"][vmid]["name"])
+                self.check_stopped(guest)
+                self.check_same(self.content(guest), expected)
+                check_equal("MAC address", self.macs(guest), macs)
+                check(self.config(kind, int(vmid)) and len(self.volumes(int(vmid))) == 1, "one volume left", self.volumes(int(vmid)))
+                self.state.set("restoring", None)
+            except Exception:  # changed, or lost: the next scenarios need a machine like its backups
+                self.settle()
+                self.destroy_guest(int(vmid))
+                raise
+
+    def _replace_refused(self, guest: str) -> None:
+        vmid = guest.split("/")[1]
+        name, copy = self.state["guests"][vmid]["name"], self.verified(guest)[-1]
+        before = self.config("ct", int(vmid))
+        check_equal("wrong name", self.refusal(copy, name=name + "x"), "name_mismatch")
+        self.sh("pct", "set", vmid, "--mp0", f"{self.place()}:1,mp=/mnt/pbo-e2e,backup=0")
+        try:
+            check_equal("a volume excluded from the backup", self.refusal(copy, name=name), "volumes_missing")
+            self.sh("pct", "set", vmid, "--delete", "mp0")  # the volume stays, unused
+            check_equal("an unused volume", self.refusal(copy, name=name), "volumes_missing")
+        finally:
+            for key in ("mp0", "unused0"):  # in this order: deleting mp0 makes unused0
+                if key in (self.config("ct", int(vmid)) or {}):
+                    self.sh("pct", "set", vmid, "--delete", key)
+        check_equal("machine after the refusals", self.config("ct", int(vmid)), before)
+
+    @scenario(18, "Disk unplugged during a restore: explained, original and copies intact, nothing left")
+    def unplug_restore(self) -> None:
+        vm = self.machine()
+        self.need_copies([vm])
+        copies, sums, config, content = self.copies(), self.verified(), self.config("vm", int(vm.split("/")[1])), self.content(vm)
+        vmid = self.spare("vm", "vm")
+        try:
+            run_id = self.interruptible_restore(self.verified(vm)[-1], vmid)
+            self.unplug()
+            run = self.follow(run_id, timeout=300)
+            check_equal("end of the run", (run["status"], run["interrupted"], run["current_step"]), ("failed", "during_restore", "disk_pulled"))
+            self.plug()
+            self.mount()
+            self.check_nothing_left(run_id, vmid)
+            self.check_intact(copies, sums)
+            check_equal("original VM", self.config("vm", int(vm.split("/")[1])), config)
+            self.check_same(self.content(vm), content)
+        finally:
+            self._forget_restore(vmid)
+
+    def _forget_restore(self, vmid: int) -> None:
+        self.settle()  # nothing of ours goes on under this number
+        self.destroy_guest(vmid)
+
+    @scenario(19, "PBO restarted during a restore: one single task, the run goes on")
+    def restart_during_restore(self) -> None:
+        vm = self.machine()
+        self.need_copies([vm])
+        vmid, since = self.spare("vm", "vm"), time.time() - 1
+        try:
+            run_id = self.interruptible_restore(self.verified(vm)[-1], vmid)
+            self.restart_pbo()
+            run = self.follow(run_id, timeout=1800)
+            check_equal("end of the run", (run["status"], run["restoration"]["status"]), ("success", "done"))
+            check(any("PBO follows it again" in line for line in self.journal(run_id)), "the journal says that the run goes on", "nothing about a restart")
+            check_equal("restore tasks", [task.get("status") for task in self.tasks(f"vm/{vmid}", since, "qmrestore")], ["OK"])
+            self.check_stopped(f"vm/{vmid}")
+            self.check_same(self.content(f"vm/{vmid}"), self.content(vm))
+        finally:
+            self._forget_restore(vmid)
+
+    @scenario(20, "Cancelled during a restore: nothing left")
+    def cancel_restore(self) -> None:
+        vm = self.machine()
+        self.need_copies([vm])
+        copies, sums = self.copies(), self.verified()
+        vmid = self.spare("vm", "vm")
+        try:
+            run_id = self.interruptible_restore(self.verified(vm)[-1], vmid)
+            self.api.post(f"/external-backups/runs/{run_id}/cancel")
+            run = self.follow(run_id, timeout=600)
+            check_equal("end of the run", run["current_step"], "cancelled")
+            self.check_nothing_left(run_id, vmid)
+            self.check_intact(copies, sums)
+        finally:
+            self._forget_restore(vmid)
+
+    @scenario(21, "Machine deleted from Proxmox: restored to its former number")
+    def restore_deleted(self) -> None:
+        guest = self.container("b")
+        vmid = int(guest.split("/")[1])
+        self.need_copies([guest])
+        copy, expected, macs = self.verified(guest)[-1], self.content(guest), self.macs(guest)
+        self.destroy_guest(vmid)
+        self.sync()
+        listed = [item for item in self.api.get(f"/restores/copies?guest={guest}") if item["copy"] == copy]
+        check_equal("the backup is listed, its machine is gone", [item["exists"] for item in listed], [False])
+        self.new_guest("b", "ct", vmid)
+        self.state.set("restoring", vmid)
+        self.restored(copy, vmid)
+        self.check_stopped(guest)
+        self.check_same(self.content(guest), expected)
+        check_equal("MAC address, the original is gone", self.macs(guest), macs)
+        self.state.set("restoring", None)
+
+    @scenario(22, "A damaged copy is refused, and found before anything is destroyed")
+    def restore_damaged(self) -> None:
+        a = self.container("a")
+        vmid = a.split("/")[1]
+        self.need_copies([a])
+        self.backup([a], verify=True)  # one more: the others stay good
+        victim, name = self.verified(a)[-1], self.state["guests"][vmid]["name"]
+        config, content = self.config("ct", int(vmid)), self.content(a)
+        self.corrupt(victim)
+        run = self.follow(self.start_restore(victim, name=name))
+        check_equal("end of the run", (run["status"], run["current_step"]), ("failed", "restore_copy_damaged"))
+        check_equal("machine to replace", self.config("ct", int(vmid)), config)
+        self.check_same(self.content(a), content)
+        spare = self.spare("a", "ct")
+        try:
+            check_equal("the damaged copy to a new number", self.refusal(victim, spare), "copy_damaged")
+            check_equal("the damaged copy over the machine", self.refusal(victim, name=name), "copy_damaged")
+        finally:
+            self._forget_restore(spare)
+        found = self._damaged(victim)
+        check(found, "the copy is shown as damaged", found)
+        self.api.call("DELETE", f"/disks/{self.disk_id}/copies/{found['copy_id']}", timeout=300)
+        self.state.drop("files", victim)
 
 
 # --- a whole session --------------------------------------------------------------------------------------

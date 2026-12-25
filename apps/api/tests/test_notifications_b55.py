@@ -38,6 +38,10 @@ def _every_hook(disk):
     notifications.run_finished(_run(id=10, current_step="cancelled"), SimpleNamespace(**vars(disk), pbs_handoff_slot=None))
     notifications.run_finished(_run(id=11, verify_only=True, current_step="verify_failed"), disk)
     notifications.run_finished(_run(id=12, status="success", repair=True), disk)
+    notifications.run_finished(_run(id=13, status="success", restore=True, current_group="vm/104"), disk)
+    notifications.run_finished(_run(id=14, restore=True, current_step="cancelled"), disk)
+    for number, step in enumerate(("restore_failed", "restore_refused", "restore_copy_damaged", "restore_machine_lost"), 15):
+        notifications.run_finished(_run(id=number, restore=True, current_step=step), disk)
     notifications.unsafe_removal(disk)
     notifications.disk_to_plug(disk, "Weekly rotation", "19:37", occurrence="1:2026-11-18T18:37:00")
     notifications.rotation_missed(None, "Weekly rotation", disk_label="🟢 Rotation B", occurrence="3")

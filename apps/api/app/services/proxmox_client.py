@@ -190,6 +190,68 @@ class ProxmoxClient:
         """One exact volume; the UPID of the task."""
         return self._delete(f"nodes/{quote(node, safe='')}/storage/{quote(storage_id, safe='')}/content/{quote(volume, safe='')}")
 
+    # --- restores (services/direct_restore.py) ----------------------------------------
+
+    def cluster_guests(self) -> list[dict]:
+        """Every VM and container of the cluster: vmid, type, node, name, status."""
+        return _complete_list(self._get("cluster/resources?type=vm"))
+
+    def next_vmid(self) -> str:
+        return str(self._get("cluster/nextid"))
+
+    def is_vmid_free(self, vmid: str) -> bool:
+        """Asked to Proxmox: it also knows the machines the token cannot see."""
+        try:
+            self._get(f"cluster/nextid?{urlencode({'vmid': vmid})}")
+        except RuntimeError as exc:
+            if str(exc).startswith("HTTP 400"):
+                return False
+            raise
+        return True
+
+    def permissions(self, path: str) -> dict:
+        """Effective privileges of the token on this path."""
+        data = self._get(f"access/permissions?{urlencode({'path': path})}")
+        return (data.get(path) or {}) if isinstance(data, dict) else {}
+
+    def backup_config(self, node: str, volume: str) -> str:
+        """The configuration of the machine, as it is inside a backup."""
+        return str(self._get(f"nodes/{quote(node, safe='')}/vzdump/extractconfig?{urlencode({'volume': volume})}") or "")
+
+    def guest_current_config(self, node: str, kind: str, vmid: str) -> dict:
+        """Without the changes that wait for the next start (`guest_config` has them)."""
+        data = self._get(f"nodes/{quote(node, safe='')}/{kind}/{quote(vmid, safe='')}/config?current=1")
+        return data if isinstance(data, dict) else {}
+
+    def guest_status(self, node: str, kind: str, vmid: str) -> dict:
+        data = self._get(f"nodes/{quote(node, safe='')}/{kind}/{quote(vmid, safe='')}/status/current")
+        return data if isinstance(data, dict) else {}
+
+    def guest_snapshots(self, node: str, kind: str, vmid: str) -> list[str]:
+        data = _complete_list(self._get(f"nodes/{quote(node, safe='')}/{kind}/{quote(vmid, safe='')}/snapshot"))
+        return [str(item.get("name")) for item in data if item.get("name") != "current"]
+
+    def snapshot_config(self, node: str, kind: str, vmid: str, name: str) -> dict:
+        data = self._get(f"nodes/{quote(node, safe='')}/{kind}/{quote(vmid, safe='')}/snapshot/{quote(name, safe='')}/config")
+        return data if isinstance(data, dict) else {}
+
+    def node_storages(self, node: str, content: str) -> list[dict]:
+        """The enabled storages of this node for `content`, with their room."""
+        return _complete_list(self._get(f"nodes/{quote(node, safe='')}/storage?{urlencode({'content': content, 'enabled': 1})}"))
+
+    def guest_volumes(self, node: str, storage_id: str, vmid: str) -> list[str]:
+        """The disks this number owns on a storage, used or not."""
+        path = f"nodes/{quote(node, safe='')}/storage/{quote(storage_id, safe='')}/content?{urlencode({'vmid': vmid})}"
+        return [str(item["volid"]) for item in _complete_list(self._get(path)) if item.get("content") in {"images", "rootdir"}]
+
+    def restore_guest(self, node: str, kind: str, data: Mapping[str, Any]) -> Any:
+        """`kind`: "qemu" | "lxc"; the UPID of the task."""
+        return self._post(f"nodes/{quote(node, safe='')}/{kind}", data=data)
+
+    def delete_guest(self, node: str, kind: str, vmid: str) -> Any:
+        """A stopped machine and the disks of its configuration; the UPID."""
+        return self._delete(f"nodes/{quote(node, safe='')}/{kind}/{quote(vmid, safe='')}")
+
     def node_time(self, node: str) -> dict:
         data = self._get(f"nodes/{quote(node, safe='')}/time")
         return data if isinstance(data, dict) else {}

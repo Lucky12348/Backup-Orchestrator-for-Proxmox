@@ -1,6 +1,6 @@
 # End-to-end bench of the direct mode
 
-One command plays 14 scenarios against a real Proxmox, a real PBO and a real
+One command plays 22 scenarios against a real Proxmox, a real PBO and a real
 (simulated USB) disk, then prints a report of 40 lines at most. It replaces the
 checks done by hand before each release of the [direct mode](DIRECT_MODE.md).
 
@@ -39,8 +39,13 @@ outer Proxmox host                            test Proxmox (a VM)
   disk prepared in PBO. Its serial number starts with `PBOTEST-`.
 - A container template in the VM (`pveam update`, then
   `pveam download local <template>`).
-- About 6 GiB free for the test machines (4 GiB of storage, 2 GiB in `/root`) and
+- About 13 GiB free for the test machines (11 GiB of storage that keeps raw disks,
+  such as LVM-thin or ZFS, 2 GiB in `/root`) and
   12 GiB free on the test disk.
+- A network bridge in the VM. The test machines have a card on it and never start.
+- The token of PBO with the [rights for the restores](PERMISSIONS.md). An installation
+  older than Phase 8.5 needs the `pveum role modify` command once: without it,
+  scenarios 15 to 22 fail with `pve_permission_missing`.
 - No planning of PBO due within 90 minutes and no run in progress: the bench refuses
   to start otherwise.
 
@@ -51,7 +56,10 @@ The examples below use VM 200 named `pve-test` at 192.168.1.200, the USB script
 
 An eject of PBO also powers the USB port off (`udisksctl power-off`), as for a real
 disk. The test VM no longer sees the disk and PBO shows it as ejected, but on the outer
-host it is **still attached** to the VM. `plug` alone then changes nothing: the disk has
+host it is **still attached** to the VM. The agent then sends no report when the disk
+is pulled out: PBO recognises a new plug by its date. The bench plugs the disk back at
+once, with no detection asked to PBO, and scenario 14 proves that this is enough.
+ `plug` alone then changes nothing: the disk has
 to be unplugged first. So the bench always sends `unplug`, then `plug`. It accepts a
 failed `unplug` when the disk is already out.
 
@@ -128,8 +136,11 @@ SSH_KEY=/root/.ssh/pbo-e2e
 SSH_KNOWN_HOSTS=/etc/pbo-e2e.known_hosts
 USB_SCRIPT=/root/pbo-usb.sh
 USB_DISKS=b
-TIMEOUT_MINUTES=60
+TIMEOUT_MINUTES=90
 ```
+
+With `TIMEOUT_MINUTES=60` from an earlier version, a slow disk may stop the run
+before its end: raise it.
 
 `NOTIFY_COMMAND=/path/of/a/script` is optional. It receives three arguments: the
 result (`PASS`, `FAIL`, `STOPPED` or `ERROR`), the commit and the duration in seconds.
@@ -189,7 +200,8 @@ the reason for the border: the VM is disposable, the outer host is not.
 
 - Every number, name and file is written to `/root/.pbo-e2e/state.json`, and the
   cleanup removes nothing else. A machine that no longer has the name written down is
-  left alone. What could not be removed stays in the file, and the next start tries
+  left alone; the one exception is the machine of an interrupted restore, which has no
+  name yet and a number the bench had just taken. What could not be removed stays in the file, and the next start tries
   again before anything else.
 - Backups are always limited to these machines. The backups that were already on the
   disk are compared before and after (last line of the report).
@@ -217,15 +229,15 @@ nano /root/.ssh/authorized_keys      # the line that ends with pbo-e2e
 A method of `Scenarios` in `pbo_e2e.py`:
 
 ```python
-@scenario(15, "Restore a container from PBO")
-def restore_from_pbo(self) -> None:
+@scenario(23, "What it proves")
+def my_scenario(self) -> None:
     guest = self.container("a")          # created if it is not there
     self.need_copies([guest])            # at least one verified copy
     ...
     check_equal("lock of the container", self.lock_of(guest), None)
 ```
 
-- It prepares what it needs, so that `--only 15` works.
+- It prepares what it needs, so that `--only 23` works.
 - `check` and `check_equal` give the expected and observed values of the report.
   `raise Skip("reason")` when nothing can be proven, `Blocking` when the next
   scenarios would prove nothing.
@@ -242,7 +254,7 @@ def restore_from_pbo(self) -> None:
   report, secrets, pinned certificate (`python -m unittest discover -s scripts/e2e/tests`);
 - `scripts/ci/test-e2e-host.sh`: the script of the outer host with simulated
   commands, hostile lines included (`sudo bash scripts/ci/test-e2e-host.sh`);
-- `apps/api/tests/test_e2e_contract.py`: scenarios 3, 4, 5, 8, 12 and 14 against
-  the real API of PBO and a simulated host.
+- `apps/api/tests/test_e2e_contract.py`: scenarios 3, 4, 5, 8, 12, 14 to
+  17 and 20 to 22 against the real API of PBO and a simulated host.
 
-Scenarios 1, 2, 6, 7, 9, 10, 11 and 13 are only proven on the test machine.
+Scenarios 1, 2, 6, 7, 9, 10, 11, 13, 18 and 19 are only proven on the test machine.

@@ -7,7 +7,7 @@ from app.api.dependencies import DbSession, PbsOnly
 from app.auth import CurrentUser
 from app.core.config import get_settings
 from app.models import BackupRunStatus, ExternalDisk
-from app.schemas.external_backup import DirectCopyRead
+from app.schemas.external_backup import DirectCopyRead, GuestRestoreRead
 from app.schemas import (
     ExternalBackupRunLogRequest,
     ExternalBackupRunRead,
@@ -17,6 +17,7 @@ from app.schemas import (
 from app.services.agent_registry import authenticate_callback, has_active_agent
 from app.services.direct_backup import copies_of
 from app.services.direct_contents import own_copies
+from app.services.direct_restore import public, row_of
 from app.services.engines import get_engine
 from app.services.external_backups import (
     append_external_backup_run_log,
@@ -120,7 +121,9 @@ def get_run(run_id: int, db: DbSession) -> ExternalBackupRunRead:
     if not copies and run.verify_only and run.finished_at is None and disk is not None:
         copies = own_copies(db, disk)  # direct mode: what "Verify the disk" reads
     machines = [DirectCopyRead.model_validate(copy.public()) for copy in copies]
-    return read.model_copy(update={**_run_extras(run, disk), "machines": machines or None})
+    restoring = row_of(db, run.id) if run.restore else None
+    restoration = GuestRestoreRead(**public(db, restoring)) if restoring else None
+    return read.model_copy(update={**_run_extras(run, disk), "machines": machines or None, "restoration": restoration})
 
 
 @router.get("/runs/{run_id}/log")
