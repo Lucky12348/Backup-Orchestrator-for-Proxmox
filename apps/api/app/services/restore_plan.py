@@ -1,5 +1,6 @@
-"""BACKUP_MODE=direct: can this backup be restored there, and what will happen
-(Phase 8.5). Reads only; services/direct_restore.py does the work.
+"""Can this backup be restored there, and what will happen (Phase 8.5), in both
+backup modes. Reads only; services/guest_restores.py does the work. What a mode
+brings is its `RestoreSource`: direct_restore.py, pbs_restore.py.
 
 The same examination serves the window (what to choose, what is refused), the
 start of the run, and the last look just before Proxmox is asked to write.
@@ -19,20 +20,24 @@ from __future__ import annotations
 
 import logging
 import re
+from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from datetime import datetime
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import httpx
 from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
-from app.models import DirectCopy, DirectDisk, ExternalDisk, GuestRestore
-from app.services import direct_contents, guest_volumes, vzdump
+from app.models import GuestRestore, VirtualMachine
+from app.services import direct_contents, guest_volumes
 from app.services.disk_contents import guest_names
-from app.services.engines.base import RestoreRequest
+from app.services.engines.base import RestoreRequest, RunContext
 from app.services.proxmox_client import ProxmoxClient
+
+if TYPE_CHECKING:
+    from app.services.direct_backup import CopyFailure
 
 logger = logging.getLogger(__name__)
 
@@ -46,7 +51,7 @@ _MAP = re.compile(r"^#qmdump#map:(?P<slot>[^:]+):[^:]*:(?P<storage>[^:]*):")
 _LINE = re.compile(r"^(?P<key>[A-Za-z][\w.-]*):\s*(?P<value>.*)$")
 
 
-def _reason(code: str, message: str, **params: Any) -> dict[str, Any]:
+def reason(code: str, message: str, **params: Any) -> dict[str, Any]:
     return {"code": code, "message": message, **params}
 
 
@@ -162,89 +167,72 @@ def machine_name(config: dict[str, Any], is_vm: bool, vmid: str) -> str:
     return str(config.get("name" if is_vm else "hostname") or (f"VM {vmid}" if is_vm else f"CT{vmid}"))
 
 
-# --- which backups exist -----------------------------------------------------------------------
+# --- where the backups are ------------------------------------------------------------------------
 
 
-def copies(db: Session, *, guest: str | None = None, disk_id: int | None = None) -> list[dict[str, Any]]:
-    """Every backup known on every disk, plugged in or not, newest first; also of
-    the machines that no longer exist."""
-    from app.models import VirtualMachine
+class RestoreSource(ABC):
+    """The backups of one mode: all that a restore does differently."""
 
-    names = guest_names(db)
-    alive = {direct_contents.guest_of(vm) for vm in db.scalars(select(VirtualMachine).where(VirtualMachine.removed_at.is_(None)))}
-    found = []
-    query = select(ExternalDisk).join(DirectDisk, DirectDisk.disk_id == ExternalDisk.id)
-    for disk in db.scalars(query if disk_id is None else query.where(ExternalDisk.id == disk_id)):
-        for item in _on_disk(db, disk):
-            if guest not in (None, item["guest"]):
-                continue
-            found.append(
-                {
-                    **item,
-                    "disk_id": disk.id,
-                    "disk_name": disk.display_name,
-                    "connected": bool(disk.connected) and disk.handoff_status != "ejected",
-                    "mounted": disk.direct.mounted,
-                    "name": item["name"] or names.get(item["guest"]),
-                    "exists": item["guest"] in alive,
-                }
-            )
-    return sorted(found, key=lambda item: item["at"] or "", reverse=True)
+    @abstractmethod
+    def find(self, copy: str) -> dict[str, Any] | None:
+        """This backup, as GET /restores/copies shows it; None = not there."""
+
+    @abstractmethod
+    def origin(self, copy: str) -> dict[str, Any]:
+        """The columns of GuestRestore that say where it comes from."""
+
+    @abstractmethod
+    def open(self, client: ProxmoxClient, node: str, copy: str, answer: dict[str, Any]) -> str | None:
+        """Its Proxmox volume, readable now; else None, and `answer` says why."""
+
+    def lost(self, ctx: RunContext, *, unknown: bool) -> CopyFailure | None:
+        """The failure of a run whose backup can no longer be read; None = it can.
+        `unknown`: what to believe when nobody can tell (True = it can)."""
+        return None
+
+    @abstractmethod
+    def verify(self, ctx: RunContext, row: GuestRestore) -> None:
+        """Raises unless this backup is good enough for this restore."""
 
 
-def _on_disk(db: Session, disk: ExternalDisk) -> list[dict[str, Any]]:
-    own = [
-        {
-            "copy": copy.file_name,
-            "guest": copy.guest,
-            "name": copy.name,
-            "at": _iso(copy.started_at),
-            "size_bytes": copy.size_bytes,
-            "foreign": False,
-            "verified": copy.verify_result if copy.verify_result != "unverified" else None,
-            "verified_at": _iso(copy.verified_at) if copy.verify_result == "ok" else None,
-        }
-        for copy in direct_contents.own_copies(db, disk)
-    ]
-    cache = disk.contents_cache if isinstance(disk.contents_cache, dict) else {}
-    foreign = [{**item, "name": None, "foreign": True, "verified": None, "verified_at": None} for item in cache.get("foreign") or []]
-    return own + foreign
+def living_guests(db: Session) -> set[str]:
+    return {direct_contents.guest_of(vm) for vm in db.scalars(select(VirtualMachine).where(VirtualMachine.removed_at.is_(None)))}
 
 
-def _iso(value: datetime | None) -> str | None:
+def iso(value: datetime | None) -> str | None:
     return value.isoformat(timespec="seconds") + "Z" if value else None
-
-
-def own_copy(db: Session, disk: ExternalDisk, file_name: str) -> DirectCopy | None:
-    return next((copy for copy in direct_contents.own_copies(db, disk) if copy.file_name == file_name), None)
 
 
 # --- the examination ------------------------------------------------------------------------------
 
 
-def examine(db: Session, disk: ExternalDisk, request: RestoreRequest, *, final: bool = False) -> dict[str, Any]:
+def examine(db: Session, source: RestoreSource, request: RestoreRequest, *, final: bool = False) -> dict[str, Any]:
     """`reasons` empty = it can start. `final` also checks what the operator had to
     type or accept. A disk that is not mounted says less (`needs_mount`): the
     configuration of the machine is inside the backup."""
-    guest = vzdump.guest_of(request.copy)
-    known = next((item for item in _on_disk(db, disk) if item["copy"] == request.copy), None)
-    if guest is None or known is None or disk.direct is None:
-        return _answer(request, reasons=[_reason("copy_missing", "This backup is not on the disk.")])
+    try:
+        known = source.find(request.copy)
+    except (RuntimeError, httpx.HTTPError) as exc:
+        logger.warning("Backup %s not found (%s)", request.copy, exc)
+        return _answer(request, reasons=[reason("pbs_unreachable", "PBS does not answer, or refused to list its backups.")])
+    if known is None:
+        return _answer(request, reasons=[reason("copy_missing", "This backup cannot be found.")])
+    guest = known["guest"]
     answer = _answer(request, guest=guest, **{key: known[key] for key in ("name", "at", "size_bytes", "foreign", "verified", "verified_at")})
     answer["name"] = answer["name"] or guest_names(db).get(guest)
     if known["verified"] in {"damaged", "read_error"}:
-        answer["reasons"].append(_reason("copy_damaged", "This backup is damaged: it cannot be restored."))
+        answer["reasons"].append(reason("copy_damaged", "This backup is damaged: it cannot be restored."))
     try:
-        _ask_proxmox(db, disk, request, answer, final)
+        _ask_proxmox(db, source, request, answer, final)
     except (RuntimeError, httpx.HTTPError) as exc:
         logger.warning("Restore of %s not examined (%s)", request.copy, exc)
-        answer["reasons"].append(_reason("pve_unreachable", "Proxmox does not answer, or refused a question."))
+        answer["reasons"].append(reason("pve_unreachable", "Proxmox does not answer, or refused a question."))
     return answer
 
 
 def _answer(request: RestoreRequest, **values: Any) -> dict[str, Any]:
     return {
-        "copy": request.copy, "guest": None, "name": None, "at": None, "size_bytes": None, "foreign": False,
+        "copy": request.copy, "archive": None, "guest": None, "name": None, "at": None, "size_bytes": None, "foreign": False,
         "verified": None, "verified_at": None, "needs_mount": False, "replace": request.replace,
         "vmid": request.vmid, "next_vmid": None, "original": None, "unique": False,
         "storage": request.storage, "original_storages": [], "original_available": False,
@@ -253,58 +241,55 @@ def _answer(request: RestoreRequest, **values: Any) -> dict[str, Any]:
     }  # fmt: skip
 
 
-def _ask_proxmox(db: Session, disk: ExternalDisk, request: RestoreRequest, answer: dict[str, Any], final: bool) -> None:
+def _ask_proxmox(db: Session, source: RestoreSource, request: RestoreRequest, answer: dict[str, Any], final: bool) -> None:
     client, node = ProxmoxClient(), get_settings().pve_node_name
     guest, reasons, warnings = answer["guest"], answer["reasons"], answer["warnings"]
-    is_vm, source = guest.startswith("vm/"), guest.split("/", 1)[1]
+    is_vm, number = guest.startswith("vm/"), guest.split("/", 1)[1]
     machines = {str(item.get("vmid")): item for item in client.cluster_guests()}
 
-    if original := machines.get(source):
+    if original := machines.get(number):
         answer["original"] = {
-            "vmid": source,
+            "vmid": number,
             "name": original.get("name"),
             "running": original.get("status") == "running",
             "same_type": (original.get("type") == "qemu") == is_vm,
             "here": original.get("node") in (None, node),
         }
     if request.replace:
-        answer["vmid"] = source
-        if request.vmid not in (None, source):
-            reasons.append(_reason("replace_other_number", "A machine is only replaced by its own backup, under the same number."))
+        answer["vmid"] = number
+        if request.vmid not in (None, number):
+            reasons.append(reason("replace_other_number", "A machine is only replaced by its own backup, under the same number."))
         if answer["foreign"]:
-            reasons.append(_reason("replace_foreign", "This backup was not made by PBO: it is only restored to a new number."))
+            reasons.append(reason("replace_foreign", "This backup was not made by PBO: it is only restored to a new number."))
     else:
         answer["next_vmid"] = client.next_vmid()
         answer["vmid"] = request.vmid or answer["next_vmid"]
         if not _VMID.match(answer["vmid"]):
-            reasons.append(_reason("vmid_invalid", "The number of a machine goes from 100 to 999999999."))
+            reasons.append(reason("vmid_invalid", "The number of a machine goes from 100 to 999999999."))
         elif not client.is_vmid_free(answer["vmid"]):
-            reasons.append(_reason("vmid_used", "This number is already used in Proxmox.", vmid=answer["vmid"]))
-        answer["unique"] = source in machines or _has_twin(db, guest, machines)
+            reasons.append(reason("vmid_used", "This number is already used in Proxmox.", vmid=answer["vmid"]))
+        answer["unique"] = number in machines or _has_twin(db, guest, machines)
         if answer["original"] and answer["original"]["running"]:
-            warnings.append(_reason("original_running", "The original machine is running: both may use the same IP address."))
+            warnings.append(reason("original_running", "The original machine is running: both may use the same IP address."))
 
-    if not (disk.direct.mounted and disk.direct.storage_enabled):
-        answer["needs_mount"] = True
-        _check_privileges(client, answer, None)
-        return
-    volume = f"{disk.direct.storage_id}:backup/{request.copy}"
-    if volume not in {str(item.get("volid")) for item in client.list_backups(node, str(disk.direct.storage_id))}:
-        reasons.append(_reason("copy_missing", "This backup is not on the disk."))
+    volume = answer["archive"] = source.open(client, node, request.copy, answer)
+    if volume is None:
+        if answer["needs_mount"]:
+            _check_privileges(client, answer, None)
         return
     saved = read_saved(client.backup_config(node, volume), is_vm)
     if not saved.kept or (not is_vm and not saved.created.get("rootfs")):
-        reasons.append(_reason("config_unreadable", "The configuration of the machine cannot be read in this backup."))
+        reasons.append(reason("config_unreadable", "The configuration of the machine cannot be read in this backup."))
         return
     answer["name"] = saved.name or answer["name"]
     answer["not_restored"] = saved.not_restored
     answer["onboot"] = guest_volumes._on(str(saved.config.get("onboot") or ""))
     if answer["onboot"]:
-        warnings.append(_reason("starts_at_boot", "This machine starts by itself when the Proxmox host starts."))
+        warnings.append(reason("starts_at_boot", "This machine starts by itself when the Proxmox host starts."))
     _choose_storage(client, node, request, saved, answer)
     if saved.root_devices:
         reasons.append(
-            _reason(
+            reason(
                 "needs_root",
                 "This VM uses devices of the host: Proxmox only lets root restore it.",
                 devices=", ".join(saved.root_devices),
@@ -353,12 +338,12 @@ def _choose_storage(client: ProxmoxClient, node: str, request: RestoreRequest, s
     answer["original_available"] = originals <= set(usable)
     reasons = answer["reasons"]
     if request.storage is None and not answer["original_available"]:
-        reasons.append(_reason("storage_needed", "The original storage no longer exists: choose another one.", storages=", ".join(sorted(originals - set(usable)))))
+        reasons.append(reason("storage_needed", "The original storage no longer exists: choose another one.", storages=", ".join(sorted(originals - set(usable)))))
         return
     if request.storage is not None and request.storage not in usable:
         ours_asked = request.storage in ours or request.storage.startswith("pbo-") or not _STORAGE.match(request.storage)
         code = "storage_of_pbo" if ours_asked else "storage_unusable"
-        reasons.append(_reason(code, "A machine cannot be restored on this storage.", storage=request.storage))
+        reasons.append(reason(code, "A machine cannot be restored on this storage.", storage=request.storage))
         return
     needed: dict[str, int] = {}
     for slot, size in saved.created.items():
@@ -369,10 +354,10 @@ def _choose_storage(client: ProxmoxClient, node: str, request: RestoreRequest, s
     free = sum(target["free_bytes"] for target in answer["targets"])
     if (short and request.replace) or (answer["size_bytes"] or 0) > free:
         worst = (short or answer["targets"])[0]
-        reasons.append(_reason("space_short", "Not enough room on the target storage.", storage=worst["id"], needed_bytes=worst["needed_bytes"], free_bytes=worst["free_bytes"]))
+        reasons.append(reason("space_short", "Not enough room on the target storage.", storage=worst["id"], needed_bytes=worst["needed_bytes"], free_bytes=worst["free_bytes"]))
     elif short:
         # Disks that only take what is written may fit: Proxmox stops and cleans if not.
-        answer["warnings"].append(_reason("space_may_be_short", "The storage has less room than the full size of the disks.", storage=short[0]["id"]))
+        answer["warnings"].append(reason("space_may_be_short", "The storage has less room than the full size of the disks.", storage=short[0]["id"]))
 
 
 def restore_params(saved: Saved, volume: str, vmid: str, storage: str | None, *, replace: bool, unique: bool) -> dict[str, Any]:
@@ -412,11 +397,17 @@ def _check_privileges(client: ProxmoxClient, answer: dict[str, Any], saved: Save
         if needs_volume_list(saved, answer["storage"]):
             needed[f"/vms/{answer['vmid']}"].append("VM.Config.Disk")
         for target in answer["targets"]:
-            needed[f"/storage/{target['id']}"] = ["Datastore.AllocateSpace"]
+            # Datastore.Allocate: to remove what a failed restore leaves.
+            needed[f"/storage/{target['id']}"] = ["Datastore.AllocateSpace", "Datastore.Allocate"]
         for bridge in saved.bridges:
             needed[f"/sdn/zones/localnetwork/{bridge}"] = ["SDN.Use"]
         if not saved.is_vm and not guest_volumes._on(str(saved.config.get("unprivileged") or "")):
             needed["/"] = ["Sys.Modify"]
+    refuse_missing_rights(client, answer, needed)
+
+
+def refuse_missing_rights(client: ProxmoxClient, answer: dict[str, Any], needed: dict[str, list[str]]) -> bool:
+    """`needed`: path -> privileges. True when the token holds them all."""
     missing = set()
     for path, names in needed.items():
         held = client.permissions(path)
@@ -425,8 +416,9 @@ def _check_privileges(client: ProxmoxClient, answer: dict[str, Any], saved: Save
         from app.services.pve_job_runs import role_command
 
         answer["reasons"].append(
-            _reason("pve_permission_missing", "The PBO token lacks Proxmox rights.", privileges=", ".join(sorted(missing)), command=role_command())
+            reason("pve_permission_missing", "The PBO token lacks Proxmox rights.", privileges=", ".join(sorted(missing)), command=role_command())
         )
+    return not missing
 
 
 # --- replacing a machine ----------------------------------------------------------------------------------
@@ -436,37 +428,37 @@ def _check_replace(db: Session, client: ProxmoxClient, node: str, request: Resto
     reasons, vmid = answer["reasons"], answer["vmid"]
     kind, original = "qemu" if saved.is_vm else "lxc", answer["original"]
     if original is None:
-        reasons.append(_reason("replace_no_machine", "No machine has this number any more: restore it to a new number, which can be this one.", vmid=vmid))
+        reasons.append(reason("replace_no_machine", "No machine has this number any more: restore it to a new number, which can be this one.", vmid=vmid))
         return
     if not original["same_type"] or not original["here"]:
-        reasons.append(_reason("replace_other_machine", "The machine that has this number now is not the one of the backup.", vmid=vmid))
+        reasons.append(reason("replace_other_machine", "The machine that has this number now is not the one of the backup.", vmid=vmid))
         return
     status, config = client.guest_status(node, kind, vmid), client.guest_config(node, kind, vmid)
     current = client.guest_current_config(node, kind, vmid)
     if status.get("status") != "stopped":
-        reasons.append(_reason("machine_running", "The machine is running: stop it first."))
+        reasons.append(reason("machine_running", "The machine is running: stop it first."))
     if lock := config.get("lock") or current.get("lock") or status.get("lock"):
         command = f"{'qm' if saved.is_vm else 'pct'} unlock {vmid}"
-        reasons.append(_reason("machine_locked", "The machine is locked by Proxmox.", lock=str(lock), command=command))
+        reasons.append(reason("machine_locked", "The machine is locked by Proxmox.", lock=str(lock), command=command))
     if guest_volumes._on(str(config.get("protection") or "")) or guest_volumes._on(str(current.get("protection") or "")):
-        reasons.append(_reason("machine_protected", "The machine is protected in Proxmox."))
+        reasons.append(reason("machine_protected", "The machine is protected in Proxmox."))
     if (status.get("ha") or {}).get("managed"):
-        reasons.append(_reason("machine_in_ha", "The machine is managed by Proxmox HA."))
+        reasons.append(reason("machine_in_ha", "The machine is managed by Proxmox HA."))
     if guest_volumes._on(str(config.get("template") or "")):
-        reasons.append(_reason("machine_template", "The machine is a template: other machines may depend on its disks."))
+        reasons.append(reason("machine_template", "The machine is a template: other machines may depend on its disks."))
 
     answer["current_name"] = _name_to_type(db, config, saved, vmid, answer)
     answer["snapshots"] = client.guest_snapshots(node, kind, vmid)
     if final and request.name != answer["current_name"]:
-        reasons.append(_reason("name_mismatch", "The name typed is not the name of the machine."))
+        reasons.append(reason("name_mismatch", "The name typed is not the name of the machine."))
     if final and set(request.snapshots) != set(answer["snapshots"]):
-        reasons.append(_reason("snapshots_not_announced", "The snapshots of the machine would be lost: look at them again.", snapshots=", ".join(answer["snapshots"])))
+        reasons.append(reason("snapshots_not_announced", "The snapshots of the machine would be lost: look at them again.", snapshots=", ".join(answer["snapshots"])))
 
     configs = [config, current, *(client.snapshot_config(node, kind, vmid, name) for name in answer["snapshots"])]
     answer["missing"] = _missing_volumes(db, saved, vmid, configs)
     if answer["missing"]:
         names = ", ".join(f"{item['volume']} ({item['path']})" for item in answer["missing"])
-        reasons.append(_reason("volumes_missing", "The machine holds data that is not in this backup and that would be lost.", volumes=names))
+        reasons.append(reason("volumes_missing", "The machine holds data that is not in this backup and that would be lost.", volumes=names))
 
 
 def _name_to_type(db: Session, config: dict[str, Any], saved: Saved, vmid: str, answer: dict[str, Any]) -> str:

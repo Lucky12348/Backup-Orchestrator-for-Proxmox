@@ -17,7 +17,8 @@ class ExternalBackupRun(Base):
     __tablename__ = "external_backup_runs"
 
     id: Mapped[int] = mapped_column(primary_key=True)
-    disk_id: Mapped[int] = mapped_column(ForeignKey("external_disks.id"), nullable=False)
+    # None: a restore from PBS, which needs no external disk.
+    disk_id: Mapped[int | None] = mapped_column(ForeignKey("external_disks.id"))
     status: Mapped[BackupRunStatus] = mapped_column(
         SqlEnum(BackupRunStatus, name="external_backup_run_status", native_enum=False),
         nullable=False,

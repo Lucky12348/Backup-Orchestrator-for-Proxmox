@@ -1,6 +1,6 @@
 # End-to-end bench of the direct mode
 
-One command plays 22 scenarios against a real Proxmox, a real PBO and a real
+One command plays 23 scenarios against a real Proxmox, a real PBO and a real
 (simulated USB) disk, then prints a report of 40 lines at most. It replaces the
 checks done by hand before each release of the [direct mode](DIRECT_MODE.md).
 
@@ -45,7 +45,7 @@ outer Proxmox host                            test Proxmox (a VM)
 - A network bridge in the VM. The test machines have a card on it and never start.
 - The token of PBO with the [rights for the restores](PERMISSIONS.md). An installation
   older than Phase 8.5 needs the `pveum role modify` command once: without it,
-  scenarios 15 to 22 fail with `pve_permission_missing`.
+  scenarios 15 to 23 fail with `pve_permission_missing`.
 - No planning of PBO due within 90 minutes and no run in progress: the bench refuses
   to start otherwise.
 
@@ -229,7 +229,7 @@ nano /root/.ssh/authorized_keys      # the line that ends with pbo-e2e
 A method of `Scenarios` in `pbo_e2e.py`:
 
 ```python
-@scenario(23, "What it proves")
+@scenario(24, "What it proves")
 def my_scenario(self) -> None:
     guest = self.container("a")          # created if it is not there
     self.need_copies([guest])            # at least one verified copy
@@ -237,7 +237,7 @@ def my_scenario(self) -> None:
     check_equal("lock of the container", self.lock_of(guest), None)
 ```
 
-- It prepares what it needs, so that `--only 23` works.
+- It prepares what it needs, so that `--only 24` works.
 - `check` and `check_equal` give the expected and observed values of the report.
   `raise Skip("reason")` when nothing can be proven, `Blocking` when the next
   scenarios would prove nothing.
@@ -255,6 +255,6 @@ def my_scenario(self) -> None:
 - `scripts/ci/test-e2e-host.sh`: the script of the outer host with simulated
   commands, hostile lines included (`sudo bash scripts/ci/test-e2e-host.sh`);
 - `apps/api/tests/test_e2e_contract.py`: scenarios 3, 4, 5, 8, 12, 14 to
-  17 and 20 to 22 against the real API of PBO and a simulated host.
+  17 and 20 to 23 against the real API of PBO and a simulated host.
 
 Scenarios 1, 2, 6, 7, 9, 10, 11, 13, 18 and 19 are only proven on the test machine.

@@ -7,7 +7,7 @@ from app.db.base import Base
 
 
 class GuestRestore(Base):
-    """One VM or container restored by a run (services/direct_restore.py).
+    """One VM or container restored by a run (services/guest_restores.py).
 
     Written before Proxmox is asked anything, then as it goes: a restart of PBO
     finds the same task again (`launching_at`, `upid`), and the cleanup only
@@ -21,10 +21,11 @@ class GuestRestore(Base):
 
     id: Mapped[int] = mapped_column(primary_key=True)
     run_id: Mapped[int | None] = mapped_column(ForeignKey("external_backup_runs.id"), index=True)
-    disk_id: Mapped[int] = mapped_column(ForeignKey("external_disks.id"), nullable=False, index=True)
+    disk_id: Mapped[int | None] = mapped_column(ForeignKey("external_disks.id"), index=True)  # None: from PBS
     partuuid: Mapped[str | None] = mapped_column(String(36))
 
     # The backup, and what the operator asked.
+    # Direct mode: a file name; PBS mode: "vm/100/2026-12-25T10:00:00Z".
     file_name: Mapped[str] = mapped_column(String(128), nullable=False)
     copy_id: Mapped[int | None] = mapped_column(Integer)  # its DirectCopy; None = not made by PBO
     guest: Mapped[str] = mapped_column(String(64), nullable=False)  # the machine saved: "vm/100"

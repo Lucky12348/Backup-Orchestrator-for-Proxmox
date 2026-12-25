@@ -183,7 +183,7 @@ def checkpoint(ctx: RunContext) -> None:
 def make_available(ctx: RunContext) -> None:
     """Unlocks and mounts the disk when it is not. A copy found running after a
     restart of PBO needs nothing: the disk is mounted, or this copy is lost."""
-    from app.services.direct_restore import row_of
+    from app.services.guest_restores import row_of
 
     disk = ctx.disk
     restoring = row_of(ctx.db, ctx.run.id) if ctx.run.restore else None
@@ -695,7 +695,7 @@ def interrupt(db: Session, disk: ExternalDisk) -> None:
     run = db.scalar(select(ExternalBackupRun).where(ExternalBackupRun.disk_id == disk.id, ExternalBackupRun.status.in_(ACTIVE_RUN)).limit(1))
     if run is None or run_kind(run, disk) == "eject" or run.interrupted:
         return
-    from app.services.direct_restore import row_of
+    from app.services.guest_restores import row_of
 
     copies = copies_of(db, run.id)
     restoring = row_of(db, run.id) if run.restore else None
@@ -832,7 +832,7 @@ def clean_leftovers(db: Session, disk: ExternalDisk) -> None:
 # --- after a restart of PBO ------------------------------------------------------------------------------
 
 
-def resume_runs(session_factory: Callable[[], Session]) -> list[int]:
+def resume_runs(session_factory: Callable[[], Session], kinds: frozenset[str] = frozenset({"backup", "verify", "restore"})) -> list[int]:
     """The runs a stop of PBO left unfinished go on: their tasks still run in
     Proxmox. Called once, when the app starts."""
     from app.services.external_backups import execute_external_backup_run
@@ -842,7 +842,7 @@ def resume_runs(session_factory: Callable[[], Session]) -> list[int]:
         runs = [
             run.id
             for run in db.scalars(select(ExternalBackupRun).where(ExternalBackupRun.status.in_(ACTIVE_RUN)))
-            if run_kind(run, db.get(ExternalDisk, run.disk_id)) in {"backup", "verify", "restore"}
+            if run_kind(run, db.get(ExternalDisk, run.disk_id) if run.disk_id else None) in kinds
         ]
     for run_id in runs:
         _spawn(execute_external_backup_run, run_id)

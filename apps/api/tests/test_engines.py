@@ -242,6 +242,7 @@ def test_pbs_mode_starts_the_passthrough_watch():
     async def start():
         await main.start_engine_watch()
 
-    with patch("app.services.passthrough_watch.watch", watch):
+    # Phase 8.5.1: and the restores a stop of PBO interrupted.
+    with patch("app.services.passthrough_watch.watch", watch), patch("app.services.guest_restores.watch", watch):
         asyncio.run(start())
-    assert seen == [main.SessionLocal]
+    assert seen == [main.SessionLocal] * 2

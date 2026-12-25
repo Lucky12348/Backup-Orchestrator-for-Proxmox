@@ -550,7 +550,7 @@ export interface ActivityItem {
   finished_at: string | null;
   duration_seconds: number | null;
   disk_id: number | null;
-  disk_label: string;
+  disk_label: string | null;
   run_id: number | null;
   planning_run_id?: number | null;
   event_title?: string | null;
@@ -766,7 +766,8 @@ export function getRestoreCopies() {
 }
 
 export interface RestoreChoice {
-  disk_id: number;
+  /** Null: in the main PBS datastore. */
+  disk_id: number | null;
   copy: string;
   replace: boolean;
   vmid: string | null;

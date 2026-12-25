@@ -2,8 +2,9 @@
 
 - **Direct mode** (no PBS): [from PBO](#direct-mode-from-pbo), or
   [without PBO](#direct-mode-without-pbo).
-- **PBS mode**: restore from Proxmox, on the PBS storage. After a disaster:
-  [mount the disk again](#pbs-mode-after-a-disaster).
+- **PBS mode**: [from PBO](#pbs-mode-from-pbo), with the backups of the main PBS
+  datastore; [by hand](#pbs-mode-a-backup-on-an-external-disk) with those of an
+  external disk. After a disaster: [mount the disk again](#pbs-mode-after-a-disaster).
 
 ## Direct mode, from PBO
 
@@ -28,8 +29,9 @@ the disks that are not plugged in.
 The machine is **never started** by PBO. The end of the run gives a link to it in
 Proxmox.
 
-If the restore fails or is cancelled, the run says what is left: nothing, or the exact
-commands to run. If a machine being replaced had already lost its disks, PBO says that
+If the restore fails or is cancelled, PBO removes what is left of the new machine. It
+does so only when it is certain that this restore made it. Otherwise the run says what
+is left, with the exact commands to run when there are some. If a machine being replaced had already lost its disks, PBO says that
 it is no longer usable: the backup is intact, use "Restore again from this backup".
 
 A message about missing rights: run the command it shows on the Proxmox host, once
@@ -96,6 +98,64 @@ tar --zstd -xf vzdump-lxc-101-<date>.tar.zst -C /tmp/files ./etc/hosts
 ```
 
 For a VM, restore it to a new number and read its disk from there.
+
+## PBS mode, from PBO
+
+Same window as above, opened from the menu of a machine in Resources, from
+**Resources › Restore a machine** or from Ctrl+K. The differences:
+
+- The backups are those of the main PBS datastore. No external disk is needed, and a
+  disk that is plugged in is neither mounted nor ejected.
+- Proxmox reads them through a storage of type **Proxmox Backup Server**. PBO looks
+  for one with the same server, the same datastore and no namespace. It never creates
+  nor changes it.
+- To replace a machine, PBS must have verified the backup. If it has not, PBO starts
+  this verification and waits for its result before anything is destroyed.
+- An encrypted backup needs its key in the Proxmox storage. Without it, PBO refuses
+  before anything starts.
+
+### Add the PBS storage to Proxmox
+
+Only if PBO says that Proxmox has no storage for the PBS datastore. The window shows
+the values to type.
+
+1. In Proxmox: Datacenter › Storage › Add › Proxmox Backup Server.
+2. Type an ID of your choice, the server, the datastore and the fingerprint. Leave the
+   namespace empty. If the port is not 8007, set it afterwards with
+   `pvesm set <ID> --port <port>`.
+3. User and password: a PBS account that can read all the backups of this datastore
+   (role `DatastoreReader` or more). Proxmox keeps this password, PBO never sees it.
+4. In the window of PBO, click "Check again".
+
+## PBS mode, a backup on an external disk
+
+PBO lists these backups with their disk, but does not restore them. The window gives
+these steps, with the right names:
+
+1. Plug the disk in. In Proxmox, open the PBS VM › Hardware › Add › USB device, and
+   choose the disk.
+2. On the PBS server, as root:
+
+   ```bash
+   proxmox-backup-manager datastore mount <datastore of the disk>
+   ```
+
+3. In Proxmox, add a storage of type Proxmox Backup Server for the datastore of the
+   disk, as described above.
+4. Open this storage › Backups, choose the backup, then Restore. Give a **free**
+   number, and tick "Unique" if the original machine still exists.
+5. When you are done, remove the storage in Proxmox (Datacenter › Storage › Remove: the
+   backups are not deleted), then on the PBS server:
+
+   ```bash
+   proxmox-backup-manager datastore unmount <datastore of the disk>
+   ```
+
+   Wait until it has ended, remove the USB device from the PBS VM, then unplug the disk.
+
+Do not start a backup to this disk in the meantime. `datastore mount` only knows the
+disks prepared by the PBS mode with the API (removable datastores). A disk prepared by
+the former PBS agent is mounted as in the next section.
 
 ## PBS mode, after a disaster
 

@@ -793,7 +793,7 @@ async def watch(session_factory: Callable[[], Session], interval_seconds: float 
     """At the start of the app, then every 30 s. The first time, the backups that
     a stop of PBO left unfinished go on."""
     from app.services.direct_backup import resume_runs
-    from app.services.direct_restore import settle_leftovers
+    from app.services.guest_restores import settle_leftovers
 
     def once() -> None:
         with session_factory() as db:

@@ -9,22 +9,23 @@ passthrough_watch…); PBS_MODE (api | agent) stays behind
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Callable
 from dataclasses import dataclass, replace
 from datetime import datetime
-from typing import Any, NoReturn
+from typing import Any
 
 from fastapi import HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.core.config import BACKUP_MODE_PBS
-from app.models import ExternalBackupRun, ExternalDisk
+from app.models import ExternalBackupMode, ExternalBackupRun, ExternalDisk
 from app.services import external_backups as core
-from app.services import post_sync
-from app.services.engines.base import BackupEngine, BackupModeNotAvailable, RestoreRequest, RunContext, VerifyFailed
+from app.services import guest_restores, pbs_restore, post_sync, restore_plan
+from app.services.engines.base import BackupEngine, RestoreRequest, RunContext, VerifyFailed
 from app.services.external_backup_agent import AgentCommandError, AgentCompatibilityError
 from app.services.pbs_progress import summarize_pbs_failure
+from app.services.pbs_restore import PbsSource
 
 # Steps from which the run may have written versions on the disk.
 _WRITING_STEPS = frozenset({"sync_job", "run_export", "cleanup", "prune", "gc", "contents", "verify", "repair"})
@@ -101,30 +102,35 @@ class PbsEngine(BackupEngine):
         reasons.extend(_token_privilege_reasons(db))
         return reasons, estimate
 
-    # Restoring from PBS comes later: same screen, same run.
-    def restore_copies(self, db: Session, *, guest: str | None, disk_id: int | None) -> NoReturn:
-        raise BackupModeNotAvailable(BACKUP_MODE_PBS)
+    # Restores: from the main datastore, through Proxmox; no external disk.
+    def restore_copies(self, db: Session, *, guest: str | None, disk_id: int | None) -> list[dict[str, Any]]:
+        return pbs_restore.copies(db, guest=guest, disk_id=disk_id)
 
-    def restore_preview(self, db: Session, disk: ExternalDisk, request: RestoreRequest) -> NoReturn:
-        raise BackupModeNotAvailable(BACKUP_MODE_PBS)
+    def restore_preview(self, db: Session, disk: ExternalDisk | None, request: RestoreRequest) -> dict[str, Any]:
+        return restore_plan.examine(db, PbsSource(), request)
 
-    def restore_checks(self, db: Session, disk: ExternalDisk, request: RestoreRequest) -> NoReturn:
-        raise BackupModeNotAvailable(BACKUP_MODE_PBS)
+    def restore_checks(self, db: Session, disk: ExternalDisk | None, request: RestoreRequest) -> dict[str, Any]:
+        return restore_plan.examine(db, PbsSource(), request, final=True)
 
-    def record_restore(self, db: Session, run: ExternalBackupRun, disk: ExternalDisk, request: RestoreRequest, checked: dict[str, Any]) -> NoReturn:
-        raise BackupModeNotAvailable(BACKUP_MODE_PBS)
+    def record_restore(self, db: Session, run: ExternalBackupRun, disk: ExternalDisk | None, request: RestoreRequest, checked: dict[str, Any]) -> None:
+        guest_restores.record(db, run, PbsSource(), request, checked)
 
-    def restore(self, ctx: PbsRunContext) -> NoReturn:
-        raise BackupModeNotAvailable(BACKUP_MODE_PBS)
+    def restore(self, ctx: PbsRunContext) -> str:
+        return guest_restores.restore(ctx, PbsSource())
 
-    def plan(self, disk: ExternalDisk, source: str | None) -> core.ExternalBackupPlan:
+    def plan(self, disk: ExternalDisk | None, source: str | None) -> core.ExternalBackupPlan:
+        if disk is None:  # a restore: from the datastore to the Proxmox host
+            settings = core.get_settings()
+            return core.ExternalBackupPlan(target_path=settings.pve_node_name, mode=ExternalBackupMode.DEDICATED, preserves_existing_data=True, source=settings.pbs_datastore)
         return replace(core.build_external_backup_plan(disk), source=source or core.get_settings().pbs_datastore)
 
     # --- steps of a run -----------------------------------------------------------------
-    def open_run(self, db: Session, run: ExternalBackupRun, disk: ExternalDisk, log: Callable[..., Any]) -> PbsRunContext:
+    def open_run(self, db: Session, run: ExternalBackupRun, disk: ExternalDisk | None, log: Callable[..., Any]) -> PbsRunContext:
         return PbsRunContext(db, run, disk, log, service=core.get_external_backup_execution_service())
 
     def make_available(self, ctx: PbsRunContext) -> None:
+        if ctx.disk is None:
+            return
         ctx.log(step="handoff_disk", message="Handing off USB disk to PBS VM.")
         handoff_status = core.handoff_disk_to_pbs(ctx.db, ctx.disk, confirmation=True, progress=_progress(ctx))
         ctx.log(step="handoff_disk", message=handoff_status.message)
@@ -218,6 +224,8 @@ class PbsEngine(BackupEngine):
 
     # --- end of a run -------------------------------------------------------------------
     def release(self, ctx: PbsRunContext) -> None:
+        if ctx.disk is None:
+            return
         # B45: a verification ends by releasing the disk (unmount +
         # detach, no spin-down): it is connected again, ready to use.
         from app.services import disk_eject
@@ -248,6 +256,8 @@ class PbsEngine(BackupEngine):
         from app.services import disk_eject
 
         db, run, disk = ctx.db, ctx.run, ctx.disk
+        if disk is None:
+            return
         wrote = bool(run.pbs_task_upid) or (run.current_step or "") in _WRITING_STEPS
         released = True
         if disk.pbs_handoff_slot:
@@ -260,7 +270,7 @@ class PbsEngine(BackupEngine):
 
     def end_run(self, ctx: PbsRunContext) -> None:
         """B43: a disk no longer handed to PBS has no open USB mapping."""
-        if ctx.disk.pbs_handoff_slot:
+        if ctx.disk is None or ctx.disk.pbs_handoff_slot:
             return
         from app.models import PbsUsbMapping
 
@@ -301,10 +311,11 @@ class PbsEngine(BackupEngine):
         passthrough_watch.handle_pulled(db, disk, reason="mounted_on_pbs")
 
     async def watch(self, session_factory: Callable[[], Session]) -> None:
-        """Phase 5f.2: disks handed to the PBS VM still plugged in? + orphan usbN at start."""
+        """Phase 5f.2: disks handed to the PBS VM still plugged in? + orphan usbN at
+        start. And the restores a stop of PBO interrupted."""
         from app.services import passthrough_watch
 
-        await passthrough_watch.watch(session_factory)
+        await asyncio.gather(passthrough_watch.watch(session_factory), guest_restores.watch(session_factory))
 
 
 def _progress(ctx: PbsRunContext) -> Callable[..., None]:

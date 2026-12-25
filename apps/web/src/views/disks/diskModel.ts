@@ -38,7 +38,8 @@ export interface DiskLike {
 
 export interface RunLike {
   id: number;
-  disk_id: number;
+  /** Null: a restore from the PBS datastore. */
+  disk_id: number | null;
   status: string;
   started_at: string;
   finished_at: string | null;

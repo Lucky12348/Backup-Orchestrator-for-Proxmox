@@ -93,11 +93,11 @@ test("the texts of the mode replace existing ones, in both languages, with the s
 
 test("no text of the direct mode names PBS, a datastore nor a synchronization", () => {
   // Codes and steps that only a PBS run gives.
-  const never = /^(runModal\.stepSub\.(passthrough|release|repair)|launch\.(estimate\w*|nothingNew|guestAgent\w+|warning\.(verify_required_first|pbs_\w+))|readiness\.(source_|pbs_|verify_failed|verify_api|verify_needs)\w*|direct\.prepare\.(pbsDatastore|contentKind\.pbs_datastore))$/;
+  const never = /^(runModal\.stepSub\.(passthrough|release|repair)|launch\.(estimate\w*|nothingNew|guestAgent\w+|warning\.(verify_required_first|pbs_\w+))|readiness\.(source_|pbs_|verify_failed|verify_api|verify_needs)\w*|direct\.prepare\.(pbsDatastore|contentKind\.pbs_datastore)|runLog\.restore_(verified_by_pbs|verifying|pbs_\w+))$/;
   const codes = /^runLog\.(copy_|restore_|direct_|run_|read_back_|retention_|verify_requested|cleanup_failed|contents_|disk_pulled_(during_copy|after_copy|during_verify)|space_|smart_|usb2_|spin_down|auto_eject(ed|_failed)|cancel_)/;
   for (const lang of LANGS) {
     const shown = texts(dictionary(lang, "direct")).filter(
-      ([path]) => (/^(runModal|launch|readiness|direct|restore)\./.test(path) && !never.test(path)) || codes.test(path),
+      ([path]) => (/^(runModal|launch|readiness|direct|restore)\./.test(path) && !never.test(path)) || (codes.test(path) && !never.test(path)),
     );
     assert.ok(shown.length > 300);
     assert.deepEqual(shown.filter(([path, text]) => (path.startsWith("restore.") ? /PBS|datastore|synchroni[sz]|backup server/i : PBS_WORDS).test(text)), [], lang);

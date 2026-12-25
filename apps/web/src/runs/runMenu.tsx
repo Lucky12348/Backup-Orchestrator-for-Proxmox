@@ -13,7 +13,8 @@ import { journalText, type JournalEntry } from "./runModel";
 
 interface RunRef {
   id: number;
-  disk_id: number;
+  /** Null: a restore from the PBS datastore. */
+  disk_id: number | null;
   status: string;
   verify_only?: boolean | null;
   repair?: boolean | null;
@@ -52,17 +53,17 @@ export function useRunMenu(run: RunRef | undefined, t: TranslationDictionary, la
   const kind = runKind(run as Parameters<typeof runKind>[0]);
   const active = run.status === "pending" || run.status === "running";
   const fail = (error: unknown) => {
-    toastError(error, { ...t.readiness, ...t.disksV2.errors }, { diskId: run.disk_id });
+    toastError(error, { ...t.readiness, ...t.disksV2.errors }, { diskId: run.disk_id ?? undefined });
   };
   const relaunch = async () => {
     try {
-      if (!disk) return;
-      if (kind === "backup") commands.backup(disk);
-      else if (kind === "eject") commands.eject(disk);
-      else if (kind === "restore") {
+      if (kind === "restore") {
         const item = (await getExternalBackupRun(run.id)).restoration;
-        if (item) commands.restore({ guest: item.guest, diskId: disk.id, copy: item.copy_name });
-      } else {
+        if (item) commands.restore({ guest: item.guest, diskId: disk?.id, copy: item.copy_name });
+      } else if (!disk) return;
+      else if (kind === "backup") commands.backup(disk);
+      else if (kind === "eject") commands.eject(disk);
+      else {
         const started = kind === "repair" ? await repairDisk(disk.id) : await startDiskVerify(disk.id, false);
         openRunModal(started.run_id);
         await commands.refresh();
@@ -93,7 +94,7 @@ export function useRunMenu(run: RunRef | undefined, t: TranslationDictionary, la
       key: "relaunch",
       label: text.relaunch[kind],
       icon: RotateCcw,
-      disabled: active || !disk,
+      disabled: active || (!disk && !(kind === "restore" && run.disk_id === null)),
       confirm: kind === "repair" ? { title: text.relaunch.repair, description: text.repairConfirm, confirmLabel: text.relaunch.repair } : undefined,
       onSelect: relaunch,
     },

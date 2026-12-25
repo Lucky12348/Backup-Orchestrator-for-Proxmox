@@ -218,7 +218,7 @@ def check_interrupted(db: Session, run: ExternalBackupRun) -> None:
 
 def run_external_backup(
     db: Session,
-    disk_id: int,
+    disk_id: int | None,
     confirmation: bool,
     datastore_name: str | None = None,
     auto_eject_after_success: bool = False,
@@ -231,7 +231,8 @@ def run_external_backup(
     restore: RestoreRequest | None = None,
     on_created: Callable[[ExternalBackupRun], None] | None = None,
 ) -> ExternalBackupRun:
-    """`on_created`: what must be written with the run, in the same transaction."""
+    """`on_created`: what must be written with the run, in the same transaction.
+    `disk_id` None: a restore of a mode that needs no disk (`restores_from_disk`)."""
     engine = get_engine()  # refused first when the backup mode is not available
     if not confirmation:
         raise HTTPException(
@@ -242,13 +243,15 @@ def run_external_backup(
     with _external_backup_run_lock:
         assert_no_active_external_backup(db)
 
-        disk = _get_disk_or_404(db, disk_id)
+        disk = None
+        if restore is None or engine.restores_from_disk:
+            disk = _get_disk_or_404(db, disk_id)
         # B25: what readiness refuses (ejected, unplugged, not approved,
         # rejected, another run) creates no run: 409 with the coded reasons.
         from app.services.backup_readiness import local_disk_reasons
 
         # A failing disk is one more reason to restore what it holds.
-        reasons = local_disk_reasons(db, disk, smart_override=smart_override or restore is not None)
+        reasons = [] if disk is None else local_disk_reasons(db, disk, smart_override=smart_override or restore is not None)
         checked: dict = {}
         if restore is not None:
             # A disk that cannot be used says it all: nothing is asked to Proxmox.
@@ -268,12 +271,13 @@ def run_external_backup(
         # in the last report: absent = no run (button and planning alike).
         from app.services.disk_presence import require_present
 
-        require_present(db, disk)
+        if disk is not None:
+            require_present(db, disk)
 
         plan = engine.plan(disk, datastore_name)
         now = datetime.utcnow()
         run = ExternalBackupRun(
-            disk_id=disk.id,
+            disk_id=disk.id if disk is not None else None,
             status=BackupRunStatus.PENDING,
             started_at=now,
             finished_at=None,
@@ -290,7 +294,7 @@ def run_external_backup(
             last_log_at=now,
             warning_messages=[],
             failed_groups=[],
-            auto_eject_after_success=auto_eject_after_success,
+            auto_eject_after_success=auto_eject_after_success and disk is not None,
             group_filter=group_filter or None,
             verify_after_backup=verify_after_backup or verify_only,
             verify_only=verify_only or None,
@@ -318,7 +322,7 @@ def run_external_backup(
     append_external_backup_run_log(db, run.id, step="starting", message=created)
     from app.services import disk_profile
 
-    if smart_override and disk.smart_status == "danger":
+    if smart_override and disk is not None and disk.smart_status == "danger":
         append_external_backup_run_log(
             db, run.id, step="starting",
             message="SMART reports this disk as failing: backup started anyway on explicit confirmation.",
@@ -328,7 +332,7 @@ def run_external_backup(
         append_external_backup_run_log(
             db, run.id, step="starting", message="Verification of the copy requested: it runs after the sync."
         )
-    if disk_profile.is_usb2(disk):
+    if disk is not None and disk_profile.is_usb2(disk):
         append_external_backup_run_log(
             db, run.id, step="starting",
             message=f"USB 2.0 link ({disk.usb_speed_mbps} Mbit/s): the copy will be about 10× slower.",
@@ -377,8 +381,8 @@ def _execute_external_backup_run(run_id: int) -> None:
             return
         if run.status in {BackupRunStatus.SUCCESS, BackupRunStatus.FAILED}:
             return
-        disk = db.get(ExternalDisk, run.disk_id)
-        if disk is None:
+        disk = db.get(ExternalDisk, run.disk_id) if run.disk_id is not None else None
+        if disk is None and run.disk_id is not None:
             append_external_backup_run_log(
                 db,
                 run_id,
@@ -464,7 +468,8 @@ def _execute_external_backup_run(run_id: int) -> None:
                 else:
                     engine.release(ctx)
                 db.refresh(run)
-                db.refresh(disk)
+                if disk is not None:
+                    db.refresh(disk)
             if ctx.failure is not None:
                 raise ctx.failure
             run.status = BackupRunStatus.SUCCESS
@@ -617,7 +622,8 @@ def _finish_cancelled(engine: BackupEngine, ctx: RunContext) -> None:
     engine gives the disk back, then the run ends as cancelled."""
     db, run = ctx.db, ctx.run
     db.refresh(run)
-    db.refresh(ctx.disk)
+    if ctx.disk is not None:
+        db.refresh(ctx.disk)
     engine.release_cancelled(ctx)
     run.status = BackupRunStatus.FAILED
     run.current_step = run_control.CANCELLED_STEP

@@ -88,13 +88,15 @@ def run_finished(run: Any, disk: Any) -> None:
     status = str(status or "").lower()
     kind = catalog.RUN_KINDS[_kind(run)]
     dedup = f"run:{run.id}"
+    # A restore from PBS has no disk: the datastore is named instead.
+    place = {} if disk is not None or getattr(run, "disk_id", None) is not None else {"disk": f"PBS {run.datastore_name}"}
     if getattr(run, "current_step", None) == CANCELLED_STEP:
         released = not getattr(disk, "pbs_handoff_slot", None)
         # B59: the operator's choice, not a problem, unless the disk stayed on the VM.
         # In direct mode the disk stays mounted on the host.
         after = "cancelled_restore" if getattr(run, "restore", False) else "cancelled" if get_engine().uses_pbs else "cancelled_direct"
         reason = catalog.STOP_REASONS[after if released else "cancelled_not_released"]
-        emit("run_interrupted", disk=disk, dedup=dedup, level="info" if released else "warning", params={"kind": kind, "detail": reason})
+        emit("run_interrupted", disk=disk, dedup=dedup, level="info" if released else "warning", params={"kind": kind, "detail": reason, **place})
         return
     if getattr(run, "interrupted", None):
         reason = catalog.STOP_REASONS.get(run.interrupted, catalog.STOP_REASONS["during_sync"])
@@ -102,7 +104,7 @@ def run_finished(run: Any, disk: Any) -> None:
         return
     if status == "success":
         if getattr(run, "restore", False):
-            emit("restore_completed", disk=disk, dedup=dedup, params={"guest": getattr(run, "current_group", None) or ""})
+            emit("restore_completed", disk=disk, dedup=dedup, params={"guest": getattr(run, "current_group", None) or "", **place})
         elif getattr(run, "repair", False):
             emit("repair_completed", disk=disk, dedup=dedup)
         elif not getattr(run, "verify_only", False):
@@ -117,7 +119,7 @@ def run_finished(run: Any, disk: Any) -> None:
     if stage == "verify" or (pbs and getattr(run, "verify_only", False)):
         emit("verify_failed", disk=disk, dedup=dedup, params={"detail": catalog.DAMAGED["pbs" if pbs else "direct"], **ejected})
     else:
-        emit("run_failed", disk=disk, dedup=dedup, params={"kind": kind, "detail": catalog.FAILED_STAGES[stage], **ejected})
+        emit("run_failed", disk=disk, dedup=dedup, params={"kind": kind, "detail": catalog.FAILED_STAGES[stage], **place, **ejected})
 
 
 def unsafe_removal(disk: Any) -> None:

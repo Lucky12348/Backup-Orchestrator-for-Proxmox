@@ -63,7 +63,7 @@ class RunContext:
 
     db: Session
     run: ExternalBackupRun
-    disk: ExternalDisk
+    disk: ExternalDisk | None  # None: a restore that needs none (`restores_from_disk`)
     log: Callable[..., Any]
     # Set by `make_available`: first part of the final message of a backup.
     available_message: str = ""
@@ -83,6 +83,9 @@ class BackupEngine(ABC):
     # The retention runs after the verification: it deletes nothing for a machine
     # whose new copy is not good. PBS prunes first and verifies what remains.
     cleanup_last = False
+    # The backups to restore are on the external disks. PBS: they are in the main
+    # datastore, a restore has no disk: nothing is mounted nor ejected.
+    restores_from_disk = False
 
     # --- before a run -----------------------------------------------------------------
     @abstractmethod
@@ -112,24 +115,24 @@ class BackupEngine(ABC):
         """The copies that can be restored, on every disk, plugged in or not."""
 
     @abstractmethod
-    def restore_preview(self, db: Session, disk: ExternalDisk, request: RestoreRequest) -> dict[str, Any]:
+    def restore_preview(self, db: Session, disk: ExternalDisk | None, request: RestoreRequest) -> dict[str, Any]:
         """What this restore would do and why it is refused (coded reasons)."""
 
     @abstractmethod
-    def restore_checks(self, db: Session, disk: ExternalDisk, request: RestoreRequest) -> dict[str, Any]:
+    def restore_checks(self, db: Session, disk: ExternalDisk | None, request: RestoreRequest) -> dict[str, Any]:
         """The same, all of it: the run is created when `reasons` is empty."""
 
     @abstractmethod
-    def record_restore(self, db: Session, run: ExternalBackupRun, disk: ExternalDisk, request: RestoreRequest, checked: dict[str, Any]) -> None:
+    def record_restore(self, db: Session, run: ExternalBackupRun, disk: ExternalDisk | None, request: RestoreRequest, checked: dict[str, Any]) -> None:
         """Writes the request with its run, in the same transaction."""
 
     @abstractmethod
-    def plan(self, disk: ExternalDisk, source: str | None) -> ExternalBackupPlan:
+    def plan(self, disk: ExternalDisk | None, source: str | None) -> ExternalBackupPlan:
         """Source, target path and mode written on the new run."""
 
     # --- steps of a run, in order -------------------------------------------------------
     @abstractmethod
-    def open_run(self, db: Session, run: ExternalBackupRun, disk: ExternalDisk, log: Callable[..., Any]) -> RunContext:
+    def open_run(self, db: Session, run: ExternalBackupRun, disk: ExternalDisk | None, log: Callable[..., Any]) -> RunContext:
         """Context of the run; does nothing on the disk."""
 
     @abstractmethod

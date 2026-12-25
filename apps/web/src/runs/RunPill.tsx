@@ -20,7 +20,7 @@ export function RunPill({ t, className }: { t: TranslationDictionary; className?
   const entries = (monitor.journal?.run_id === run.id ? monitor.journal.entries : []) as JournalEntry[];
   const percent = Math.floor(runPercent(run, entries));
   const ejecting = currentStep(run) === "eject";
-  const disk = monitor.diskName(run.disk_id) ?? run.disk_name ?? `#${run.disk_id}`;
+  const disk = run.disk_id === null ? t.restorePbs.place : monitor.diskName(run.disk_id) ?? run.disk_name ?? `#${run.disk_id}`;
   const kind = run.kind === "restore" ? t.runModal.kind.restore : run.repair ? t.runModal.kind.repair : run.verify_only ? t.runModal.kind.verify : ejecting ? t.runModal.kind.eject : t.runModal.kind.backup;
   const label = fill(t.runModal.pill, { kind, disk });
   return (

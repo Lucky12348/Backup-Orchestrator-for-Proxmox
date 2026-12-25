@@ -15,7 +15,7 @@ export interface OverviewLike {
 }
 
 export interface DashboardRun extends RunLike {
-  disk_name: string;
+  disk_name: string | null;
   message?: string | null;
 }
 
@@ -175,7 +175,7 @@ export function todoItems(input: {
   }
   const last = [...input.runs].sort(byStartDesc)[0];
   if (last && runTone(last) === "err" && input.now.getTime() - new Date(last.finished_at ?? last.started_at).getTime() < DAY_MS) {
-    items.push({ kind: "recent_failure", tone: "err", label: last.disk_name, href: "/activity" });
+    items.push({ kind: "recent_failure", tone: "err", label: last.disk_name ?? "PBS", href: "/activity" });
   }
   return items;
 }

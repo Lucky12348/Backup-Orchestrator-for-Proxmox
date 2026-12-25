@@ -221,7 +221,7 @@ export function DashboardView(props: DashboardViewProps) {
                   <span className="text-sm font-medium">
                     {withDisk(
                       runKind(current.run) === "restore" ? text.restoring : runKind(current.run) === "eject" ? text.ejecting : runKind(current.run) === "verify" ? text.verifying : runKind(current.run) === "repair" ? text.repairing : text.running,
-                      <DiskTag id={current.run.disk_id} fallback={current.run.disk_name} t={t} />,
+                      <DiskTag id={current.run.disk_id} fallback={current.run.disk_name ?? t.restorePbs.place} t={t} />,
                     )}
                   </span>
                   <span className="block h-1.5 flex-[1_1_120px] overflow-hidden rounded-full bg-subtle">
@@ -239,7 +239,7 @@ export function DashboardView(props: DashboardViewProps) {
                     )}
                   />
                   <span className="flex-1 text-sm">
-                    {withDisk(runTone(current.run) === "ok" ? text.lastRunOk : isCancelledRun(current.run) ? text.lastRunCancelled : text.lastRunFailed, <DiskTag id={current.run.disk_id} fallback={current.run.disk_name} t={t} />)}
+                    {withDisk(runTone(current.run) === "ok" ? text.lastRunOk : isCancelledRun(current.run) ? text.lastRunCancelled : text.lastRunFailed, <DiskTag id={current.run.disk_id} fallback={current.run.disk_name ?? t.restorePbs.place} t={t} />)}
                   </span>
                   <span className="text-xs text-faint">{when(current.run.finished_at ?? current.run.started_at)}</span>
                   <span className="text-[13px] font-medium text-accent-text">{text.open}</span>
@@ -439,7 +439,7 @@ export function DashboardView(props: DashboardViewProps) {
                 <span className="flex min-w-0 flex-1 items-center truncate text-sm">
                   {withDisk(
                     runKind(run) === "restore" ? text.runRestore : runKind(run) === "eject" ? text.runEject : runKind(run) === "verify" ? text.runVerify : runKind(run) === "repair" ? text.runRepair : text.runBackup,
-                    <DiskTag id={run.disk_id} fallback={run.disk_name} t={t} className="mx-1" />,
+                    <DiskTag id={run.disk_id} fallback={run.disk_name ?? t.restorePbs.place} t={t} className="mx-1" />,
                   )}
                 </span>
                 <span className="text-xs text-faint">{tone === "run" ? text.inProgress : when(run.finished_at ?? run.started_at)}</span>

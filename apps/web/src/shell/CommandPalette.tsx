@@ -200,7 +200,7 @@ export function CommandPalette({
       target: { kind: "language", value: otherLanguage },
     });
 
-    if (mode === "direct") result.push({ id: "action:restore", group: "actions", label: text.restore, keywords: text.restoreKeywords, target: { kind: "restore" }, suggested: true });
+    result.push({ id: "action:restore", group: "actions", label: text.restore, keywords: text.restoreKeywords, target: { kind: "restore" }, suggested: true });
     const lang = language === "fr" ? "fr" : "en";
     for (const disk of disks) {
       const status = diskUiStatus(disk, runs);
@@ -220,7 +220,7 @@ export function CommandPalette({
     }
     for (const vm of vms) {
       const kind = vm.vm_type === "ct" ? "CT" : "VM";
-      if (mode === "direct" && vm.external_id && vm.external_copies?.length) {
+      if (vm.external_id && (mode === "pbs" || vm.external_copies?.length)) {
         result.push({ id: `action:restore:${vm.id}`, group: "actions", label: fill(text.restoreGuest, { guest: vm.name }), hint: `${kind} ${vm.external_id}`, keywords: text.restoreKeywords, target: { kind: "restore", guest: `${kind.toLowerCase()}/${vm.external_id}` } });
       }
       result.push({
@@ -232,7 +232,7 @@ export function CommandPalette({
         target: { kind: "navigate", to: `/assets?q=${encodeURIComponent(vm.name)}` },
       });
     }
-    const diskName = (id: number) => disks.find((disk) => disk.id === id)?.display_name ?? `#${id}`;
+    const diskName = (id: number | null) => id === null ? t.restorePbs.place : disks.find((disk) => disk.id === id)?.display_name ?? `#${id}`;
     for (const run of [...runs].sort((a, b) => b.id - a.id).slice(0, 60)) {
       const kind = runKind(run as Parameters<typeof runKind>[0]);
       result.push({
@@ -242,7 +242,7 @@ export function CommandPalette({
         hint: [`#${run.id}`, (t.disksV2.historyStatus as Record<string, string>)[isCancelledRun(run) ? "cancelled" : run.status] ?? run.status, formatWhen(run.finished_at ?? run.started_at, language, now, t.dashboardV2)].join(" · "),
         keywords: `${run.id} ${diskName(run.disk_id)} ${lang === "fr" ? "exécution" : "run"}`,
         target: { kind: "run", runId: run.id },
-        diskId: run.disk_id,
+        diskId: run.disk_id ?? undefined,
       });
     }
     for (const key of SECTIONS) {

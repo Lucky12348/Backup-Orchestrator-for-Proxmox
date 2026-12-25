@@ -8,8 +8,9 @@ export type RunStatus = "pending" | "running" | "success" | "failed";
 
 export interface RunLike {
   id: number;
-  disk_id: number;
-  disk_name?: string;
+  /** Null: a restore from the PBS datastore, no disk plays a part. */
+  disk_id: number | null;
+  disk_name?: string | null;
   status: RunStatus;
   started_at: string;
   finished_at?: string | null;
@@ -61,8 +62,10 @@ export const REPAIR_STEPS = ["detect", "passthrough", "mount", "repair", "sync",
  *  comes last: it only follows copies found good. */
 export const DIRECT_STEPS = ["detect", "mount", "sync", "contents", "verify", "cleanup", "eject"] as const;
 export const DIRECT_VERIFY_STEPS = ["detect", "mount", "verify"] as const;
-/** Phase 8.5: one machine back in Proxmox, whatever the backup mode. */
+/** Phase 8.5: one machine back in Proxmox, from a disk. */
 export const RESTORE_STEPS = ["detect", "mount", "verify", "restore", "eject"] as const;
+/** Phase 8.5.1: from the PBS datastore, no disk to mount nor to eject. */
+export const PBS_RESTORE_STEPS = ["detect", "verify", "restore"] as const;
 export type RunStepKey = (typeof RUN_STEPS)[number] | "release" | "repair" | "contents" | "restore";
 /** not_run (B44): steps after the one that failed were not executed. */
 export type StepState = "done" | "active" | "upcoming" | "failed" | "skipped" | "not_run";
@@ -136,14 +139,14 @@ export function isDirectRun(run: Pick<RunLike, "machines" | "target_path">): boo
   return Boolean(run.machines) || (run.target_path ?? "").startsWith("/mnt/pbo/");
 }
 
-export function runSteps(run: Pick<RunLike, "verify_only" | "repair" | "machines" | "target_path" | "kind">): readonly RunStepKey[] {
-  if (run.kind === "restore") return RESTORE_STEPS;
+export function runSteps(run: Pick<RunLike, "verify_only" | "repair" | "machines" | "target_path" | "kind" | "disk_id">): readonly RunStepKey[] {
+  if (run.kind === "restore") return run.disk_id === null ? PBS_RESTORE_STEPS : RESTORE_STEPS;
   if (isDirectRun(run)) return run.verify_only ? DIRECT_VERIFY_STEPS : DIRECT_STEPS;
   return run.repair ? REPAIR_STEPS : run.verify_only ? VERIFY_STEPS : RUN_STEPS;
 }
 
 /** The step a run is in, whatever its list of steps. */
-export function currentStep(run: Pick<RunLike, "current_step" | "verify_only" | "repair" | "machines" | "target_path" | "kind">): RunStepKey | null {
+export function currentStep(run: Pick<RunLike, "current_step" | "verify_only" | "repair" | "machines" | "target_path" | "kind" | "disk_id">): RunStepKey | null {
   return keyOf(run.current_step, runSteps(run)) ?? null;
 }
 
@@ -186,7 +189,7 @@ function failedStepIndex(steps: readonly string[], run: RunLike, entries: Journa
 /** Index in the steps of a backup (-1: known, but not a step of this list). */
 export function stepIndex(step: string | null | undefined, steps: readonly RunStepKey[] = RUN_STEPS): number | null {
   // Direct mode: "release" only says that the disk stays mounted, it is not an eject.
-  if ((steps === DIRECT_STEPS || steps === RESTORE_STEPS) && step === "release") return null;
+  if ((steps === DIRECT_STEPS || steps === RESTORE_STEPS || steps === PBS_RESTORE_STEPS) && step === "release") return null;
   const key = keyOf(step, steps);
   return key ? steps.indexOf(key) : null;
 }
@@ -211,8 +214,9 @@ export function isEjectRun(run: RunLike, entries: JournalEntry[]): boolean {
 /** Steps this run does not do: no cleanup (agent mode), no verification
  *  (not asked), no copy (verify-only run). Old runs keep their verify step. */
 export function skippedSteps(run: RunLike, entries: JournalEntry[]): Set<number> {
-  if (run.kind === "restore") return new Set();
   const steps = runSteps(run);
+  // PBS only verifies a backup before it replaces a machine.
+  if (run.kind === "restore") return new Set(run.disk_id === null && run.restoration && !run.restoration.replace ? [steps.indexOf("verify")] : []);
   const index = (key: RunStepKey) => steps.indexOf(key);
   const own = (key: RunStepKey) => entries.filter((entry) => entry.step !== "success" && stepIndex(entry.step, steps) === index(key));
   const reached = reachedIndex(run, entries);
@@ -640,7 +644,7 @@ const RUN_FIELDS = [
 function pickRunFields(data: Record<string, unknown>): Partial<RunLike> {
   const patch: Record<string, unknown> = {};
   for (const key of RUN_FIELDS) if (key in data) patch[key] = data[key];
-  if ("disk_id" in data && data.disk_id !== null) patch.disk_id = data.disk_id;
+  if ("disk_id" in data) patch.disk_id = data.disk_id;
   return patch as Partial<RunLike>;
 }
 
@@ -684,10 +688,11 @@ export function overallPercent(run: RunLike, states: readonly StepState[], steps
   return Math.min(99, Math.max(0, (done / total) * 100));
 }
 
-/** Direct mode: how much of the copies was read back; null in PBS mode. */
+/** How much of the copies was read back; null for a PBS verification of a disk. */
 export function readPercent(run: RunLike): number | null {
+  if (run.kind === "restore") return run.progress_percent ?? null;
   if (!isDirectRun(run)) return null;
-  if (run.verify_only || run.kind === "restore") return run.progress_percent ?? null;
+  if (run.verify_only) return run.progress_percent ?? null;
   const copied = (run.machines ?? []).filter((machine) => machine.status === "done");
   const total = copied.reduce((sum, machine) => sum + (machine.size_bytes ?? 0), 0);
   const read = copied.reduce((sum, machine) => sum + (isRead(run, machine) ? (machine.written_bytes ?? 0) : readByRun(run, machine) ? (machine.size_bytes ?? 0) : 0), 0);

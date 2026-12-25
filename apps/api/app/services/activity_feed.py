@@ -70,7 +70,7 @@ def build_activity(db: Session, *, days: int = 90, now: datetime | None = None) 
                 "finished_at": _iso(end),
                 "duration_seconds": int((end - run.started_at).total_seconds()) if end else None,
                 "disk_id": run.disk_id,
-                "disk_label": (disk.display_name if disk else None) or f"#{run.disk_id}",
+                "disk_label": (disk.display_name if disk else None) or (f"#{run.disk_id}" if run.disk_id else None),
                 "run_id": run.id,
                 "planned": run.id in planned_backup_ids,
                 "auto_eject": bool(run.auto_eject_after_success),

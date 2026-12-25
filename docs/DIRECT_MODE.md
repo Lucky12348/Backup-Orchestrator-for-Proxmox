@@ -400,12 +400,44 @@ the request to Proxmox:
 - The request is written in the database before it is sent, and the identifier of the
   task right after. PBO restarted: the same task is followed, never a second one.
 - Before the request, PBO notes what exists under the target number. After a
-  cancellation, a failure or a disk pulled out, Proxmox itself removes what it had
-  started (`create_vm`). PBO looks at what is left and says it: nothing, or the exact
-  commands. It deletes a machine itself in one case only: the task had just succeeded
-  when the operator cancelled, and no other task made a machine with this number.
+  cancellation, a failure or a disk pulled out, it looks at what is left, and removes
+  it if it is certain that this restore made it (next section).
 - A replaced machine whose old disks were already destroyed is reported as **no longer
   usable**, with "Restore again from this backup".
+
+### What a failed restore to a new number leaves
+
+It depends on the version of Proxmox:
+
+| | What `create_vm` does when the task fails or is stopped |
+| --- | --- |
+| VM, qemu-server 8.4.10 and 9.x up to 9.2.15 (`PVE/API2/Qemu.pm`) | Only removes the `create` lock. The configuration stays, empty or with `memory: 128` alone (`restore_vma_archive`, `PVE/QemuServer.pm`), sometimes with volumes next to it |
+| VM, qemu-server 9.2.16 and later | Removes the volumes and the configuration. If a volume cannot be removed, the configuration stays with its `create` lock |
+| Container, pve-container 5.3.6 and 6.1 (`PVE/API2/LXC.pm`) | Removes the volumes, then the configuration. Since about 6.1.24, it stays locked if a volume is left |
+| Task killed before it could tidy up | The `create` lock stays |
+
+PBO then removes the leftovers with its token, when **all** of this is true, read again
+at that moment:
+
+- the task is over and did not succeed;
+- the number was free before the request, and no other task made a machine with it since;
+- the machine is stopped and has no snapshot;
+- its configuration is exactly what Proxmox reserves a number with: nothing, or
+  `memory: 128`.
+
+It removes the volumes that appeared since the request, one by one, by their exact
+name, then the empty configuration. A volume still busy is tried again every 30
+seconds for one hour, also after a restart of PBO.
+
+- A `create` lock is never lifted by PBO, and Proxmox refuses it to a token
+  (`skiplock` is for root): the run shows the commands.
+- Anything else stays untouched, and the run says that PBO is not sure.
+- `--destroy-unreferenced-disks` is neither used nor shown: it looks for the disks of
+  this number on **every** storage, and would also delete an older one that has nothing
+  to do with the restore. The commands name each volume (`pvesm free <volume>`).
+
+If the task had just succeeded when the operator cancelled, the finished machine is
+removed under the same proof that this task made it.
 
 ### What Proxmox does not put back
 
@@ -541,5 +573,5 @@ start with its network card disconnected.
   step; a real Proxmox only runs in the [bench](E2E.md).
 - `apps/api/tests/test_direct_mode.py`: the mode, the keys, the storage, the
   watch, and a search for the keys in every output.
-- `apps/web/tests/phase83.test.ts`, `phase84.test.ts`, `phase841.test.ts`, `phase85.test.ts`: the pages, the texts, the run
+- `apps/web/tests/phase83.test.ts`, `phase84.test.ts`, `phase841.test.ts`, `phase85.test.ts`, `phase851.test.ts`: the pages, the texts, the run
   window.

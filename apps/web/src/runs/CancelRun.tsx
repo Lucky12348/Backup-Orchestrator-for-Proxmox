@@ -16,6 +16,7 @@ export { canCancel, cancelKind, isStopping, type CancellableRun } from "./cancel
 
 /** What cancelling does. */
 export function cancelText(run: CancellableRun, t: TranslationDictionary): string {
+  if (cancelKind(run) === "restore" && run.disk_id === null) return t.restorePbs.cancel;
   return cancelKind(run) === "restore" ? t.runModal.cancelRestore : t.runModal.cancelConfirm;
 }
 
@@ -38,11 +39,11 @@ export function useCancelRun(t: TranslationDictionary, onDone?: () => void) {
   const cancel = async (run: CancellableRun): Promise<boolean> => {
     try {
       await cancelExternalBackupRun(run.id);
-      toast({ tone: "warning", title: text.cancelRequested, description: text.cancelRequestedHint, diskId: run.disk_id, inbox: false });
+      toast({ tone: "warning", title: text.cancelRequested, description: run.disk_id === null ? t.restorePbs.cancelHint : text.cancelRequestedHint, diskId: run.disk_id ?? undefined, inbox: false });
       onDone?.();
       return true;
     } catch (error) {
-      toastError(error, undefined, { title: text.cancelFailed, description: errorText(error, t, text.cancelErrors), diskId: run.disk_id });
+      toastError(error, undefined, { title: text.cancelFailed, description: errorText(error, t, text.cancelErrors), diskId: run.disk_id ?? undefined });
       onDone?.();
       return false;
     }

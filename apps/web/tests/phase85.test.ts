@@ -27,6 +27,7 @@ const copy = (name: string, overrides: Partial<RestoreCopy> = {}): RestoreCopy =
   foreign: false,
   verified: "ok",
   verified_at: null,
+  restorable: true,
   disk_id: 1,
   disk_name: "Rotation A",
   connected: true,
@@ -131,8 +132,8 @@ test("what may start: no refusal, disk mounted, exact name and snapshots for a r
 test("every refusal, warning and outcome of the API has its text, in both languages", () => {
   const services = join(import.meta.dirname, "..", "..", "api", "app", "services");
   const plan = readFileSync(join(services, "restore_plan.py"), "utf8");
-  const service = readFileSync(join(services, "direct_restore.py"), "utf8");
-  const reasons = [...plan.matchAll(/_reason\(\s*"(\w+)"/g)].map((match) => match[1]);
+  const service = readFileSync(join(services, "guest_restores.py"), "utf8") + readFileSync(join(services, "direct_restore.py"), "utf8");
+  const reasons = [...plan.matchAll(/\breason\(\s*"(\w+)"/g)].map((match) => match[1]);
   const outcomes = ["removed", "left", "unsure", "intact", "locked", "lost"];
   for (const code of outcomes) assert.ok(service.includes(`"${code}"`), code);
   assert.ok(reasons.length > 15);
@@ -140,7 +141,7 @@ test("every refusal, warning and outcome of the API has its text, in both langua
   assert.ok(failures.length > 3);
   for (const lang of LANGS) {
     const text = dictionary(lang, "direct").restore;
-    for (const code of reasons) assert.ok(code in text.reasons || code in text.warnings, `${lang} ${code}`);
+    for (const code of reasons.filter((code) => code !== "pbs_unreachable")) assert.ok(code in text.reasons || code in text.warnings, `${lang} ${code}`);
     for (const code of outcomes) assert.ok(code in text.outcome, `${lang} ${code}`);
     for (const code of failures) assert.ok(code in text.failure, `${lang} ${code}`);
   }
@@ -214,7 +215,7 @@ test("the run window, in the shell, can open the restore window again", () => {
   assert.ok(app.indexOf("<CommandsProvider") < app.indexOf("<AppShellV2"), "commands around the shell");
 });
 
-test("the action is not shown in PBS mode", () => {
+test("a disk only offers the action in direct mode: in PBS mode the backups come from PBS", () => {
   const disk = { id: 1, serial_number: "A", connected: true, trusted: true, direct_disk: { state: "mounted", encrypted: true, recovery_set: true, storage_id: "pbo-x", storage_enabled: true, operation: null } };
   const keys = (mode: string) => ui.diskMenuKeys(disk, [], mode).map((item: { key: string }) => item.key);
   assert.ok(keys("direct").includes("restore") && !keys("pbs").includes("restore"));

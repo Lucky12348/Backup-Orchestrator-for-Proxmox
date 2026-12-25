@@ -217,7 +217,7 @@ class Arguments(Case):
                 e2e.parse_only(text, range(1, 15))
 
     def test_the_scenarios_of_the_request_are_there(self):
-        self.assertEqual(sorted(e2e.SCENARIOS), list(range(1, 23)))
+        self.assertEqual(sorted(e2e.SCENARIOS), list(range(1, 24)))
         with self.assertRaises(ValueError):
             e2e.scenario(3, "again")(lambda bench: None)
 
@@ -435,7 +435,7 @@ class Playing(Case):
 
 
 class Report(Case):
-    def results(self, status, count=22):
+    def results(self, status, count=23):
         return [e2e.Result(number, "A title " * 5, status, 61, "a reason", "e" * 500, "o\n@@USB plug b" * 90, [f"line {i} " + "x" * 400 for i in range(10)]) for number in range(1, count + 1)]
 
     def test_never_more_than_forty_lines(self):

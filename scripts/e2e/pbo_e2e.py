@@ -1032,18 +1032,24 @@ class Bench:
         return run_id
 
     def check_nothing_left(self, run_id: int, vmid: int) -> None:
-        """Proxmox or PBO removed the unfinished machine, or PBO shows the commands that do."""
+        """PBO removed the unfinished machine by itself. Only a machine that still has
+        the `create` lock of Proxmox is left to the operator, with the exact commands."""
 
         def known() -> dict[str, Any] | None:
             item = self.api.get(f"/external-backups/runs/{run_id}")["restoration"]
             return item if item["outcome"] and not item["clean_pending"] else None
 
         item = self.wait("PBO says what is left of the unfinished machine", known, 180)
-        for command in item["commands"]:
-            ours = rf"(?:qm|pct) (?:unlock|destroy) {vmid}(?: --destroy-unreferenced-disks 1)?|pvesm free \S+[:/](?:vm|subvol)-{vmid}-\S+"
-            check(re.fullmatch(ours, command), f"a command about machine {vmid} only", command)
-            self.say(f"command shown by PBO: {command}")
-            self.sh(*command.split(), timeout=300)
+        config = self.config("vm", vmid) or self.config("ct", vmid) or {}
+        if config.get("lock") == "create":
+            check_equal("what PBO says of a locked machine", item["outcome"], "left")
+            for command in item["commands"]:
+                ours = rf"(?:qm|pct) (?:unlock|destroy) {vmid}|pvesm free \S+[:/](?:vm|subvol)-{vmid}-\S+"
+                check(re.fullmatch(ours, command), f"a command about machine {vmid} only", command)
+                self.say(f"command shown by PBO: {command}")
+                self.sh(*command.split(), timeout=300)
+        else:
+            check_equal("what PBO says is left, and its commands", (item["outcome"], item["commands"]), ("removed", []))
         check_equal(f"what is left of machine {vmid}", (self.config("vm", vmid), self.config("ct", vmid), self.volumes(vmid)), (None, None, []))
 
     def follow(self, run_id: int, until: Callable[[dict[str, Any]], Any] | None = None, timeout: float = 900) -> dict[str, Any]:
@@ -1781,6 +1787,20 @@ class Scenarios(Bench):
         check(found, "the copy is shown as damaged", found)
         self.api.call("DELETE", f"/disks/{self.disk_id}/copies/{found['copy_id']}", timeout=300)
         self.state.drop("files", victim)
+
+    @scenario(23, "Number taken between the preview and the start: refused, the other machine is intact")
+    def number_taken(self) -> None:
+        vm = self.machine()
+        self.need_copies([vm])
+        copy, vmid = self.verified(vm)[-1], self.new_guest("taken", "ct")
+        seen = self.api.post("/restores/preview", {"disk_id": self.disk_id, "copy": copy, "vmid": str(vmid)})
+        check_equal("refusals while the number is free", seen["reasons"], [])
+        guest = self.container("taken", vmid)
+        config, content, volumes = self.config("ct", vmid), self.content(guest), self.volumes(vmid)
+        check_equal("the start", self.refusal(copy, vmid), "vmid_used")
+        check_equal("machine that took the number", (self.config("ct", vmid), self.volumes(vmid)), (config, volumes))
+        self.check_same(self.content(guest), content)
+        self.destroy_guest(vmid)
 
 
 # --- a whole session --------------------------------------------------------------------------------------

@@ -218,10 +218,14 @@ PBO_MESSAGES: tuple[tuple[str, re.Pattern[str]], ...] = tuple(
         ("retention_untouched_unverified", r"^Every backup of (?P<guest>\S+) is kept: its new copy was not verified\.$"),
         ("retention_result", r"^Retention done: (?P<removed>\d+) backup\(s\) deleted, (?P<kept>\d+) kept\.$"),
         ("disk_pulled_during_verify", r"^Interrupted: the disk was pulled out during the verification\. Nothing is concluded about the backup being read\.$"),
-        # Restore of one machine (direct_restore.py).
+        # Restore of one machine (guest_restores.py).
         ("run_created_restore", r"^Restore run created, starting shortly\.$"),
         ("run_starting_restore", r"^Starting the restore\.$"),
         ("restore_already_verified", r"^Backup already read back and good: it is not read again\.$"),
+        ("restore_verified_by_pbs", r"^Backup already verified by PBS: it is not verified again\.$"),
+        ("restore_verifying", r"^PBS verifies the backup of (?P<guest>\S+) before anything is replaced: (?P<file>\S+)$"),
+        ("restore_pbs_damaged", r"^PBS found the backup of (?P<guest>\S+) damaged: nothing was restored\.$"),
+        ("restore_pbs_unverified", r"^PBS could not verify the backup of (?P<guest>\S+): nothing was restored\.$"),
         ("restore_to_new", r"^Restoring (?P<guest>\S+) to the number (?P<vmid>\d+): (?P<file>\S+)$"),
         ("restore_to_replace", r"^Restoring (?P<guest>\S+) over the existing machine, whose current content is replaced: (?P<file>\S+)$"),
         *(
@@ -245,6 +249,7 @@ PBO_MESSAGES: tuple[tuple[str, re.Pattern[str]], ...] = tuple(
         ("restore_locked", r"^(?P<guest>\S+) was not changed, but Proxmox left it locked\. On the Proxmox host, run: (?P<command>.+)$"),
         ("restore_machine_lost", r"^(?P<guest>\S+) is no longer usable: its former content was already removed\. Restore it again from the same backup\.$"),
         ("restore_finish_command", r"^To tidy up (?P<guest>\S+), on the Proxmox host, run: (?P<command>.+)$"),
+        ("restore_try_again", r"^PBO tries again by itself to remove what is left of (?P<guest>\S+)\.$"),
         ("restore_outcome_unknown", r"^PBO cannot say yet what is left of (?P<guest>\S+): it looks again as soon as Proxmox answers\.$"),
         ("disk_pulled_during_restore", r"^Interrupted: the disk was pulled out during the restore\. The backup on the disk is not modified\.$"),
         ("disk_pulled_after_restore", r"^The disk was pulled out before it was ejected\. The restored machine is complete\.$"),

@@ -121,9 +121,8 @@ export function ResourcesView({ vms, jobs, language, t, onIgnore, onJobSelection
           return next;
         }),
       },
-      ...(direct
-        ? [{ key: "restore", label: t.restore.action, icon: ArchiveRestore, disabled: !(vm.external_copies ?? []).length, onSelect: () => commands.restore({ guest: `${vm.vm_type === "ct" ? "ct" : "vm"}/${id}` }) }]
-        : []),
+      // PBS mode: the backups are in PBS, with or without an external copy.
+      { key: "restore", label: t.restore.action, icon: ArchiveRestore, disabled: id === null || (direct && !(vm.external_copies ?? []).length), onSelect: () => commands.restore({ guest: `${vm.vm_type === "ct" ? "ct" : "vm"}/${id}` }) },
       { key: "pve", label: menu.openPve, icon: ExternalLink, disabled: !link, onSelect: () => void window.open(link ?? "", "_blank", "noopener,noreferrer") },
       {
         key: "protect",
@@ -186,12 +185,10 @@ export function ResourcesView({ vms, jobs, language, t, onIgnore, onJobSelection
         <PageTitle tip={text.info}>{text.title}</PageTitle>
         <span className="flex-1" />
         {/* Also the machines deleted from Proxmox: they are in no line below. */}
-        {direct ? (
-          <button type="button" className={cn(ghost, "flex items-center gap-2")} onClick={() => commands.restore({})} data-restore-any>
-            <ArchiveRestore className="h-4 w-4" />
-            {t.restore.button}
-          </button>
-        ) : null}
+        <button type="button" className={cn(ghost, "flex items-center gap-2")} onClick={() => commands.restore({})} data-restore-any>
+          <ArchiveRestore className="h-4 w-4" />
+          {t.restore.button}
+        </button>
         <span className="flex flex-wrap gap-1.5">
           {PROTECTIONS.map((protection) => (
             <button

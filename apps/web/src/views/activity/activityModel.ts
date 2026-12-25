@@ -14,7 +14,8 @@ export interface ActivityLike {
   at: string;
   duration_seconds: number | null;
   disk_id: number | null;
-  disk_label: string;
+  /** Null: a restore from the PBS datastore. */
+  disk_label: string | null;
   run_id: number | null;
   event_title?: string | null;
   planned: boolean;
@@ -159,7 +160,7 @@ export function activitySummary(item: ActivityLike, texts: SummaryTexts, lang: L
 /** Disks offered by the disk filter (those seen in the list). */
 export function activityDisks(items: readonly ActivityLike[]): { id: number; label: string }[] {
   const seen = new Map<number, string>();
-  for (const item of items) if (item.disk_id !== null && !seen.has(item.disk_id)) seen.set(item.disk_id, item.disk_label);
+  for (const item of items) if (item.disk_id !== null && !seen.has(item.disk_id)) seen.set(item.disk_id, item.disk_label ?? "");
   return [...seen].map(([id, label]) => ({ id, label })).sort((a, b) => a.label.localeCompare(b.label));
 }
 

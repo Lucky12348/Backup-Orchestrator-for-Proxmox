@@ -17,7 +17,7 @@ from app.schemas import (
 from app.services.agent_registry import authenticate_callback, has_active_agent
 from app.services.direct_backup import copies_of
 from app.services.direct_contents import own_copies
-from app.services.direct_restore import public, row_of
+from app.services.guest_restores import public, row_of
 from app.services.engines import get_engine
 from app.services.external_backups import (
     append_external_backup_run_log,
@@ -59,7 +59,7 @@ def start_run(
         group_filter=group_filter_for(payload.vm_groups),
     )
     background_tasks.add_task(execute_external_backup_run, run.id)
-    disk = db.get(ExternalDisk, run.disk_id)
+    disk = _disk_of(db, run)
     return _build_summary(run, disk.display_name if disk is not None else f"Disk {run.disk_id}", disk)
 
 
@@ -84,7 +84,7 @@ def get_runs(db: DbSession) -> list[ExternalBackupRunSummaryRead]:
     return [
         _build_summary(
             run,
-            disks[run.disk_id].display_name if run.disk_id in disks else f"Disk {run.disk_id}",
+            disks[run.disk_id].display_name if run.disk_id in disks else f"Disk {run.disk_id}" if run.disk_id else None,
             disks.get(run.disk_id),
         )
         for run in runs
@@ -116,7 +116,7 @@ def cleanup_temporary_objects() -> dict[str, object]:
 def get_run(run_id: int, db: DbSession) -> ExternalBackupRunRead:
     run = get_external_backup_run(db, run_id)
     read = ExternalBackupRunRead.model_validate(run)
-    disk = db.get(ExternalDisk, run.disk_id)
+    disk = _disk_of(db, run)
     copies = copies_of(db, run.id)
     if not copies and run.verify_only and run.finished_at is None and disk is not None:
         copies = own_copies(db, disk)  # direct mode: what "Verify the disk" reads
@@ -136,7 +136,7 @@ def get_run_log(run_id: int, db: DbSession) -> dict[str, object]:
 
     run = get_external_backup_run(db, run_id)
     # The exported journal writes every time in PBO's time zone (B37).
-    return {**run_journal(run, db.get(ExternalDisk, run.disk_id)), "timezone": effective_settings(db).timezone}
+    return {**run_journal(run, _disk_of(db, run)), "timezone": effective_settings(db).timezone}
 
 
 @router.post("/runs/{run_id}/cancel", status_code=status.HTTP_202_ACCEPTED)
@@ -150,7 +150,7 @@ def cancel_run(run_id: int, db: DbSession, username: CurrentUser) -> dict[str, o
     run = get_external_backup_run(db, run_id)
     if run.status not in (BackupRunStatus.PENDING, BackupRunStatus.RUNNING):
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail={"code": "run_not_running", "message": "This run is not running."})
-    if not _cancellable(run, db.get(ExternalDisk, run.disk_id), ignore_request=True):
+    if not _cancellable(run, _disk_of(db, run), ignore_request=True):
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail={"code": "cancel_not_supported", "message": "This run is releasing or ejecting the disk: it can no longer be cancelled."},
@@ -204,7 +204,11 @@ def append_run_log(
     return ExternalBackupRunRead.model_validate(run)
 
 
-def _build_summary(run, disk_name: str, disk=None) -> ExternalBackupRunSummaryRead:  # noqa: ANN001
+def _disk_of(db: DbSession, run) -> ExternalDisk | None:  # noqa: ANN001
+    return db.get(ExternalDisk, run.disk_id) if run.disk_id is not None else None
+
+
+def _build_summary(run, disk_name: str | None, disk=None) -> ExternalBackupRunSummaryRead:  # noqa: ANN001
     return ExternalBackupRunSummaryRead(
         id=run.id,
         disk_id=run.disk_id,

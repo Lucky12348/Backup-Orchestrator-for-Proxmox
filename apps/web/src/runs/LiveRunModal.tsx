@@ -122,7 +122,7 @@ export function RunView({ run: loaded, t, language }: { run: RunLike; t: Transla
   const summary = monitor.journal?.summary ?? null;
   const source = monitor.journal?.source_datastore ?? run.source_datastore;
   const target = monitor.journal?.target_datastore ?? run.target_datastore;
-  const diskName = monitor.diskName(run.disk_id) ?? run.disk_name ?? `#${run.disk_id}`;
+  const diskName = run.disk_id === null ? t.restorePbs.place : monitor.diskName(run.disk_id) ?? run.disk_name ?? `#${run.disk_id}`;
   const activity = currentActivity(steps, states, entries);
   const phase = currentStep(run);
   const machine = currentMachine(run);
@@ -131,7 +131,7 @@ export function RunView({ run: loaded, t, language }: { run: RunLike; t: Transla
   const title = restoring
     ? running
       ? phase === "verify"
-        ? text.title.restoreVerify
+        ? run.disk_id === null ? t.restorePbs.verifying : text.title.restoreVerify
         : text.title.restore
       : run.status === "success"
         ? text.title.restoreOk
@@ -362,14 +362,14 @@ export function RunView({ run: loaded, t, language }: { run: RunLike; t: Transla
       ) : null}
 
       <div className="flex flex-wrap items-center gap-4 border-0 border-t border-solid border-border px-6 py-3">
-        {!eject ? (
+        {!eject && run.disk_id !== null ? (
           <label className="flex items-center gap-2 text-[13px] text-muted">
             <input type="checkbox" checked={Boolean(run.auto_eject_after_success)} disabled readOnly className="h-4 w-4 accent-accent" />
             {text.ejectAtEnd}
           </label>
         ) : null}
         <span className="flex-1" />
-        {!direct && run.status === "failed" && (run.current_step === "verify_failed" || run.current_step === "disk_pulled") ? (
+        {!direct && run.status === "failed" && (run.current_step === "verify_failed" || run.current_step === "disk_pulled") && run.disk_id !== null ? (
           <RepairButton diskId={run.disk_id} t={t} />
         ) : null}
         {running ? (

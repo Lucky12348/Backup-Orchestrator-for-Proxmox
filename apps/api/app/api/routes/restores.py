@@ -1,5 +1,5 @@
 """Restoring a VM or a container (Phase 8.5). The same routes for every backup
-mode: the engine does the work, or answers `backup_mode_not_available`."""
+mode: the engine does the work."""
 
 from typing import Annotated, Any
 
@@ -18,7 +18,8 @@ Storage = Annotated[str, Field(pattern=r"^[A-Za-z][A-Za-z0-9_.-]{0,99}$")]
 
 
 class RestorePreviewRequest(BaseModel):
-    disk_id: int = Field(gt=0)
+    # None: a mode whose backups are not on a disk (`restores_from_disk`).
+    disk_id: int | None = Field(default=None, gt=0)
     # `copy` in the JSON: the name GET /restores/copies gives to the backup.
     copy_name: CopyName = Field(alias="copy")
     replace: bool = False
@@ -40,8 +41,8 @@ def list_copies(
     guest: Annotated[str | None, Query(pattern=r"^(vm|ct)/\d{1,9}$")] = None,
     disk_id: Annotated[int | None, Query(gt=0)] = None,
 ) -> list[dict[str, Any]]:
-    """Every backup that can be restored, newest first: of one machine, of one
-    disk, or all of them. Also on the disks that are not plugged in."""
+    """Every known backup, newest first: of one machine, of one disk, or all of
+    them. Also on the disks that are not plugged in. `restorable`: from here."""
     return get_engine().restore_copies(db, guest=guest, disk_id=disk_id)
 
 
@@ -49,8 +50,8 @@ def list_copies(
 def preview_restore(payload: RestorePreviewRequest, db: DbSession) -> dict[str, Any]:
     """What would happen; changes nothing."""
     engine = get_engine()
-    disk = db.get(ExternalDisk, payload.disk_id)
-    if disk is None:
+    disk = db.get(ExternalDisk, payload.disk_id) if engine.restores_from_disk and payload.disk_id else None
+    if disk is None and engine.restores_from_disk:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Disk not found")
     return engine.restore_preview(db, disk, _request(payload))
 

@@ -1,9 +1,15 @@
 """Restores as Proxmox runs them, for test_direct_restore.py: what each version of
 the sources does, step by step (qemu-server PVE/QemuServer.pm
-`restore_vma_archive`, pve-container PVE/API2/LXC.pm `create_vm`)."""
+`restore_vma_archive`, pve-container PVE/API2/LXC.pm `create_vm`).
+
+`release`: what a failed restore to a new number leaves. "9.2.15" (and 8.4.10):
+qemu-server removes the lock and keeps the reservation. "9.2.16": it removes the
+reservation, or keeps it locked when a volume is left. pve-container always
+removes it; from 6.1.24 it keeps it locked when a volume is left."""
 
 import re
 import time
+from datetime import datetime, timezone
 from urllib.parse import parse_qs, unquote
 
 import httpx
@@ -18,7 +24,10 @@ def volume(value: str) -> str:
 
 class Restores:
     """`plan`: "fail" (after the data started) | "early" (before anything is
-    destroyed) | "killed" (Proxmox could not tidy up)."""
+    destroyed) | "killed" (Proxmox could not tidy up) | "stuck" (it could not
+    remove the volumes)."""
+
+    release = "9.2.15"
 
     def __init__(self, host, vzd) -> None:
         self.host, self.pve, self.vzd = host, host.pve, vzd
@@ -28,7 +37,7 @@ class Restores:
         self.elsewhere: dict[str, dict] = {}  # machines of another node
         self.ha: set[str] = set()
         self.snapshots: dict[str, dict[str, dict]] = {}  # "qemu/100" -> name -> configuration
-        self.privileges = {"VM.Allocate", "VM.Config.Disk", "SDN.Use", "Datastore.AllocateSpace", "Sys.Modify"}
+        self.privileges = {"VM.Allocate", "VM.Config.Disk", "SDN.Use", "Datastore.AllocateSpace", "Datastore.Allocate", "Sys.Modify"}
         self.stores = {
             "local-lvm": {"type": "lvmthin", "content": {"images", "rootdir"}, "avail": 900 * GIB, "total": 1000 * GIB, "active": 1},
             "tank": {"type": "zfspool", "content": {"images", "rootdir"}, "avail": 900 * GIB, "total": 1000 * GIB, "active": 1},
@@ -43,7 +52,12 @@ class Restores:
         self.plan: str | None = None
         self.asked: list[tuple[str, dict]] = []
         self.deleted: list[str] = []
+        self.freed: list[str] = []  # volumes removed one by one
+        self.busy = 0  # the next deletions of a volume that fail
         self.at: dict[int, object] = {}
+        self.pbs = None  # pbs_fake.FakePBS, behind the storages of type "pbs"
+        self.hidden: set[str] = set()  # snapshots the user of that storage may not see
+        self.unreadable: set[str] = set()  # encrypted with another key
         self.lose_answer = False
         self.refuse: Exception | None = None
 
@@ -62,11 +76,15 @@ class Restores:
         if path == "access/permissions":
             return [{asked["path"]: {name: 1 for name in self.privileges}}]
         if parts[2:] == ["vzdump", "extractconfig"]:
-            return [self._archive(asked["volume"].rsplit("/", 1)[-1])]
+            return [self._archive(asked["volume"].split(":backup/")[1])]
         if parts[:3] == ["nodes", "pve1", "storage"] and len(parts) == 3:
             return [[{"storage": name, "type": item["type"], "avail": item["avail"], "total": item["total"], "active": item["active"]} for name, item in self.stores.items() if asked["content"] in item["content"]]]
+        if self.pbs is not None and parts[:3] == ["nodes", "pve1", "storage"] and asked.get("content") == "backup" and self.stores[parts[3]]["type"] == "pbs":
+            return [self._pbs_content(parts[3])]
         if parts[:3] == ["nodes", "pve1", "storage"] and "vmid" in asked:
             return [[{"volid": name, "content": "images"} for name in sorted(self.volumes) if name.startswith(f"{parts[3]}:vm-{asked['vmid']}-")]]
+        if method == "DELETE" and parts[2:3] == ["storage"] and parts[-1] in self.volumes:
+            return [self._free(parts[-1])]
         if parts[2:3] in (["qemu"], ["lxc"]):
             return self._guest(method, parts[2], parts[3:], data)
         return None
@@ -90,10 +108,21 @@ class Restores:
             return [self.snapshots[name][rest[2]]]
         return None
 
+    def _pbs_content(self, storage):
+        """PVE/Storage/PBSPlugin.pm `list_volumes`."""
+        found = []
+        for item in self.pbs.snapshots["main"]:
+            at = datetime.fromtimestamp(item["backup-time"], tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+            encrypted = {"encrypted": item["fingerprint"]} if item.get("fingerprint") else {}
+            found.append({"volid": f"{storage}:backup/{item['backup-type']}/{item['backup-id']}/{at}", "content": "backup", "size": item.get("size", 1), **encrypted})
+        return [item for item in found if item["volid"].split(":backup/")[1] not in self.hidden]
+
     def _archive(self, file):
+        if file in self.unreadable:
+            raise RuntimeError("HTTP 500: proxmox-backup-client failed: Error: missing key - manifest was created with another key")
         if file in self.archives:
             return self.archives[file]
-        kind, vmid = file.split("-")[1:3]
+        kind, vmid = file.split("-")[1:3] if "/" not in file else ({"vm": "qemu", "ct": "lxc"}[file[:2]], file.split("/")[1])
         config = self.saved_of[file] if file in self.saved_of else self.saved[f"{kind}/{vmid}"]
         lines = [f"{key}: {value}" for key, value in config.items()]
         if kind == "qemu":
@@ -121,7 +150,7 @@ class Restores:
         self.pve.tasks[upid] = {
             "vmid": vmid, "kind": kinds[kind], "status": "running", "exitstatus": None, "frame": 0, "log": [],
             "name": name, "data": data, "old": old, "new": [], "destroyed": False,
-            "saved": self._archive((data.get("archive") or data["ostemplate"]).rsplit("/", 1)[-1]),
+            "saved": self._archive((data.get("archive") or data["ostemplate"]).split(":backup/")[1]),
         }  # fmt: skip
         if self.lose_answer:
             self.lose_answer = False
@@ -153,8 +182,9 @@ class Restores:
                 self._destroy_old(task)
         elif frame == 1:
             if is_vm:
-                task["log"].append("progress 50% (read 2147483648 bytes, duration 4 sec)")
-            if self.plan in {"fail", "killed"}:
+                zeroes = ", zeroes = 0% (0 bytes)" if self.pbs is not None else ""
+                task["log"].append(f"progress 50% (read {(1 if zeroes else 2) * GIB} bytes{zeroes}, duration 4 sec)")
+            if self.plan in {"fail", "killed", "stuck"}:
                 return self._fail(task, "command 'zstd' failed: exit code 1")
         else:
             self.pve.guests[task["name"]] = task["config"]
@@ -191,6 +221,9 @@ class Restores:
 
     def _destroy_old(self, task):
         if not task["old"]:
+            if task["kind"] == "qmrestore":  # the temporary configuration
+                locked = self.release != "9.2.15" or task["data"]["archive"].endswith("Z")  # always, from PBS
+                self.pve.guests[task["name"]] = {"memory": "128", **({"lock": "create"} if locked else {})}
             return
         task["destroyed"] = True
         kept_slots = {line.split(":")[1] for line in task["saved"].splitlines() if line.startswith("#qmdump#map:")}
@@ -206,13 +239,38 @@ class Restores:
         task["status"], task["exitstatus"] = "stopped", why
         if self.plan == "killed":
             return
-        self.volumes -= set(task["new"])
-        if task["old"] and not task["destroyed"]:
+        left = self.plan == "stuck" and bool(task["new"])
+        if not left:
+            self.volumes -= set(task["new"])
+        if not task["old"]:
+            self._leave(task, left)
+        elif task["old"] and not task["destroyed"]:
             self.pve.guests[task["name"]] = task["old"]
         elif task["old"] and task["kind"] == "qmrestore":
             self.pve.guests[task["name"]] = {"memory": "128"}
         else:
             del self.pve.guests[task["name"]]
+
+    def _leave(self, task, left):
+        name, is_vm, former = task["name"], task["kind"] == "qmrestore", self.release == "9.2.15"
+        if is_vm and former:
+            self.pve.guests[name] = {key: value for key, value in self.pve.guests[name].items() if key != "lock"}
+        elif not (left and not former):
+            del self.pve.guests[name]
+        else:
+            self.pve.guests[name]["lock"] = "create"
+
+    def _free(self, name):
+        """PVE/API2/Storage/Content.pm `delete`: a task; a volume in use stays."""
+        busy = self.busy > 0
+        self.busy -= busy
+        if not busy:
+            self.volumes.discard(name)
+            self.freed.append(name)
+        vmid = name.split("-")[-3]
+        upid = f"UPID:pve1:{len(self.pve.tasks) + 4096:08X}:0000ABCD:{int(time.time()):08X}:imgdel:{vmid}@{name.split(':')[0]}:pbo@pve!pbo:"
+        self.pve.tasks[upid] = {"vmid": vmid, "kind": "imgdel", "status": "stopped", "exitstatus": "lvremove failed" if busy else "OK", "frame": 0, "log": []}
+        return upid
 
     def _destroy(self, name):
         config = self.pve.guests.pop(name)

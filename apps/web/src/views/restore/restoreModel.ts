@@ -32,7 +32,19 @@ export function isDamagedCopy(copy: Pick<RestoreCopy, "verified">): boolean {
 }
 
 export function isSelectable(copy: RestoreCopy): boolean {
-  return copy.connected && !isDamagedCopy(copy);
+  return copy.restorable && copy.connected && !isDamagedCopy(copy);
+}
+
+/** The Proxmox storage to add, field by field (pbs_storage_missing). */
+export function storageValues(issue: RestoreIssue): { key: "server" | "port" | "datastore" | "namespace" | "fingerprint"; value: string | null }[] {
+  if (issue.code !== "pbs_storage_missing") return [];
+  return [
+    { key: "server", value: issue.server ?? "" },
+    ...(issue.port ? [{ key: "port" as const, value: String(issue.port) }] : []),
+    { key: "datastore", value: issue.datastore ?? "" },
+    { key: "namespace", value: null },
+    ...(issue.fingerprint ? [{ key: "fingerprint" as const, value: issue.fingerprint }] : []),
+  ];
 }
 
 export const copyKey = (copy: Pick<RestoreCopy, "disk_id" | "copy">): string => `${copy.disk_id}:${copy.copy}`;
@@ -63,5 +75,5 @@ export function canStart(preview: RestorePreview | null, typedName: string, snap
 /** The values behind a refusal, on their own line: the sentence holds none. */
 export function issueDetail(issue: RestoreIssue, lang: Lang): string | null {
   if (issue.needed_bytes !== undefined) return `${issue.storage ?? ""} : ${formatBytes(issue.needed_bytes, lang)} / ${formatBytes(issue.free_bytes ?? 0, lang)}`;
-  return issue.privileges ?? issue.devices ?? issue.storages ?? null;
+  return issue.privileges ?? issue.devices ?? issue.storages ?? (issue.code === "pbs_storage_off" || issue.code.startsWith("copy_") ? issue.storage : null) ?? null;
 }

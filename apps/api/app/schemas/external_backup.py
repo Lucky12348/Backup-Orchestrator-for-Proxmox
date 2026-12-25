@@ -69,7 +69,7 @@ class ExternalBackupRunRead(UTCDateTimeModel):
     model_config = ConfigDict(from_attributes=True)
 
     id: int
-    disk_id: int
+    disk_id: int | None  # None: a restore from PBS
     status: BackupRunStatus
     started_at: datetime
     finished_at: datetime | None
@@ -122,8 +122,8 @@ class ExternalBackupRunRead(UTCDateTimeModel):
 
 class ExternalBackupRunSummaryRead(UTCDateTimeModel):
     id: int
-    disk_id: int
-    disk_name: str
+    disk_id: int | None  # None: a restore from PBS
+    disk_name: str | None
     status: BackupRunStatus
     started_at: datetime
     finished_at: datetime | None

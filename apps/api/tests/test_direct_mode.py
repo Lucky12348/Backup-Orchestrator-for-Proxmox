@@ -314,7 +314,7 @@ def host(session_factory, secret_key, monkeypatch):
         Settings(), backup_mode=BACKUP_MODE_DIRECT, host_agent_base_url="https://host:8090", pve_api_url="https://pve:8006",
         pve_api_token_id="pbo@pve!pbo", pve_api_token_secret="pve-secret", pve_node_name="pve1",
     )
-    for module in ("engines", "engines.direct", "host_agent", "proxmox_client", "direct_storage", "direct_backup", "direct_contents", "direct_retention", "direct_restore", "restore_plan", "proxmox_sync"):
+    for module in ("engines", "engines.direct", "host_agent", "proxmox_client", "direct_storage", "direct_backup", "direct_contents", "direct_retention", "guest_restores", "restore_plan", "proxmox_sync"):
         monkeypatch.setattr(f"app.services.{module}.get_settings", lambda: settings)
     monkeypatch.setattr("app.services.host_agent.HostAgentClient._request", lambda self, *args, **kwargs: machine.request(*args, **kwargs))
     monkeypatch.setattr("app.services.proxmox_client.ProxmoxClient._request", lambda self, *args, **kwargs: pve.request(*args, **kwargs))

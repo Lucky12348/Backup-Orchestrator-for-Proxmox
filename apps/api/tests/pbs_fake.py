@@ -161,10 +161,18 @@ class FakePBS:
             or (item["backup-type"], item["backup-id"], item["backup-time"]) == (body.get("backup-type"), body.get("backup-id"), body.get("backup-time"))
         ]
         bad = [key for key in keys if key in self.corrupt]
+
+        def record() -> None:  # what PBS writes on each version it read
+            for item in self.snapshots.get(store, []):
+                key = f"{item['backup-type']}/{item['backup-id']}/{item['backup-time']}"
+                if key in keys:
+                    item["verification"] = {"state": "failed" if key in bad else "ok", "upid": f"UPID:pbs:00000001:00000001:00000000:{self._clock:08X}:verify:x:root@pam:"}
+
         if self.verify_exitstatus != "OK" and not bad:
             return self._task("verify", store, ["verify datastore", "TASK ERROR: verification failed"], exitstatus=self.verify_exitstatus)
         if not bad:
-            return self._task("verify", store, [f"verify datastore {store}", "TASK OK"])
+            return self._task("verify", store, [f"verify datastore {store}", "TASK OK"], record)
+        record()
         log = [f"verify datastore {store}"]
         for key in bad:
             group, when = key.rsplit("/", 1)

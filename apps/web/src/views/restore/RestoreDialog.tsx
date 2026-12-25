@@ -1,9 +1,10 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { AlertTriangle, ArchiveRestore, HardDriveDownload, Loader2 } from "lucide-react";
 
 import { getRestoreCopies, mountDirectDisk, previewRestore, startRestore } from "../../api";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "../../components/ui/dialog";
 import { cn } from "../../components/ui/utils";
+import { useBackupMode } from "../../backupMode";
 import type { Language, TranslationDictionary } from "../../i18n";
 import { openRunModal } from "../../runs/openRun";
 import type { ExternalDisk, RestoreCopy, RestoreIssue, RestorePreview } from "../../types";
@@ -13,7 +14,7 @@ import { formatBytes } from "../../units";
 import { directMessage, issueOf, shownOperation } from "../disks/directModel";
 import { DiskTag } from "../disks/DiskTag";
 import { fill, formatTime } from "../format";
-import { canReplace, canStart, copiesFor, copyKey, defaultCopy, isDamagedCopy, isSelectable, issueDetail, machinesOf, type RestoreTarget } from "./restoreModel";
+import { canReplace, canStart, copiesFor, copyKey, defaultCopy, isDamagedCopy, isSelectable, issueDetail, machinesOf, storageValues, type RestoreTarget } from "./restoreModel";
 
 const field = "w-full rounded-lg border border-solid border-border-strong bg-bg px-3 py-2 text-sm text-fg outline-none focus:border-accent";
 const legend = "m-0 p-0 text-[13px] font-semibold text-fg";
@@ -40,6 +41,25 @@ function Warning({ code, children }: { code: string; children: ReactNode }) {
   );
 }
 
+/** PBS mode: a copy on an external disk is restored by hand, in Proxmox (docs/RESTORE.md). */
+export function ByHand({ copy, t }: { copy: RestoreCopy; t: TranslationDictionary }) {
+  const text = t.restorePbs;
+  const datastore = copy.datastore ?? "";
+  const command = (action: string) => <code className="block break-all font-mono text-xs text-fg">{`proxmox-backup-manager datastore ${action} ${datastore}`}</code>;
+  return (
+    <details className="text-xs text-muted" data-by-hand>
+      <summary className="w-fit cursor-pointer hover:text-fg">{text.byHand}</summary>
+      <ol className="m-0 mt-1.5 flex list-decimal flex-col gap-1.5 pl-5">
+        <li>{fill(text.steps.plug, { disk: copy.disk_name ?? "" })}</li>
+        <li>{text.steps.mount} {command("mount")}</li>
+        <li>{fill(text.steps.storage, { datastore })}</li>
+        <li className="[overflow-wrap:anywhere]">{fill(text.steps.restore, { copy: copy.copy })}</li>
+        <li>{text.steps.after} {command("unmount")}</li>
+      </ol>
+    </details>
+  );
+}
+
 /**
  * Restore a machine (Phase 8.5): which backup, a new machine or the existing
  * one, which storage, what will happen. The server examines each choice; the
@@ -61,6 +81,8 @@ export function RestoreDialog({
   t: TranslationDictionary;
 }) {
   const text = t.restore;
+  const direct = useBackupMode() === "direct";
+  const reasons: Record<string, string> = direct ? text.reasons : { ...text.reasons, ...t.restorePbs.reasons };
   const toastError = useErrorToast(t);
   const content = useRef<HTMLDivElement | null>(null);
   const [copies, setCopies] = useState<RestoreCopy[] | null>(null);
@@ -102,7 +124,7 @@ export function RestoreDialog({
       (error) => {
         if (cancelled) return;
         setCopies([]);
-        toastError(error);
+        toastError(error, reasons);
       },
     );
     return () => {
@@ -138,7 +160,7 @@ export function RestoreDialog({
             if (cancelled) return;
             setPreview(null);
             setChecking(false);
-            toastError(error, { ...t.readiness, ...text.reasons });
+            toastError(error, { ...t.readiness, ...reasons });
           },
         ),
       250,
@@ -159,7 +181,6 @@ export function RestoreDialog({
   const badNumber = !replace && vmid !== "" && !/^[1-9]\d{2,8}$/.test(vmid);
   const ready = !checking && !busy && !badNumber && canStart(preview, name, lose);
   const mounting = operation?.status === "running" || busy;
-  const reasons = text.reasons as Record<string, string>;
   const left = text.left as Record<string, string>;
   const issues: RestoreIssue[] = preview ? (badNumber ? [{ code: "vmid_invalid", message: "" }] : preview.reasons) : [];
 
@@ -207,7 +228,7 @@ export function RestoreDialog({
       openRunModal(run.run_id);
       await onStarted();
     } catch (error) {
-      toastError(error, { ...t.readiness, ...text.reasons }, { diskId: selected.disk_id });
+      toastError(error, { ...t.readiness, ...reasons }, { diskId: selected.disk_id ?? undefined });
       setRound((current) => current + 1); // what changed meanwhile is shown
     } finally {
       setBusy(false);
@@ -266,6 +287,17 @@ export function RestoreDialog({
                 {own.map((copy) => {
                   const id = copyKey(copy);
                   const usable = isSelectable(copy);
+                  if (!copy.restorable)
+                    return (
+                      <div key={id} className={cn(option, "flex-col gap-1 border-border text-faint")} data-copy={copy.copy} data-not-restorable>
+                        <span className="flex flex-wrap items-center gap-x-2">
+                          <span className="font-medium">{when(copy.at)}</span>
+                          <DiskTag id={copy.disk_id} fallback={copy.disk_name} t={t} />
+                          {isDamagedCopy(copy) ? <span className="text-xs text-danger-text">{text.damaged}</span> : null}
+                        </span>
+                        {isDamagedCopy(copy) ? null : <ByHand copy={copy} t={t} />}
+                      </div>
+                    );
                   return (
                     <label key={id} className={cn(option, usable ? "cursor-pointer hover:bg-hover" : "text-faint", id === key ? "border-accent bg-accent/10" : "border-border")} data-copy={copy.copy}>
                       <input type="radio" name="restore-copy" className="m-0 mt-0.5" checked={id === key} disabled={!usable} onChange={() => setChosen(id)} />
@@ -273,12 +305,12 @@ export function RestoreDialog({
                         <span className="flex flex-wrap items-center gap-x-2">
                           <span className={cn("font-medium", usable && "text-fg")}>{when(copy.at)}</span>
                           <span className="text-muted">{formatBytes(copy.size_bytes, language)}</span>
-                          <DiskTag id={copy.disk_id} fallback={copy.disk_name} t={t} />
+                          {copy.disk_id === null ? <span className="text-muted">{fill(t.restorePbs.inDatastore, { datastore: copy.datastore ?? "" })}</span> : <DiskTag id={copy.disk_id} fallback={copy.disk_name} t={t} />}
                         </span>
                         <span className={cn("text-xs", isDamagedCopy(copy) ? "text-danger-text" : copy.verified === "ok" ? "text-success-text" : "text-muted")}>
                           {[isDamagedCopy(copy) ? text.damaged : copy.verified === "ok" ? text.verified : text.neverVerified, copy.foreign ? text.foreign : null].filter(Boolean).join(" · ")}
                         </span>
-                        {copy.connected ? null : <span className="text-xs text-warning-text" data-plug-in>{fill(text.plugIn, { disk: copy.disk_name })}</span>}
+                        {copy.connected ? null : <span className="text-xs text-warning-text" data-plug-in>{fill(text.plugIn, { disk: copy.disk_name ?? "" })}</span>}
                       </span>
                     </label>
                   );
@@ -327,7 +359,7 @@ export function RestoreDialog({
                     <input type="radio" name="restore-where" className="m-0 mt-0.5" checked={replace} onChange={() => setReplace(true)} data-to-replace />
                     <span className="flex min-w-0 flex-1 flex-col gap-0.5">
                       <span className="font-medium text-fg">{fill(text.toReplace, { name: preview.original?.name ?? label, vmid: preview.original?.vmid ?? former })}</span>
-                      <span className="text-xs text-muted">{text.toReplaceHelp}</span>
+                      <span className="text-xs text-muted">{direct ? text.toReplaceHelp : t.restorePbs.toReplaceHelp}</span>
                     </span>
                   </label>
                 ) : null}
@@ -363,6 +395,21 @@ export function RestoreDialog({
                         <span key={`${item.volume}${item.path}`} className="text-xs">{fill(left[item.reason] ?? left.added, { volume: item.volume, path: item.path })}</span>
                       ))
                     : null}
+                  {storageValues(issue).length ? (
+                    <dl className="m-0 grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-0.5 text-xs" data-storage-values>
+                      {storageValues(issue).map(({ key: name, value }) => (
+                        <Fragment key={name}>
+                          <dt>{t.restorePbs.storageFields[name]}</dt>
+                          <dd className={cn("m-0 break-all", value !== null && "font-mono")}>{value ?? t.restorePbs.storageNoNamespace}</dd>
+                        </Fragment>
+                      ))}
+                    </dl>
+                  ) : null}
+                  {issue.code === "pbs_storage_missing" || issue.code === "pbs_storage_off" ? (
+                    <button type="button" className="w-fit border-0 bg-transparent p-0 text-[13px] font-medium text-accent-text hover:underline" onClick={() => setRound((current) => current + 1)} data-check-again>
+                      {t.restorePbs.again}
+                    </button>
+                  ) : null}
                   {issue.command ? <Commands commands={[issue.command]} t={t} /> : null}
                 </li>
               ))}
@@ -376,7 +423,7 @@ export function RestoreDialog({
                 {fill(replace ? text.summaryReplace : text.summaryNew, { name: replace ? preview.current_name ?? "" : label, vmid: preview.vmid ?? "", date: when(preview.at) })}
                 {preview.unique ? ` ${text.newMac}` : ""}
               </span>
-              {preview.foreign ? <span className="text-muted">{text.foreignText}</span> : !preview.verified && !replace ? <span className="text-muted">{text.readFirst}</span> : null}
+              {preview.foreign ? <span className="text-muted">{text.foreignText}</span> : direct && !preview.verified && !replace ? <span className="text-muted">{text.readFirst}</span> : null}
               {preview.warnings.map((item) => (
                 <Warning key={item.code} code={item.code}>{(text.warnings as Record<string, string>)[item.code] ?? item.message}</Warning>
               ))}
@@ -400,10 +447,12 @@ export function RestoreDialog({
                   <span className="[overflow-wrap:anywhere]">{fill(text.snapshots, { names: preview.snapshots.join(", ") })}</span>
                 </label>
               ) : null}
-              <label className="flex items-center gap-2.5 text-fg">
-                <input type="checkbox" className="m-0" checked={eject} onChange={(event) => setEject(event.target.checked)} />
-                {text.eject}
-              </label>
+              {direct ? (
+                <label className="flex items-center gap-2.5 text-fg">
+                  <input type="checkbox" className="m-0" checked={eject} onChange={(event) => setEject(event.target.checked)} />
+                  {text.eject}
+                </label>
+              ) : null}
             </section>
           ) : null}
         </div>

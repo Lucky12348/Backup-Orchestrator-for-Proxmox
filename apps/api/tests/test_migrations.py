@@ -69,6 +69,23 @@ def check_restores_both_ways(engine):
     run_migrations(engine)
     assert "guest_restores" in tables()
 
+    # 0021: a restore from PBS has no disk; the older version cannot hold it.
+    with Session(engine) as db:
+        db.add(ExternalBackupRun(
+            id=4, disk_id=None, status=BackupRunStatus.SUCCESS, mode=ExternalBackupMode.DEDICATED, started_at=datetime(2026, 12, 25), created_at=datetime(2026, 12, 25),
+            datastore_name="main", target_path="pve1", restore=True,
+        ))  # fmt: skip
+        db.flush()
+        db.add(GuestRestore(run_id=4, disk_id=None, file_name="f", guest="vm/100", vmid="104"))
+        db.add(GuestRestore(run_id=1, disk_id=1, file_name="g", guest="vm/100", vmid="105"))
+        db.commit()
+    downgrade(engine, "0020_guest_restores")
+    with engine.connect() as connection:
+        assert connection.execute(text("SELECT id FROM external_backup_runs ORDER BY id")).scalars().all() == [1, 3]
+        assert connection.execute(text("SELECT file_name FROM guest_restores")).scalars().all() == ["g"]
+    assert all(not column["nullable"] for name in ("external_backup_runs", "guest_restores") for column in inspect(engine).get_columns(name) if column["name"] == "disk_id")
+    run_migrations(engine)
+
 
 def test_the_restores_migration_goes_both_ways(tmp_path):
     engine = create_engine(f"sqlite:///{tmp_path / 'both.sqlite'}")

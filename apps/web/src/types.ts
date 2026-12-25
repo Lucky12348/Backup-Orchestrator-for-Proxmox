@@ -418,13 +418,19 @@ export interface RestoreCopy {
   guest: string;
   name: string | null;
   at: string | null;
+  /** Null for a copy on an external disk, in PBS mode. */
   size_bytes: number | null;
   /** Made in Proxmox, not by PBO. */
   foreign: boolean;
   verified: "ok" | "damaged" | "read_error" | null;
   verified_at: string | null;
-  disk_id: number;
-  disk_name: string;
+  /** False in PBS mode for a copy on an external disk: shown, restored by hand. */
+  restorable: boolean;
+  /** PBS mode: the datastore that holds it. */
+  datastore?: string | null;
+  /** Null: in the main PBS datastore, no disk. */
+  disk_id: number | null;
+  disk_name: string | null;
   connected: boolean;
   mounted: boolean;
   /** The machine is still in Proxmox. */
@@ -441,6 +447,11 @@ export interface RestoreIssue {
   free_bytes?: number;
   privileges?: string;
   devices?: string;
+  /** pbs_storage_missing: what to type in Proxmox. */
+  server?: string;
+  port?: number;
+  datastore?: string;
+  fingerprint?: string;
 }
 
 /** What a restore would do (POST /restores/preview, restore_plan.examine). */
@@ -496,8 +507,9 @@ export interface Restoration {
 
 export interface ExternalBackupRun {
   id: number;
-  disk_id: number;
-  disk_name: string;
+  /** Null: a restore from the PBS datastore. */
+  disk_id: number | null;
+  disk_name: string | null;
   status: BackupRunStatus;
   started_at: string;
   finished_at: string | null;

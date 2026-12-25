@@ -10,17 +10,18 @@ import { Commands } from "./RestoreDialog";
 const button = "flex w-fit items-center gap-2 rounded-lg border border-solid border-border bg-subtle px-3 py-2 text-[13px] font-medium text-fg no-underline hover:brightness-110";
 
 /** Run window of a restore: which machine, how far, and what is left after a failure. */
-export function RestoreReport({ item, diskId, running, onAgain, language, t }: { item: Restoration; diskId: number; running: boolean; onAgain: () => void; language: Language; t: TranslationDictionary }) {
+export function RestoreReport({ item, diskId, running, onAgain, language, t }: { item: Restoration; diskId: number | null; running: boolean; onAgain: () => void; language: Language; t: TranslationDictionary }) {
   const text = t.restore;
   const commands = useCommands();
   const vmid = item.target.split("/")[1];
   // The number is free again only when nothing is left under it.
   const again = () => {
     onAgain();
-    commands.restore({ guest: item.guest, diskId, copy: item.copy_name, replace: item.replace, vmid: item.outcome === "removed" ? vmid : undefined });
+    commands.restore({ guest: item.guest, diskId: diskId ?? undefined, copy: item.copy_name, replace: item.replace, vmid: item.outcome === "removed" ? vmid : undefined });
   };
-  const outcome = item.clean_pending ? text.outcome.pending : item.outcome ? (text.outcome as Record<string, string>)[item.outcome] : null;
-  const reason = item.code ? (text.reasons as Record<string, string>)[item.code] : undefined;
+  const outcome = item.clean_pending ? (item.outcome ? text.outcome.cleaning : text.outcome.pending) : item.outcome ? (text.outcome as Record<string, string>)[item.outcome] : null;
+  const reasons: Record<string, string> = diskId === null ? { ...text.reasons, ...t.restorePbs.reasons } : text.reasons;
+  const reason = item.code ? reasons[item.code] : undefined;
   return (
     <div className="flex min-w-0 flex-[1_1_320px] flex-col gap-3 p-4 text-[13px] leading-[1.45]" data-restoration={item.status}>
       <span className="text-sm font-medium text-fg [overflow-wrap:anywhere]">{fill(item.replace ? text.run.replaced : text.run.newMachine, { name: item.name ?? item.guest, vmid })}</span>

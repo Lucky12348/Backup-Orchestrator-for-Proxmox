@@ -204,6 +204,10 @@ export const translations = {
       run_created_restore: "Restore created, starting shortly.",
       run_starting_restore: "Starting the restore.",
       restore_already_verified: "Backup already read back and good: it is not read again.",
+      restore_verified_by_pbs: "Backup already verified by PBS: it is not verified again.",
+      restore_verifying: "PBS verifies the backup of {guest} before anything is replaced: {file}",
+      restore_pbs_damaged: "PBS found the backup of {guest} damaged: nothing was restored.",
+      restore_pbs_unverified: "PBS could not verify the backup of {guest}: nothing was restored.",
       restore_to_new: "Restoring {guest} to the number {vmid}: {file}",
       restore_to_replace: "Restoring {guest} over the existing machine, whose current content is replaced: {file}",
       restore_leaves_out_no_backup: "{volume} of {guest} is not in the backup, its “Backup” option was off ({path}).",
@@ -227,6 +231,7 @@ export const translations = {
       restore_locked: "{guest} was not changed, but Proxmox left it locked. On the Proxmox host, run: {command}",
       restore_machine_lost: "{guest} is no longer usable: its former content was already removed. Restore it again from the same backup.",
       restore_finish_command: "To tidy up {guest}, on the Proxmox host, run: {command}",
+      restore_try_again: "PBO tries again by itself to remove what is left of {guest}.",
       restore_outcome_unknown: "PBO cannot say yet what is left of {guest}: it looks again as soon as Proxmox answers.",
       disk_pulled_during_restore: "Interrupted: the disk was pulled out during the restore. The backup on the disk is not modified.",
       disk_pulled_after_restore: "The disk was pulled out before it was ejected. The restored machine is complete.",
@@ -1792,6 +1797,7 @@ export const translations = {
         intact: "The machine to replace was not changed.",
         locked: "The machine to replace was not changed, but Proxmox left it locked.",
         lost: "The machine to replace is no longer usable: its former content was already removed. The backup is intact: restore it again.",
+        cleaning: "Something is still left of the unfinished machine. PBO tries again by itself to remove it.",
         pending: "PBO cannot say yet what is left of the unfinished machine: it looks again as soon as Proxmox answers.",
       },
       failure: {
@@ -1803,6 +1809,40 @@ export const translations = {
         restore_proxmox_unreachable: "Proxmox no longer answered",
         restore_host_restarted: "the Proxmox host restarted",
         restore_machine_lost: "the machine to replace is no longer usable, restore it again",
+      },
+    },
+    // PBS mode (Phase 8.5.1): the backups come from the main PBS datastore. These
+    // texts replace or complete those of `restore`; the direct mode never shows them.
+    restorePbs: {
+      place: "PBS",
+      inDatastore: "PBS · {datastore}",
+      toReplaceHelp: "Its current content is destroyed. PBS verifies the backup first, if it is not done yet.",
+      verifying: "PBS verifies the backup before the restore…",
+      cancel:
+        "PBO stops the restore. The unfinished machine is removed when PBO is certain it made it. The backup stays in PBS. If a machine was being replaced, it may no longer be usable.",
+      cancelHint: "The task in progress is being stopped.",
+      byHand: "On an external disk: not from PBO, but by hand",
+      steps: {
+        plug: "Plug in the disk {disk}. In Proxmox, add it to the PBS VM: Hardware › Add › USB device.",
+        mount: "On the PBS server, run:",
+        storage: "In Proxmox: Datacenter › Storage › Add › Proxmox Backup Server, datastore {datastore}, no namespace.",
+        restore: "Open this new storage, choose the backup {copy}, then Restore, with a free number.",
+        after: "At the end, remove this storage from Proxmox and the USB device from the PBS VM. Before you unplug the disk, on the PBS server, run:",
+      },
+      again: "Check again",
+      storageFields: { server: "Server", port: "Port", datastore: "Datastore", namespace: "Namespace", fingerprint: "Fingerprint" },
+      storageNoNamespace: "leave empty",
+      reasons: {
+        copy_missing: "This backup is no longer in the PBS datastore.",
+        pbs_unreachable: "PBS does not answer, or refused to list its backups. Try again.",
+        pbs_storage_missing:
+          "Proxmox has no storage for the PBS datastore: it cannot read the backups. Add it in Proxmox (Datacenter › Storage › Add › Proxmox Backup Server) with the values below, and a PBS account that can read these backups. PBO does not need its password.",
+        pbs_storage_off: "The Proxmox storage of the PBS datastore is disabled or does not answer.",
+        copy_encrypted: "This backup is encrypted, and Proxmox does not have its key. Add the key to the storage in Proxmox.",
+        copy_not_visible: "Proxmox does not see this backup in its PBS storage. Check that the account of this storage can read all the backups.",
+      },
+      failure: {
+        restore_copy_unverified: "PBS could not verify the backup, nothing was restored",
       },
     },
     direct: {
@@ -2379,6 +2419,10 @@ export const translations = {
       run_created_restore: "Restauration créée, démarrage imminent.",
       run_starting_restore: "Démarrage de la restauration.",
       restore_already_verified: "Sauvegarde déjà relue et bonne : elle n’est pas relue.",
+      restore_verified_by_pbs: "Sauvegarde déjà vérifiée par PBS : elle n’est pas vérifiée à nouveau.",
+      restore_verifying: "PBS vérifie la sauvegarde de {guest} avant tout remplacement : {file}",
+      restore_pbs_damaged: "PBS a trouvé la sauvegarde de {guest} abîmée : rien n’a été restauré.",
+      restore_pbs_unverified: "PBS n’a pas pu vérifier la sauvegarde de {guest} : rien n’a été restauré.",
       restore_to_new: "Restauration de {guest} sous le numéro {vmid} : {file}",
       restore_to_replace: "Restauration de {guest} à la place de la machine existante, dont le contenu actuel est remplacé : {file}",
       restore_leaves_out_no_backup: "{volume} de {guest} n’est pas dans la sauvegarde, son option « Sauvegarde » était désactivée ({path}).",
@@ -2402,6 +2446,7 @@ export const translations = {
       restore_locked: "{guest} n’a pas été modifié, mais Proxmox l’a laissé verrouillé. Sur l’hôte Proxmox, lancez : {command}",
       restore_machine_lost: "{guest} n’est plus utilisable : son ancien contenu était déjà supprimé. Restaurez-le à nouveau depuis la même sauvegarde.",
       restore_finish_command: "Pour nettoyer {guest}, sur l’hôte Proxmox, lancez : {command}",
+      restore_try_again: "PBO essaie à nouveau, tout seul, de retirer ce qu’il reste de {guest}.",
       restore_outcome_unknown: "PBO ne sait pas encore ce qu’il reste de {guest} : il regarde à nouveau dès que Proxmox répond.",
       disk_pulled_during_restore: "Interrompu : le disque a été arraché pendant la restauration. La sauvegarde sur le disque n’est pas modifiée.",
       disk_pulled_after_restore: "Le disque a été arraché avant son éjection. La machine restaurée est complète.",
@@ -3964,6 +4009,7 @@ export const translations = {
         intact: "La machine à remplacer n’a pas été modifiée.",
         locked: "La machine à remplacer n’a pas été modifiée, mais Proxmox l’a laissée verrouillée.",
         lost: "La machine à remplacer n’est plus utilisable : son ancien contenu était déjà supprimé. La sauvegarde est intacte : restaurez-la à nouveau.",
+        cleaning: "Il reste encore quelque chose de la machine incomplète. PBO essaie à nouveau, tout seul, de le retirer.",
         pending: "PBO ne sait pas encore ce qu’il reste de la machine incomplète : il regarde à nouveau dès que Proxmox répond.",
       },
       failure: {
@@ -3975,6 +4021,38 @@ export const translations = {
         restore_proxmox_unreachable: "Proxmox ne répondait plus",
         restore_host_restarted: "l’hôte Proxmox a redémarré",
         restore_machine_lost: "la machine à remplacer n’est plus utilisable, restaurez-la à nouveau",
+      },
+    },
+    restorePbs: {
+      place: "PBS",
+      inDatastore: "PBS · {datastore}",
+      toReplaceHelp: "Son contenu actuel est détruit. PBS vérifie d’abord la sauvegarde, si ce n’est pas déjà fait.",
+      verifying: "PBS vérifie la sauvegarde avant la restauration…",
+      cancel:
+        "PBO arrête la restauration. La machine incomplète est retirée quand PBO est certain de l’avoir créée. La sauvegarde reste dans PBS. Si une machine était en train d’être remplacée, elle peut ne plus être utilisable.",
+      cancelHint: "La tâche en cours s’arrête.",
+      byHand: "Sur un disque externe : pas depuis PBO, mais à la main",
+      steps: {
+        plug: "Branchez le disque {disk}. Dans Proxmox, ajoutez-le à la VM PBS : Matériel › Ajouter › Périphérique USB.",
+        mount: "Sur le serveur PBS, lancez :",
+        storage: "Dans Proxmox : Centre de données › Stockage › Ajouter › Proxmox Backup Server, datastore {datastore}, sans espace de noms.",
+        restore: "Ouvrez ce nouveau stockage, choisissez la sauvegarde {copy}, puis Restaurer, avec un numéro libre.",
+        after: "À la fin, retirez ce stockage de Proxmox et le périphérique USB de la VM PBS. Avant de débrancher le disque, sur le serveur PBS, lancez :",
+      },
+      again: "Contrôler à nouveau",
+      storageFields: { server: "Serveur", port: "Port", datastore: "Datastore", namespace: "Espace de noms", fingerprint: "Empreinte" },
+      storageNoNamespace: "laisser vide",
+      reasons: {
+        copy_missing: "Cette sauvegarde n’est plus dans le datastore PBS.",
+        pbs_unreachable: "PBS ne répond pas, ou a refusé de lister ses sauvegardes. Réessayez.",
+        pbs_storage_missing:
+          "Proxmox n’a pas de stockage pour le datastore PBS : il ne peut pas lire les sauvegardes. Ajoutez-le dans Proxmox (Centre de données › Stockage › Ajouter › Proxmox Backup Server) avec les valeurs ci-dessous, et un compte PBS qui peut lire ces sauvegardes. PBO n’a pas besoin de son mot de passe.",
+        pbs_storage_off: "Le stockage Proxmox du datastore PBS est désactivé ou ne répond pas.",
+        copy_encrypted: "Cette sauvegarde est chiffrée, et Proxmox n’a pas sa clé. Ajoutez la clé au stockage dans Proxmox.",
+        copy_not_visible: "Proxmox ne voit pas cette sauvegarde dans son stockage PBS. Vérifiez que le compte de ce stockage peut lire toutes les sauvegardes.",
+      },
+      failure: {
+        restore_copy_unverified: "PBS n’a pas pu vérifier la sauvegarde, rien n’a été restauré",
       },
     },
     direct: {

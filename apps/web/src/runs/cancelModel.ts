@@ -2,7 +2,7 @@
 
 export interface CancellableRun {
   id: number;
-  disk_id: number;
+  disk_id: number | null;
   status: string;
   verify_only?: boolean | null;
   repair?: boolean | null;

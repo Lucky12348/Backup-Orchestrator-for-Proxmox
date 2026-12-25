@@ -12,7 +12,8 @@ from test_direct_mode import host, web  # noqa: F401 - fixtures
 from test_direct_planning import planned, tick  # noqa: F401 - fixtures
 
 from app.models import DirectCopy, ExternalBackupRun, ExternalDisk, GuestRestore, NotificationDelivery, ScheduledBackupRun
-from app.services import direct_backup, direct_disks, direct_restore, run_control
+from app.services import direct_backup, direct_contents, direct_disks, guest_restores, run_control
+from app.services.direct_restore import DiskSource
 from app.services.external_backups import execute_external_backup_run
 from app.services.setup_wizard import PVE_PRIVILEGES
 
@@ -137,19 +138,16 @@ def test_warnings_before_a_restore(web, host, pve):  # noqa: F811
     pve.running.add("qemu/102")
     pve.stores["local-lvm"]["avail"] = GIB
     host.files[_file(host, 102)] = GIB // 2
-    with patch("app.services.restore_plan._on_disk", _smaller):
+    with patch("app.services.direct_restore._on_disk", _smaller):
         seen = _preview(web, host, 102)
     assert seen["original"]["running"] and seen["onboot"]
     assert {item["code"] for item in seen["warnings"]} == {"original_running", "starts_at_boot", "space_may_be_short"} and not seen["reasons"]
 
 
 def _smaller(db, disk):
-    from app.services.restore_plan import own_copy
-
     return [
         {"copy": copy.file_name, "guest": copy.guest, "name": None, "at": None, "size_bytes": 1, "foreign": False, "verified": "ok", "verified_at": None}
-        for copy in db.query(DirectCopy)
-        if own_copy(db, disk, copy.file_name)
+        for copy in direct_contents.own_copies(db, disk)
     ]
 
 
@@ -183,7 +181,7 @@ def test_a_missing_right_comes_with_its_command(web, host, pve):  # noqa: F811
     assert reason["privileges"] == "SDN.Use, VM.Allocate"
     assert reason["command"] == f'pveum role modify PBO --privs "{",".join(PVE_PRIVILEGES)}"' and "token" not in reason["command"]
     # Naming the volumes of a container needs one more; a plain one does not.
-    pve.privileges = {"VM.Allocate", "SDN.Use", "Datastore.AllocateSpace"}
+    pve.privileges = {"VM.Allocate", "SDN.Use", "Datastore.AllocateSpace", "Datastore.Allocate"}
     assert _preview(web, host, 101)["reasons"][0]["privileges"] == "VM.Config.Disk"
     assert _preview(web, host, 103)["reasons"] == []
     pve.saved["lxc/103"].pop("unprivileged")
@@ -392,44 +390,147 @@ def test_one_operation_at_a_time(web, host, pve, session_factory):  # noqa: F811
 
 
 # --- failures and what is left -------------------------------------------------------------------------------------
-def test_a_failed_restore_leaves_nothing(web, host, pve, session_factory):  # noqa: F811
+RELEASES = pytest.mark.parametrize("release", ["9.2.15", "9.2.16"])
+
+
+def _settle(session_factory, late=None):  # noqa: F811
+    with session_factory() as db:
+        if late is not None:
+            db.query(GuestRestore).one().finished_at = datetime.utcnow() - late
+            db.commit()
+        guest_restores.settle_leftovers(db)
+
+
+@RELEASES
+@pytest.mark.parametrize("vmid", [102, 103])
+@pytest.mark.parametrize("plan", ["early", "fail"])
+def test_a_failed_restore_leaves_nothing(web, host, pve, session_factory, release, vmid, plan):  # noqa: F811
     before, volumes = dict(pve.pve.guests), set(pve.volumes)
-    pve.plan = "fail"
-    run = _restore(web, host, 102)
-    assert (run["status"], run["current_step"]) == ("failed", "restore_failed") and "zstd" in run["message"]
-    assert run["restoration"]["outcome"] == "removed" and pve.pve.guests == before and pve.volumes == volumes
+    pve.plan, pve.release = plan, release
+    run = _restore(web, host, vmid)
+    assert (run["status"], run["current_step"]) == ("failed", "restore_failed") and (plan == "early" or "zstd" in run["message"])
+    left = run["restoration"]
+    assert (left["outcome"], left["commands"], left["clean_pending"]) == ("removed", [], False)
+    assert pve.pve.guests == before and pve.volumes == volumes
+    assert pve.deleted == (["qemu/104"] if release == "9.2.15" and vmid == 102 else [])
     codes = _codes(session_factory)
     assert codes[-2:] == ["restore_nothing_left", "restore_failed"]
     with session_factory() as db:
         assert db.query(NotificationDelivery).count() == 0  # no channel: never an error
 
 
-def test_what_proxmox_could_not_remove_is_shown(web, host, pve):  # noqa: F811
+@pytest.mark.parametrize("plan", ["stuck", "killed"])
+def test_the_volumes_go_one_by_one_then_the_empty_vm(web, host, pve, plan):  # noqa: F811
+    """Bench 20: the configuration without a lock, and a volume it does not name."""
+    before, volumes = dict(pve.pve.guests), set(pve.volumes)
+    pve.plan = plan
+    left = _restore(web, host, 102, vmid="800")["restoration"]
+    assert (left["outcome"], left["commands"]) == ("removed", [])
+    assert pve.freed == ["local-lvm:vm-800-disk-0"] and pve.deleted == ["qemu/800"]
+    assert pve.pve.guests == before and pve.volumes == volumes
+
+
+def test_older_disks_of_this_number_survive(web, host, pve):  # noqa: F811
+    """One on the target storage, one on a storage the photograph does not cover."""
+    orphans = {"local-lvm:vm-800-disk-0", "tank:vm-800-disk-0"}
+    pve.volumes |= orphans
     pve.plan = "killed"
     left = _restore(web, host, 102, vmid="800")["restoration"]
-    assert left["outcome"] == "left" and left["commands"] == ["qm unlock 800", "qm destroy 800 --destroy-unreferenced-disks 1"]
-    assert "qemu/800" in pve.pve.guests and not pve.deleted  # nothing is unlocked nor removed by PBO
+    assert left["outcome"] == "removed" and pve.freed == ["local-lvm:vm-800-disk-1"]
+    assert orphans <= pve.volumes and "qemu/800" not in pve.pve.guests
 
 
-def test_a_volume_that_was_there_before_is_never_named(web, host, pve):  # noqa: F811
+@pytest.mark.parametrize(("vmid", "release", "program"), [(102, "9.2.16", "qm"), (103, "9.2.15", "pct"), (103, "9.2.16", "pct")])
+def test_a_lock_is_left_to_the_operator(web, host, pve, vmid, release, program):  # noqa: F811
     pve.volumes.add("local-lvm:vm-800-disk-0")
-    pve.plan = "killed"
-    assert _restore(web, host, 102, vmid="800")["restoration"]["commands"] == ["qm unlock 800", "qm destroy 800"]
-    del pve.pve.guests["qemu/800"]
-    with patch.object(direct_restore, "_only_ours", return_value=True):
-        left = _restore(web, host, 102, vmid="800")["restoration"]
-    assert left["outcome"] == "left" and "local-lvm:vm-800-disk-0" not in str(left["commands"])
+    pve.plan, pve.release = "killed", release
+    left = _restore(web, host, vmid, vmid="800")["restoration"]
+    made = ["local-lvm:vm-800-disk-1", *(["local-lvm:vm-800-disk-2"] if vmid == 103 else [])]
+    assert left["outcome"] == "left" and not left["clean_pending"]
+    assert left["commands"] == [f"{program} unlock 800", *(f"pvesm free {name}" for name in made), f"{program} destroy 800"]
+    assert not pve.deleted and not pve.freed  # nothing is unlocked nor removed by PBO
 
 
-def test_a_machine_that_may_not_be_ours_is_left_alone(web, host, pve):  # noqa: F811
-    pve.plan = "killed"
-
-    def someone():
-        pve.pve.tasks["UPID:pve1:0000AAAA:0000ABCD:7FFFFFFF:qmcreate:800:root@pam:"] = {"vmid": "800", "kind": "qmcreate", "status": "stopped", "exitstatus": "OK", "log": []}
-
-    pve.at = {1: someone}
+def test_a_busy_volume_is_tried_again(web, host, pve, session_factory):  # noqa: F811
+    pve.plan, pve.busy = "stuck", 2
     left = _restore(web, host, 102, vmid="800")["restoration"]
-    assert (left["outcome"], left["commands"]) == ("unsure", [])
+    assert (left["outcome"], left["clean_pending"]) == ("left", True)
+    assert left["commands"] == ["pvesm free local-lvm:vm-800-disk-0", "qm destroy 800"]
+    assert "restore_try_again" in _codes(session_factory) and not pve.deleted
+    _settle(session_factory)
+    assert _get(web, 2)["restoration"]["clean_pending"]
+    _settle(session_factory)
+    left = _get(web, 2)["restoration"]
+    assert (left["outcome"], left["commands"], left["clean_pending"]) == ("removed", [], False) and pve.deleted == ["qemu/800"]
+
+
+def test_pbo_does_not_try_for_ever(web, host, pve, session_factory):  # noqa: F811
+    pve.plan, pve.busy = "stuck", 99
+    _restore(web, host, 102, vmid="800")
+    _settle(session_factory, late=timedelta(hours=2))
+    left = _get(web, 2)["restoration"]
+    assert (left["outcome"], left["clean_pending"]) == ("left", False) and left["commands"]
+
+
+@pytest.mark.parametrize("over", [False, True])
+def test_pbo_restarts_in_the_middle_of_the_cleanup(web, host, pve, session_factory, over):  # noqa: F811
+    before = dict(pve.pve.guests)
+    pve.plan = "stuck"
+
+    class Stopped(BaseException):
+        pass
+
+    def stop(name):
+        raise Stopped
+
+    pve._destroy, destroy = stop, pve._destroy  # the volume is gone, not the configuration
+    with pytest.raises(Stopped):
+        _start(web, host, 102, vmid="800")
+    pve._destroy = destroy
+    assert pve.freed and "qemu/800" in pve.pve.guests
+    if over:  # by the watch, once the run is over
+        with session_factory() as db:
+            db.get(ExternalBackupRun, 2).status = "FAILED"
+            db.commit()
+        _settle(session_factory, late=timedelta(hours=5))
+    else:
+        assert direct_backup.resume_runs(session_factory) == [2]
+        assert _get(web, 2)["current_step"] == "restore_failed"
+    left = _get(web, 2)["restoration"]
+    assert (left["outcome"], left["clean_pending"]) == ("removed", False) and pve.pve.guests == before and len(pve.asked) == 1
+
+
+def _someone_made_it(pve):
+    pve.pve.tasks["UPID:pve1:0000AAAA:0000ABCD:7FFFFFFF:qmcreate:800:root@pam:"] = {"vmid": "800", "kind": "qmcreate", "status": "stopped", "exitstatus": "OK", "log": []}
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        _someone_made_it,
+        lambda pve: pve.running.add("qemu/800"),
+        lambda pve: pve.snapshots.update({"qemu/800": {"mine": {}}}),
+        lambda pve: pve.pve.guests["qemu/800"].update(name="mine"),
+        lambda pve: pve.pve.guests["qemu/800"].update(memory="2048"),
+        lambda pve: pve.pve.guests["qemu/800"].update(scsi1="tank:vm-800-disk-7,size=1G"),
+        lambda pve: pve.pve.guests["qemu/800"].update(lock="backup"),
+    ],
+)
+def test_a_machine_that_may_not_be_ours_is_left_alone(web, host, pve, change):  # noqa: F811
+    pve.plan = "stuck"
+    fail = pve._fail
+    pve._fail = lambda task, why: (fail(task, why), change(pve))
+    left = _restore(web, host, 102, vmid="800")["restoration"]
+    assert (left["outcome"], left["commands"], left["clean_pending"]) == ("unsure", [], False)
+    assert not pve.deleted and not pve.freed and "qemu/800" in pve.pve.guests
+
+
+def test_it_changed_between_two_deletions(web, host, pve):  # noqa: F811
+    pve.plan = "stuck"
+    free = pve._free
+    pve._free = lambda name: (free(name), pve.pve.guests["qemu/800"].update(name="mine"))[0]
+    left = _restore(web, host, 102, vmid="800")["restoration"]
+    assert left["outcome"] == "unsure" and not pve.deleted
 
 
 @pytest.mark.parametrize(("vmid", "body"), [(102, REPLACE_VM), (103, REPLACE_CT)])
@@ -470,11 +571,41 @@ def test_proxmox_refuses_the_request(web, host, pve):  # noqa: F811
     assert run["current_step"] == "restore_failed" and "not online" in run["message"] and run["restoration"]["status"] == "failed"
 
 
+@pytest.mark.parametrize("when", ["before the start", "before the last look", "during the request"])
+def test_the_number_is_taken_since_the_preview(web, host, pve, when):  # noqa: F811
+    """Bench 23: whenever it happens, the other machine is not touched."""
+    other = {"name": "mine", "memory": "128", "scsi0": "tank:vm-800-disk-0,size=1G"}
+
+    def take(*args):
+        pve.pve.guests["qemu/800"] = dict(other)
+        pve.volumes.add("tank:vm-800-disk-0")
+
+    assert _preview(web, host, 102, vmid="800")["reasons"] == []
+    if when == "before the start":
+        take()
+        assert _refusal(web, host, 102, vmid="800") == "vmid_used"
+    elif when == "before the last look":
+        verify = DiskSource.verify
+        with patch.object(DiskSource, "verify", lambda self, ctx, row: (verify(self, ctx, row), take())):
+            run = _restore(web, host, 102, vmid="800")
+        assert (run["current_step"], run["restoration"]["code"]) == ("restore_refused", "vmid_used")
+    else:
+        photograph = guest_restores._photograph
+        pve.refuse = RuntimeError("HTTP 500: unable to restore VM 800 - VM 800 already exists on node 'pve1'")
+        with patch.object(guest_restores, "_photograph", lambda *args: (photograph(*args), take())[0]):
+            run = _restore(web, host, 102, vmid="800")
+        assert run["current_step"] == "restore_failed" and "already exists" in run["message"]
+    assert pve.pve.guests["qemu/800"] == other and "tank:vm-800-disk-0" in pve.volumes
+    assert not pve.deleted and not pve.freed and len(pve.asked) == (when == "during the request")
+
+
 # --- cancelled, pulled out, restarted ---------------------------------------------------------------------------------
-def test_cancelled_during_the_restore(web, host, pve, session_factory):  # noqa: F811
-    before = dict(pve.pve.guests)
+@RELEASES
+@pytest.mark.parametrize("vmid", [102, 103])
+def test_cancelled_during_the_restore(web, host, pve, session_factory, release, vmid):  # noqa: F811
+    before, pve.release = dict(pve.pve.guests), release
     pve.at = {1: lambda: run_control.request(2)}
-    run = _restore(web, host, 102)
+    run = _restore(web, host, vmid)
     assert (run["status"], run["current_step"], run["restoration"]["status"], run["restoration"]["outcome"]) == ("failed", "cancelled", "cancelled", "removed")
     assert pve.pve.guests == before and host.mounted
     assert "restore_nothing_left" in _codes(session_factory)
@@ -560,7 +691,7 @@ def test_proxmox_silent_then_back(web, host, pve, session_factory):  # noqa: F81
     host.pve.down = False
     for _ in range(3):  # the watch: stops the task, then says what is left
         with session_factory() as db:
-            direct_restore.settle_leftovers(db)
+            guest_restores.settle_leftovers(db)
     left = _get(web, 2)["restoration"]
     assert (left["outcome"], left["clean_pending"]) == ("removed", False)
 
@@ -604,12 +735,10 @@ def test_the_routes_need_a_session(client, host):  # noqa: F811
     assert client.get("/api/v1/restores/copies").status_code == 401 and client.post("/api/v1/restores", json={}).status_code == 401
 
 
-def test_the_pbs_mode_says_no(client):
-    from test_disk_states import ADMIN
-
-    client.post("/api/v1/setup/admin", json=ADMIN)
-    answer = client.get("/api/v1/restores/copies")
-    assert (answer.status_code, answer.json()["detail"]["code"]) == (409, "backup_mode_not_available")
+def test_a_disk_is_needed(web, host, pve):  # noqa: F811
+    body = {"copy": _file(host, 102), "confirmation": True}
+    assert web.post("/api/v1/restores/preview", json=body).status_code == 404
+    assert web.post("/api/v1/restores", json=body).status_code == 404
 
 
 def test_no_name_of_a_machine_in_the_journal(web, host, pve):  # noqa: F811

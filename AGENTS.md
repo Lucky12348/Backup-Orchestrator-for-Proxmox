@@ -1058,36 +1058,52 @@ comes in 8.6.
   `RetentionCard` asks `POST /disks/{id}/retention/preview` before saving.
 - CI has no real `vma` (Proxmox repository): `tests/vma_standin.py` replaces it there.
 
-## Direct mode: restore a machine (Phase 8.5, read before touching it)
+## Restore a machine, both modes (Phases 8.5 and 8.5.1, read before touching it)
 
 Operator: `docs/RESTORE.md`. What Proxmox destroys, with file and function:
 `docs/DIRECT_MODE.md` "Restore".
 
+- **Common**: `restore_plan.py` and `guest_restores.py`. What a mode brings is a
+  `RestoreSource` (find, origin, open, verify, lost): `DiskSource`
+  (`direct_restore.py`), `PbsSource` (`pbs_restore.py`). A rule belongs to the common
+  part, once.
 - `services/restore_plan.py` **examines** (reads only): the same `examine()` serves
   the window (`POST /restores/preview`), the start (`final=True`) and the last look
-  before the request to Proxmox. Every refusal is a `_reason(code, …)`, with its text
+  before the request to Proxmox. Every refusal is a `reason(code, …)`, with its text
   in `t.restore.reasons`. `volumes_missing` has no force option: never add one.
-- `services/direct_restore.py` **does**: `GuestRestore` (`guest_restores`, Alembic
+- `services/guest_restores.py` **does**, for both modes: `GuestRestore` (`guest_restores`, Alembic
   `0020`), one per run (`run_kind` "restore"). Order to keep: examine, read the
   backup back, examine again, photograph the target number (`before`), commit
   `launching_at`, request, commit the UPID.
 - `force=1` only to replace; never `start`, never skiplock, never a root command.
 - After a failure `settle()` reads what is left: `outcome` removed | left | unsure |
-  intact | locked | lost, plus exact `commands`. PBO deletes one thing only: the
-  machine its own task had just finished when the operator cancelled. In doubt:
-  `unsure`, nothing removed. `clean_pending` = asked again by the watch.
+  intact | locked | lost, plus exact `commands`. `clean_pending` = tried again by the
+  watch (`settle_leftovers`, one hour).
+- **Leftovers of a new number**: released Proxmox versions leave an empty
+  configuration (table in `docs/DIRECT_MODE.md`). PBO removes them only when
+  `_is_ours` holds, read now: number free before (`before`), `_only_ours`, stopped, no
+  snapshot, configuration in `_RESERVATIONS` (exact). Volumes one by one by exact
+  name, then the configuration. A `create` lock: commands only. In doubt: `unsure`,
+  nothing touched. Never use nor show `--destroy-unreferenced-disks`. The simulated
+  Proxmox plays both behaviours (`restore_fake.py`): keep both.
 - `guest_restores.volumes` maps the volume names of a backup to those of the restored
   machine: without it, an older backup could never replace a machine twice.
-- Engine methods `restore_copies`, `restore_preview`, `restore`…: `PbsEngine` answers
-  409 `backup_mode_not_available` until 8.5.1. The UI hides the action with
-  `useBackupMode()`.
+- **PBS mode**: backups of the main datastore, read by Proxmox through an existing
+  storage of type `pbs` (`_is_same_datastore`). PBO never creates nor changes it, never
+  sees its password. No disk: `disk_id` is null on the run (Alembic `0021`, engine flag
+  `restores_from_disk`), no mount, no eject. PBS verifies only before a replacement.
+  Copies on external disks are listed with `restorable=false`, steps by hand.
+- Any code reading `run.disk_id` / `disk_name` must accept null.
 - New privileges: `PVE_PRIVILEGES`, the agent's `PBO_PRIVILEGES` and
   `docs/PERMISSIONS.md` together; `_check_privileges` finds a missing one first.
 - **Web**: `views/restore/` (`restoreModel.ts` pure, `RestoreDialog.tsx`,
   `RestoreReport.tsx` in the run window); open it with `useCommands().restore(target)`.
-  `CommandsProvider` is around the shell: the run window needs it.
-- Tests: `test_direct_restore.py` on `restore_fake.py` (what the sources of Proxmox do,
-  step by step), `tests/phase85.test.ts`.
+  `CommandsProvider` is around the shell: the run window needs it. Words of the PBS
+  mode: `t.restorePbs`, laid over `t.restore` by the components, never shown in direct
+  mode. Steps of a run without a disk: `PBS_RESTORE_STEPS`.
+- Tests: `test_direct_restore.py` and `test_pbs_restore.py` on `restore_fake.py` (what
+  the sources of Proxmox do, step by step), `tests/phase85.test.ts`,
+  `phase851.test.ts`.
 
 ## End-to-end bench of the direct mode (Phase 8.4.2, `scripts/e2e`, docs/E2E.md)
 
@@ -1102,7 +1118,7 @@ Operator: `docs/RESTORE.md`. What Proxmox destroys, with file and function:
   why; it is never a success. The names, addresses and serials of a real environment
   stay in the configuration files.
 - CI cannot run the bench. `apps/api/tests/test_e2e_contract.py` plays scenarios 3, 4,
-  5, 8, 12, 14 to 17 and 20 to 22 against the real API with the simulated host: a change of an API
+  5, 8, 12, 14 to 17 and 20 to 23 against the real API with the simulated host: a change of an API
   answer that breaks the bench fails there.
 
 ## Concurrent first load, agent re-pairing, wizard texts, 500 (Phase 8.3.2)

@@ -33,7 +33,7 @@ spec.loader.exec_module(e2e)
 
 FOREIGN = "vzdump-qemu-100-2026_01_02-03_04_05.vma.zst"  # a backup of the operator
 DESCRIPTOR = -77
-PLAYED = [3, 4, 5, 8, 12, 14, 15, 16, 17, 20, 21, 22]
+PLAYED = [3, 4, 5, 8, 12, 14, 15, 16, 17, 20, 21, 22, 23]
 
 
 class Files(dict):
@@ -301,7 +301,7 @@ def test_the_scenarios_pass_against_the_api(bench, host):  # noqa: F811
     retention = bench.disk()["effective_retention"]
     results = e2e.play(bench, PLAYED)
     assert [(item.number, item.status, item.observed) for item in results] == [(number, "PASS", "") for number in PLAYED]
-    assert set(bench.state["ids"]) == {990, 991, 992, 993, 994}
+    assert set(bench.state["ids"]) == {990, 991, 992, 993, 994, 995}
 
     bench.closing = True
     assert e2e.check_baseline(bench).status == "PASS"
