@@ -44,6 +44,15 @@ jobs:
       - name: Tests
         run: python -m pytest -q
 
+      # The bench itself needs a Proxmox host: only its guards, protocol, cleanup
+      # and report are tested here (docs/E2E.md).
+      - name: End-to-end bench, unit tests
+        if: matrix.component == 'agent'
+        working-directory: scripts/e2e
+        run: |
+          ruff check --isolated --select E4,E7,E9,F .
+          python -m unittest discover -s tests
+
   # Mode "direct" for real: loop device, GPT, LUKS2, ext4, mounts by systemd.
   # Needs root and systemd as PID 1, which the runner has.
   direct-disk:
@@ -181,6 +190,10 @@ jobs:
 
       - name: Agent installer tests (bash)
         run: bash scripts/ci/test-agent-install.sh
+
+      # root: the script checks that its files belong to root.
+      - name: End-to-end bench, host script tests (bash)
+        run: sudo bash scripts/ci/test-e2e-host.sh
 
   docker:
     name: docker image (api + web)

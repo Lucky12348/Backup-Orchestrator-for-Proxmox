@@ -390,6 +390,9 @@ mount `/dev/sdX1`.
 
 ## Checking on a real host
 
+On a test machine, [the end-to-end bench](E2E.md) plays these checks and more. By
+hand:
+
 With the disk in the state "Mounted", in a root shell of the **Proxmox host**
 (not the container):
 

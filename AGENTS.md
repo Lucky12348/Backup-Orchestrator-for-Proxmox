@@ -1053,6 +1053,22 @@ wizard in 8.6.
   `RetentionCard` asks `POST /disks/{id}/retention/preview` before saving.
 - CI has no real `vma` (Proxmox repository): `tests/vma_standin.py` replaces it there.
 
+## End-to-end bench of the direct mode (Phase 8.4.2, `scripts/e2e`, docs/E2E.md)
+
+- Two programs with a strict border: `pbo-e2e-host.sh` (outer host, installed by
+  hand) obeys only `@@USB plug|unplug <allowed name>`; `pbo_e2e.py` (root in the test
+  VM, standard library only) holds the scenarios. Never make the host script run,
+  source or download anything of the repository for itself.
+- The cleanup removes only what `state.json` holds (exact ids and names): write an
+  item down before creating it. Never print a line starting with `@@` except through
+  `Console.order`.
+- New scenario: `@scenario(number, "title")` on a method of `Scenarios`. A `SKIP` says
+  why; it is never a success. The names, addresses and serials of a real environment
+  stay in the configuration files.
+- CI cannot run the bench. `apps/api/tests/test_e2e_contract.py` plays scenarios 3, 4,
+  5, 8, 12 and 14 against the real API with the simulated host: a change of an API
+  answer that breaks the bench fails there.
+
 ## Concurrent first load, agent re-pairing, wizard texts, 500 (Phase 8.3.2)
 
 - **A GET may be sent several times at once** (`fetchAppData` alone sends three
@@ -1170,6 +1186,7 @@ wizard in 8.6.
   the installer. `scripts/community/` — community-scripts drafts (untested).
 - `apps/api/app/agent_install/install.sh` — one-line host agent installer,
   served by the app at `/agent/install.sh`.
+- `scripts/e2e` — end-to-end bench of the direct mode (test machine only).
 - `infra/docker` — Dockerfiles and `docker-compose.yml` for the legacy app VM.
 - `infra/scripts` — bootstrap helpers for local setup.
 - `docs` — production-oriented runbooks and architecture/operations docs.

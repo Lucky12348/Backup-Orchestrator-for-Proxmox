@@ -169,6 +169,7 @@ Fresh installs do not need it: the administrator is created on the first-run scr
 - [Planning](docs/PLANNING.md)
 - [Architecture Notes](docs/architecture.md)
 - [Direct mode, without PBS](docs/DIRECT_MODE.md) (experimental)
+- [End-to-end bench of the direct mode](docs/E2E.md) (for developers)
 
 ## Safety Notes
 

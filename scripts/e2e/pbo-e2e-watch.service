@@ -1,0 +1,8 @@
+[Unit]
+Description=PBO end-to-end bench: start a run when the branch has a new commit
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/pbo-e2e watch

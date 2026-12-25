@@ -1,0 +1,10 @@
+# Disabled by default: systemctl enable --now pbo-e2e-watch.timer
+[Unit]
+Description=PBO end-to-end bench: look for a new commit every 15 minutes
+
+[Timer]
+OnCalendar=*:0/15
+RandomizedDelaySec=60
+
+[Install]
+WantedBy=timers.target
