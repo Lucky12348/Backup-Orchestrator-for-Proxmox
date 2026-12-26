@@ -553,6 +553,30 @@ class PbsMode(Case):
         # Neither the PBO under test nor its disk was used: they are not touched.
         self.assertEqual(bench.api.calls, [])
 
+    def test_storages_of_others_are_compared_whatever_the_order_of_their_lists(self):
+        local = {"storage": "local", "type": "dir", "content": "iso,backup,vztmpl", "nodes": "a,b", "digest": "1"}
+        found = []
+
+        def others(**change):
+            answer = json.dumps([local | change])
+            bench = self.bench(command=lambda *args: subprocess.CompletedProcess(args, 0, answer))
+            with mock.patch.object(Path, "read_text", return_value="user:root@pam:1:0:::\n"):
+                found.append(e2e.Scenarios.others(bench)["storages"])
+            return found[-1]
+
+        same = others()
+        self.assertEqual(others(content="vztmpl,iso,backup", nodes="b,a", digest="2"), same)
+        self.assertNotEqual(others(content="iso,backup"), same)
+        self.assertNotEqual(others(disable=1), same)
+
+    def test_the_list_pbs_adds_to_a_container_is_not_a_difference(self):
+        (self.folder / "etc").mkdir()
+        before = e2e.tree(self.folder)
+        (self.folder / ".pxarexclude-cli").write_text("/tmp/?*\n")
+        self.assertEqual(e2e.tree(self.folder), before)
+        (self.folder / "etc" / ".pxarexclude-cli").write_text("elsewhere, it is a file like another\n")
+        self.assertNotEqual(e2e.tree(self.folder), before)
+
     def test_a_name_already_there_is_never_taken_nor_removed(self):
         for what in e2e.ACCESS:
             bench, removed = self.proxmox(**dict.fromkeys(e2e.ACCESS, True))

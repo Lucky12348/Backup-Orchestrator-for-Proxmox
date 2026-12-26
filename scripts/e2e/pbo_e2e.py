@@ -1578,6 +1578,8 @@ def tree(root: Path) -> dict[str, tuple[Any, ...]]:
                 continue  # vzdump leaves these out on purpose
             if relative == "etc/vzdump" or relative.startswith("etc/vzdump/"):
                 continue  # vzdump adds it to the archive: pct.conf, pct.fw
+            if relative == ".pxarexclude-cli":
+                continue  # the client of PBS adds it at the root: the list of what vzdump leaves out
             info = path.lstat()
             content: Any = None
             if stat.S_ISREG(info.st_mode):
@@ -2412,7 +2414,12 @@ class Scenarios(Bench):
         accounts and the storages of others. Only compared, never shown."""
         accounts = [line for line in Path("/etc/pve/user.cfg").read_text(encoding="utf-8").splitlines() if line and PVE_USER not in line and PVE_ROLE not in line]
         storages = json.loads(self.sh("pvesh", "get", "/storage", "--output-format", "json").stdout)
-        kept = [{key: value for key, value in item.items() if key != "digest"} for item in storages if item["storage"] != PBS_STORAGE]
+        # Proxmox gives these lists in another order at each call.
+        kept = [
+            {key: sorted(str(value).split(",")) if key in ("content", "nodes") else value for key, value in item.items() if key != "digest"}
+            for item in storages
+            if item["storage"] != PBS_STORAGE
+        ]
         facts = {"agent": Path("/etc/pbo-agent/agent.env").read_text(encoding="utf-8"), "accounts": sorted(accounts), "storages": sorted(kept, key=lambda item: item["storage"])}
         return {key: hashlib.sha256(json.dumps(value, sort_keys=True).encode()).hexdigest() for key, value in facts.items()}
 
