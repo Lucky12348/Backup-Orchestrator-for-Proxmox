@@ -173,8 +173,8 @@ Important: do not format the disk during restore. The goal is to mount the exist
 
 ### Example
 
-- datastore: `pbo-wd-wxd2da1l1e7c`
-- path: `/mnt/pbo/WD-WXD2DA1L1E7C/pbs-datastore`
+- datastore: `pbo-wd-wx12a3456789`
+- path: `/mnt/pbo/WD-WX12A3456789/pbs-datastore`
 
 ### Restore Steps
 
@@ -191,26 +191,26 @@ Important: do not format the disk during restore. The goal is to mount the exist
 3. Create the expected mount path:
 
    ```bash
-   mkdir -p /mnt/pbo/WD-WXD2DA1L1E7C/pbs-datastore
+   mkdir -p /mnt/pbo/WD-WX12A3456789/pbs-datastore
    ```
 
 4. Mount the existing partition:
 
    ```bash
-   mount /dev/sdc1 /mnt/pbo/WD-WXD2DA1L1E7C/pbs-datastore
+   mount /dev/sdc1 /mnt/pbo/WD-WX12A3456789/pbs-datastore
    ```
 
 5. Ensure PBS can read and write the datastore:
 
    ```bash
-   chown backup:backup /mnt/pbo/WD-WXD2DA1L1E7C/pbs-datastore
-   chmod 750 /mnt/pbo/WD-WXD2DA1L1E7C/pbs-datastore
+   chown backup:backup /mnt/pbo/WD-WX12A3456789/pbs-datastore
+   chmod 750 /mnt/pbo/WD-WX12A3456789/pbs-datastore
    ```
 
 6. Recreate the PBS datastore entry using the existing datastore data:
 
    ```bash
-   proxmox-backup-manager datastore create pbo-wd-wxd2da1l1e7c /mnt/pbo/WD-WXD2DA1L1E7C/pbs-datastore --reuse-datastore true
+   proxmox-backup-manager datastore create pbo-wd-wx12a3456789 /mnt/pbo/WD-WX12A3456789/pbs-datastore --reuse-datastore true
    ```
 
 7. Verify snapshots are visible.
@@ -221,7 +221,7 @@ Important: do not format the disk during restore. The goal is to mount the exist
 
    ```bash
    proxmox-backup-manager datastore list
-   proxmox-backup-client snapshot list --repository localhost:pbo-wd-wxd2da1l1e7c
+   proxmox-backup-client snapshot list --repository localhost:pbo-wd-wx12a3456789
    ```
 
 ### Checklist

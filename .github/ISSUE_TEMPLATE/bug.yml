@@ -1,0 +1,53 @@
+name: Bug
+description: Something does not work as it should
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **Everything here is public.** Remove passwords, tokens, recovery keys, and the addresses or serial numbers that you do not want to show.
+        For a security problem, do not use this form: open the Security tab and choose "Report a vulnerability".
+  - type: input
+    id: version
+    attributes:
+      label: Version of PBO
+      description: Settings › About
+      placeholder: v1.0.0-beta.1
+    validations:
+      required: true
+  - type: dropdown
+    id: mode
+    attributes:
+      label: Mode
+      description: Settings › About
+      options:
+        - Without PBS
+        - With PBS
+        - Not chosen yet (setup wizard)
+    validations:
+      required: true
+  - type: input
+    id: proxmox
+    attributes:
+      label: Version of Proxmox VE, and of PBS if you use it
+      placeholder: Proxmox VE 9.1, PBS 4.1
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, what you expected, what you saw.
+    validations:
+      required: true
+  - type: textarea
+    id: journal
+    attributes:
+      label: Journal of the run
+      description: For a backup, a verification or a restore, open the run in Activity and copy its journal. If PBO does not start, run `journalctl -u pbo -n 100` in the container.
+      render: text
+  - type: checkboxes
+    id: secrets
+    attributes:
+      label: Before you send
+      options:
+        - label: I removed the passwords, tokens and recovery keys from what I wrote and from the images.
+          required: true

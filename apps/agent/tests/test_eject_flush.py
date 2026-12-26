@@ -66,7 +66,7 @@ class EjectFlushTests(TestCase):
 
         with tempfile.TemporaryDirectory() as temp_dir:
             base = Path(temp_dir)
-            mount = base / "WD-WXD2DA1L1E7C" / "pbs-datastore"
+            mount = base / "WD-WX12A3456789" / "pbs-datastore"
             mount.mkdir(parents=True)
             meminfo = base / "meminfo"
             meminfo.write_text(MEMINFO, encoding="utf-8")
@@ -85,8 +85,8 @@ class EjectFlushTests(TestCase):
             ):
                 try:
                     result = eject_dedicated_pbs_datastore_result(
-                        "WD-WXD2DA1L1E7C",
-                        "pbo-wd-wxd2da1l1e7c",
+                        "WD-WX12A3456789",
+                        "pbo-wd-wx12a3456789",
                         str(mount),
                         AgentSettings(eject_sync_timeout_seconds=timeout_seconds),
                         callback_run_id=42,
@@ -195,9 +195,9 @@ class EjectEndpointTests(TestCase):
                 "/eject-dedicated-pbs-datastore",
                 headers={"X-Agent-Token": "test-token"},
                 json={
-                    "serial": "WD-WXD2DA1L1E7C",
-                    "datastore_name": "pbo-wd-wxd2da1l1e7c",
-                    "mount_path": "/mnt/pbo/WD-WXD2DA1L1E7C/pbs-datastore",
+                    "serial": "WD-WX12A3456789",
+                    "datastore_name": "pbo-wd-wx12a3456789",
+                    "mount_path": "/mnt/pbo/WD-WX12A3456789/pbs-datastore",
                     "callback_run_id": 7,
                     "callback_url": "http://app/api/v1",
                     "callback_token": "cb",

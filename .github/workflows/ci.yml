@@ -2,7 +2,9 @@ name: CI
 
 on:
   push:
+    branches: ["**"] # a tag: release.yml calls this workflow before it publishes
   pull_request:
+  workflow_call:
 
 permissions:
   contents: read
@@ -198,6 +200,13 @@ jobs:
       # Which release is installed, stable or beta (GitHub is a file).
       - name: Installer tests (bash)
         run: bash scripts/ci/test-install.sh
+
+      # The files and the notes of a release, without publishing; the commands and the
+      # links of the documentation.
+      - name: Release and documentation tests
+        run: |
+          bash scripts/ci/test-release.sh
+          python3 scripts/ci/check-docs.py
 
       # Every step of an update failing, then cut, one at a time (fake commands).
       - name: Update script tests (bash)

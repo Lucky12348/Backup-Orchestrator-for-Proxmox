@@ -47,8 +47,8 @@ def _disk(**overrides):
         ("PBOTESTA", "pbotesta"),
         ("PBOTESTA", " PBO TEST A "),  # spaces
         ("PBOTESTA", "PBO_TEST_A"),
-        ("WXD2DA1L1E7C", "WD-WXD2DA1L1E7C"),  # vendor prefix
-        ("WD-WXD2DA1L1E7C", "WXD2DA1L1E7C"),
+        ("WX12A3456789", "WD-WX12A3456789"),  # vendor prefix
+        ("WD-WX12A3456789", "WX12A3456789"),
     ],
 )
 def test_disk_matches_serial_variants(stored, seen):

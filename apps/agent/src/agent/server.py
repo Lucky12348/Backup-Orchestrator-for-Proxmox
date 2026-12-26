@@ -68,7 +68,7 @@ AGENT_ROLES = ("host", "pbs")
 _BOTH = frozenset(AGENT_ROLES)
 _HOST = frozenset({"host"})
 _PBS = frozenset({"pbs"})
-# Which role serves each route (§F of docs/PUBLIC_RELEASE_AUDIT.md): a stolen
+# Which role serves each route (docs/SECURITY.md): a stolen
 # PBS agent token can no longer drive `qm set` on the Proxmox host, and a host
 # token can no longer format disks through the PBS export endpoints.
 ROUTE_ROLES: dict[str, frozenset[str]] = {

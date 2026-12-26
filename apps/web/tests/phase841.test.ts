@@ -176,7 +176,7 @@ test("run modal: damaged copies, a disk that cannot read; never « Repair », no
 
 const disk = {
   id: 7,
-  serial_number: "WXD2DA1L1E7C",
+  serial_number: "WX12A3456789",
   display_name: "Rotation A",
   model_name: "WD Elements",
   capacity_gb: 465,

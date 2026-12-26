@@ -40,7 +40,7 @@ function info(overrides: Partial<DirectDiskInfo> = {}): DirectDiskInfo {
     recovery_set: true,
     volume_missing: false,
     resumable: false,
-    storage_id: "pbo-wxd2da1l1e7c",
+    storage_id: "pbo-wx12a3456789",
     storage_enabled: true,
     storage_error: null,
     operation: null,
@@ -195,7 +195,7 @@ before(async () => {
 const fr = translations.fr;
 const fullDisk = {
   id: 7,
-  serial_number: "WXD2DA1L1E7C",
+  serial_number: "WX12A3456789",
   display_name: "Rotation A",
   model_name: "WD Elements",
   capacity_gb: 465,
@@ -242,7 +242,7 @@ test("disk panel: Mount on a locked disk, Eject on a mounted one, the backup but
   const locked = detail(info({ state: "locked" }));
   assert.ok(locked.includes('data-action="mount"') && locked.includes("Déverrouiller et monter") && locked.includes("Éjecter"));
   const mounted = detail(info());
-  assert.ok(!mounted.includes('data-action="mount"') && mounted.includes("Éjecter") && mounted.includes("pbo-wxd2da1l1e7c"));
+  assert.ok(!mounted.includes('data-action="mount"') && mounted.includes("Éjecter") && mounted.includes("pbo-wx12a3456789"));
   for (const markup of [locked, mounted, detail(null), detail(null, "new", { trusted: false })]) {
     assert.ok(!/PBS|datastore|prochaine version/i.test(markup), markup);
   }
@@ -269,7 +269,7 @@ test("disk panel: progress, failure with its reason, missing recovery key, stora
   assert.ok(resumable.includes("Reprendre la préparation…"));
   assert.ok(detail(info({ recovery_set: false })).includes("data-recovery-missing"));
   assert.ok(!detail(info({ recovery_set: false, encrypted: false })).includes("data-recovery-missing"));
-  assert.ok(detail(info({ storage_enabled: false, storage_error: "storage_conflict" })).includes("pbo-wxd2da1l1e7c existe mais"));
+  assert.ok(detail(info({ storage_enabled: false, storage_error: "storage_conflict" })).includes("pbo-wx12a3456789 existe mais"));
 });
 
 test("disk card: the direct state replaces « Approved »", () => {

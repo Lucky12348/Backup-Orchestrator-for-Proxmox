@@ -22,7 +22,7 @@ import {
 function disk(overrides: Partial<DiskLike> = {}): DiskLike {
   return {
     id: 1,
-    serial_number: "WXD2DA1L1E7C",
+    serial_number: "WX12A3456789",
     display_name: "WD 4 To",
     model_name: "WDC WD40NMZW",
     capacity_gb: 4000,
@@ -98,9 +98,9 @@ test("tabs and counters (plugged includes an ejected disk still there)", () => {
 });
 
 test("search by name, model or serial, ignoring case, dashes and spaces", () => {
-  const wd = disk({ serial_aliases: ["WD-WXD2DA1L1E7C"] });
+  const wd = disk({ serial_aliases: ["WD-WX12A3456789"] });
   assert.ok(matchesQuery(wd, "wd 4"));
-  assert.ok(matchesQuery(wd, "wxd2-da1l"));
+  assert.ok(matchesQuery(wd, "wx12-a345"));
   assert.ok(matchesQuery(wd, "WD40NMZW"));
   assert.ok(!matchesQuery(wd, "toshiba"));
 });

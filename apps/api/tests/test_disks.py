@@ -43,20 +43,20 @@ class DiskInventoryTests(TestCase):
         self.engine.dispose()
 
     def test_hex_ascii_serial_matches_plain_wd_serial(self):
-        self.assertEqual(canonical_serial_number("575844324441314C31453743"), "WXD2DA1L1E7C")
-        self.assertTrue(serials_match("575844324441314C31453743", "WXD2DA1L1E7C"))
+        self.assertEqual(canonical_serial_number("575831324133343536373839"), "WX12A3456789")
+        self.assertTrue(serials_match("575831324133343536373839", "WX12A3456789"))
 
     def test_wd_vendor_prefixed_serial_matches_plain_serial(self):
-        self.assertEqual(canonical_serial_number("WD-WXD2DA1L1E7C"), "WXD2DA1L1E7C")
-        self.assertTrue(serials_match("WD-WXD2DA1L1E7C", "WXD2DA1L1E7C"))
+        self.assertEqual(canonical_serial_number("WD-WX12A3456789"), "WX12A3456789")
+        self.assertTrue(serials_match("WD-WX12A3456789", "WX12A3456789"))
 
     def test_truncated_front_port_hex_serial_does_not_match_full_serial(self):
         self.assertEqual(canonical_serial_number("575844"), "575844")
-        self.assertFalse(serials_match("575844", "WXD2DA1L1E7C"))
+        self.assertFalse(serials_match("575844", "WX12A3456789"))
 
     def test_pbs_handoff_disk_is_not_deactivated_by_empty_agent_report(self):
         disk = _external_disk(
-            serial_number="WD-WXD2DA1L1E7C",
+            serial_number="WD-WX12A3456789",
             display_name="Western Digital Game Drive",
             source="agent",
             active=True,
@@ -66,7 +66,7 @@ class DiskInventoryTests(TestCase):
             pbs_handoff_slot="usb0",
             pbs_visible=True,
             pbs_device_path="/dev/sdc",
-            reported_by_hostname="promox",
+            reported_by_hostname="pve-host",
         )
         self.session.add(disk)
         self.session.commit()
@@ -74,7 +74,7 @@ class DiskInventoryTests(TestCase):
         ingest_agent_disk_report(
             self.session,
             AgentDiskReportCreate(
-                hostname="promox",
+                hostname="pve-host",
                 observed_at=datetime(2026, 5, 14, 12, 0, 0),
                 disks=[],
             ),
@@ -89,7 +89,7 @@ class DiskInventoryTests(TestCase):
 
     def test_pbs_visible_disk_stays_in_preferred_disks(self):
         disk = _external_disk(
-            serial_number="WD-WXD2DA1L1E7C",
+            serial_number="WD-WX12A3456789",
             display_name="Western Digital Game Drive",
             source="agent",
             active=False,
@@ -102,7 +102,7 @@ class DiskInventoryTests(TestCase):
 
         preferred = list_preferred_disks(self.session)
 
-        self.assertEqual([item.serial_number for item in preferred], ["WD-WXD2DA1L1E7C"])
+        self.assertEqual([item.serial_number for item in preferred], ["WD-WX12A3456789"])
 
     def test_seed_disks_are_hidden_when_real_agent_disks_exist(self):
         seed_disk = _external_disk(
@@ -113,7 +113,7 @@ class DiskInventoryTests(TestCase):
             connected=True,
         )
         agent_disk = _external_disk(
-            serial_number="WD-WXD2DA1L1E7C",
+            serial_number="WD-WX12A3456789",
             display_name="Western Digital Game Drive",
             source="agent",
             active=False,
@@ -126,7 +126,7 @@ class DiskInventoryTests(TestCase):
 
         preferred = list_preferred_disks(self.session)
 
-        self.assertEqual([item.serial_number for item in preferred], ["WD-WXD2DA1L1E7C"])
+        self.assertEqual([item.serial_number for item in preferred], ["WD-WX12A3456789"])
 
     def test_seed_disks_are_hidden_by_default_even_without_agent_disks(self):
         self.session.add(
@@ -163,7 +163,7 @@ class DiskInventoryTests(TestCase):
 
     def test_trusted_dedicated_agent_disk_remains_visible_after_eject_and_removal(self):
         disk = _external_disk(
-            serial_number="WD-WXD2DA1L1E7C",
+            serial_number="WD-WX12A3456789",
             display_name="Western Digital Game Drive",
             source="agent",
             active=False,
@@ -180,13 +180,13 @@ class DiskInventoryTests(TestCase):
 
         preferred = list_preferred_disks(self.session)
 
-        self.assertEqual([item.serial_number for item in preferred], ["WD-WXD2DA1L1E7C"])
+        self.assertEqual([item.serial_number for item in preferred], ["WD-WX12A3456789"])
         self.assertFalse(preferred[0].connected)
         self.assertEqual(preferred[0].handoff_status, "ejected")
 
     def test_same_serial_on_different_usb_port_is_known_not_new(self):
         disk = _external_disk(
-            serial_number="WD-WXD2DA1L1E7C",
+            serial_number="WD-WX12A3456789",
             display_name="Western Digital Game Drive",
             source="agent",
             active=True,
@@ -198,11 +198,11 @@ class DiskInventoryTests(TestCase):
         self.session.commit()
 
         report = AgentDiskReportCreate(
-            hostname="promox",
+            hostname="pve-host",
             observed_at=datetime(2026, 5, 31, 10, 0, 0),
             disks=[
                 {
-                    "serial_number": "WD-WXD2DA1L1E7C",
+                    "serial_number": "WD-WX12A3456789",
                     "display_name": "Western Digital Game Drive",
                     "model_name": "Game Drive",
                     "capacity_gb": 1000,
@@ -224,14 +224,14 @@ class DiskInventoryTests(TestCase):
         new_notify.assert_not_called()
         disks = self.session.query(ExternalDisk).filter(ExternalDisk.serial_number.not_like("agent-report::%")).all()
         self.assertEqual(len(disks), 1)
-        self.assertEqual(disks[0].canonical_serial_number, "WXD2DA1L1E7C")
+        self.assertEqual(disks[0].canonical_serial_number, "WX12A3456789")
 
     def test_hex_bridge_serial_updates_existing_disk_instead_of_creating_duplicate(self):
         disk = _external_disk(
-            serial_number="WD-WXD2DA1L1E7C",
-            reported_serial_number="WD-WXD2DA1L1E7C",
-            canonical_serial_number="WXD2DA1L1E7C",
-            serial_aliases=["WDWXD2DA1L1E7C", "WXD2DA1L1E7C"],
+            serial_number="WD-WX12A3456789",
+            reported_serial_number="WD-WX12A3456789",
+            canonical_serial_number="WX12A3456789",
+            serial_aliases=["WDWX12A3456789", "WX12A3456789"],
             display_name="WDC WD40NMZW-59BCBS0",
             model_name="WDC WD40NMZW-59BCBS0",
             source="agent",
@@ -241,19 +241,19 @@ class DiskInventoryTests(TestCase):
             trusted=True,
             dedicated_backup_disk=True,
             planning_notes="keep me",
-            pbs_mount_path="/mnt/pbo/WD-WXD2DA1L1E7C/pbs-datastore",
-            pbs_datastore_name="pbo-wd-wxd2da1l1e7c",
+            pbs_mount_path="/mnt/pbo/WD-WX12A3456789/pbs-datastore",
+            pbs_datastore_name="pbo-wd-wx12a3456789",
             prepared_as_pbs_datastore=True,
         )
         self.session.add(disk)
         self.session.commit()
 
         report = AgentDiskReportCreate(
-            hostname="promox",
+            hostname="pve-host",
             observed_at=datetime(2026, 5, 31, 10, 0, 0),
             disks=[
                 {
-                    "serial_number": "575844324441314C31453743",
+                    "serial_number": "575831324133343536373839",
                     "display_name": "Game Drive",
                     "model_name": "Game Drive",
                     "capacity_gb": 4000,
@@ -276,15 +276,15 @@ class DiskInventoryTests(TestCase):
         self.assertEqual(len(disks), 1)
         refreshed = disks[0]
         self.assertEqual(refreshed.id, disk.id)
-        self.assertEqual(refreshed.serial_number, "WD-WXD2DA1L1E7C")
-        self.assertEqual(refreshed.reported_serial_number, "575844324441314C31453743")
+        self.assertEqual(refreshed.serial_number, "WD-WX12A3456789")
+        self.assertEqual(refreshed.reported_serial_number, "575831324133343536373839")
         self.assertEqual(refreshed.reported_model_name, "Game Drive")
         self.assertEqual(refreshed.reported_mount_path, "/mnt/front-usb")
-        self.assertEqual(refreshed.canonical_serial_number, "WXD2DA1L1E7C")
-        self.assertIn("575844324441314C31453743", refreshed.serial_aliases)
+        self.assertEqual(refreshed.canonical_serial_number, "WX12A3456789")
+        self.assertIn("575831324133343536373839", refreshed.serial_aliases)
         self.assertEqual(refreshed.display_name, "WDC WD40NMZW-59BCBS0")
-        self.assertEqual(refreshed.pbs_mount_path, "/mnt/pbo/WD-WXD2DA1L1E7C/pbs-datastore")
-        self.assertEqual(refreshed.pbs_datastore_name, "pbo-wd-wxd2da1l1e7c")
+        self.assertEqual(refreshed.pbs_mount_path, "/mnt/pbo/WD-WX12A3456789/pbs-datastore")
+        self.assertEqual(refreshed.pbs_datastore_name, "pbo-wd-wx12a3456789")
         self.assertTrue(refreshed.prepared_as_pbs_datastore)
         self.assertTrue(refreshed.trusted)
         self.assertTrue(refreshed.dedicated_backup_disk)
@@ -293,11 +293,11 @@ class DiskInventoryTests(TestCase):
 
     def test_agent_report_persists_filesystem_usage_metrics(self):
         report = AgentDiskReportCreate(
-            hostname="promox",
+            hostname="pve-host",
             observed_at=datetime(2026, 5, 31, 10, 0, 0),
             disks=[
                 {
-                    "serial_number": "WD-WXD2DA1L1E7C",
+                    "serial_number": "WD-WX12A3456789",
                     "display_name": "Western Digital Game Drive",
                     "model_name": "Game Drive",
                     "capacity_gb": 4000,
@@ -329,11 +329,11 @@ class DiskInventoryTests(TestCase):
 
     def test_agent_report_without_filesystem_usage_keeps_metrics_null(self):
         report = AgentDiskReportCreate(
-            hostname="promox",
+            hostname="pve-host",
             observed_at=datetime(2026, 5, 31, 10, 0, 0),
             disks=[
                 {
-                    "serial_number": "WD-WXD2DA1L1E7C",
+                    "serial_number": "WD-WX12A3456789",
                     "display_name": "Western Digital Game Drive",
                     "model_name": "Game Drive",
                     "capacity_gb": 4000,
@@ -362,23 +362,23 @@ class DiskInventoryTests(TestCase):
 
     def test_host_report_without_mount_does_not_overwrite_existing_pbs_filesystem_usage(self):
         disk = _external_disk(
-            serial_number="WD-WXD2DA1L1E7C",
+            serial_number="WD-WX12A3456789",
             display_name="Disk",
             filesystem_total_gb=3726,
             filesystem_used_gb=1200,
             filesystem_free_gb=2526,
             pbs_visible=True,
-            pbs_mount_path="/mnt/pbo/WD-WXD2DA1L1E7C/pbs-datastore",
+            pbs_mount_path="/mnt/pbo/WD-WX12A3456789/pbs-datastore",
         )
         self.session.add(disk)
         self.session.commit()
 
         report = AgentDiskReportCreate(
-            hostname="promox",
+            hostname="pve-host",
             observed_at=datetime(2026, 5, 31, 10, 0, 0),
             disks=[
                 {
-                    "serial_number": "WD-WXD2DA1L1E7C",
+                    "serial_number": "WD-WX12A3456789",
                     "display_name": "Disk",
                     "model_name": "Game Drive",
                     "capacity_gb": 4000,
@@ -404,9 +404,9 @@ class DiskInventoryTests(TestCase):
 
     def test_refresh_disk_filesystem_usage_from_pbs_updates_metrics_when_supported(self):
         disk = _external_disk(
-            serial_number="WD-WXD2DA1L1E7C",
+            serial_number="WD-WX12A3456789",
             display_name="Disk",
-            pbs_mount_path="/mnt/pbo/WD-WXD2DA1L1E7C/pbs-datastore",
+            pbs_mount_path="/mnt/pbo/WD-WX12A3456789/pbs-datastore",
         )
         self.session.add(disk)
         self.session.commit()
@@ -440,7 +440,7 @@ class DiskInventoryTests(TestCase):
 
     def test_zero_size_disk_is_marked_unusable_and_does_not_trigger_planning_or_notifications(self):
         report = AgentDiskReportCreate(
-            hostname="promox",
+            hostname="pve-host",
             observed_at=datetime(2026, 5, 31, 10, 0, 0),
             disks=[
                 {
@@ -500,7 +500,7 @@ class DiskInventoryTests(TestCase):
         event = ScheduledBackupEvent(
             title="Weekly backup",
             enabled=True,
-            disk_serial="WD-WXD2DA1L1E7C",
+            disk_serial="WD-WX12A3456789",
             disk_label_or_model="WDC disk",
             datastore=SOURCE_DATASTORE_NAME,
             recurrence_type=ScheduledBackupRecurrenceType.ONCE,
@@ -517,11 +517,11 @@ class DiskInventoryTests(TestCase):
         self.session.add(event)
         self.session.commit()
         report = AgentDiskReportCreate(
-            hostname="promox",
+            hostname="pve-host",
             observed_at=datetime(2026, 5, 31, 10, 0, 0),
             disks=[
                 {
-                    "serial_number": "575844324441314C31453743",
+                    "serial_number": "575831324133343536373839",
                     "display_name": "Game Drive",
                     "model_name": "Game Drive",
                     "capacity_gb": 4000,
@@ -555,7 +555,7 @@ class DiskInventoryTests(TestCase):
 
     def test_eject_refuses_when_external_backup_run_is_active(self):
         disk = _external_disk(
-            serial_number="WD-WXD2DA1L1E7C",
+            serial_number="WD-WX12A3456789",
             display_name="Western Digital Game Drive",
             dedicated_backup_disk=True,
             prepared_as_pbs_datastore=True,
@@ -573,7 +573,7 @@ class DiskInventoryTests(TestCase):
 
     def test_eject_marks_disk_ejected_after_agent_unmount_and_vm_detach(self):
         disk = _external_disk(
-            serial_number="WD-WXD2DA1L1E7C",
+            serial_number="WD-WX12A3456789",
             display_name="Western Digital Game Drive",
             connected=True,
             dedicated_backup_disk=True,
@@ -581,8 +581,8 @@ class DiskInventoryTests(TestCase):
             pbs_visible=True,
             pbs_handoff_slot="usb0",
             pbs_device_path="/dev/sdc",
-            pbs_datastore_name="pbo-wd-wxd2da1l1e7c",
-            pbs_mount_path="/mnt/pbo/WD-WXD2DA1L1E7C/pbs-datastore",
+            pbs_datastore_name="pbo-wd-wx12a3456789",
+            pbs_mount_path="/mnt/pbo/WD-WX12A3456789/pbs-datastore",
         )
         self.session.add(disk)
         self.session.commit()
@@ -602,7 +602,7 @@ class DiskInventoryTests(TestCase):
 
     def test_eject_keeps_handoff_state_when_pbs_unmount_succeeds_but_proxmox_detach_fails(self):
         disk = _external_disk(
-            serial_number="WD-WXD2DA1L1E7C",
+            serial_number="WD-WX12A3456789",
             display_name="Western Digital Game Drive",
             connected=True,
             dedicated_backup_disk=True,
@@ -610,8 +610,8 @@ class DiskInventoryTests(TestCase):
             pbs_visible=True,
             pbs_handoff_slot="usb0",
             pbs_device_path="/dev/sdc",
-            pbs_datastore_name="pbo-wd-wxd2da1l1e7c",
-            pbs_mount_path="/mnt/pbo/WD-WXD2DA1L1E7C/pbs-datastore",
+            pbs_datastore_name="pbo-wd-wx12a3456789",
+            pbs_mount_path="/mnt/pbo/WD-WX12A3456789/pbs-datastore",
             handoff_status="visible_on_pbs",
         )
         self.session.add(disk)
@@ -663,7 +663,7 @@ def _external_run(disk_id: int, status: BackupRunStatus) -> ExternalBackupRun:
         status=status,
         started_at=now,
         finished_at=None,
-        target_path="/mnt/pbo/WD-WXD2DA1L1E7C/pbs-datastore",
+        target_path="/mnt/pbo/WD-WX12A3456789/pbs-datastore",
         datastore_name=SOURCE_DATASTORE_NAME,
         message=None,
         stdout_log=None,

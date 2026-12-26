@@ -1,85 +1,56 @@
 # Architecture
 
-## High-Level Design
+```text
+Browser
+  |  https, session cookie
+  v
+Container "pbo" (Debian 13)
+  pbo.service      one process: API (FastAPI), web pages, scheduler
+  PostgreSQL       on localhost only
+  |                                   |
+  |  https, pinned certificate,       |  https, API token, pinned certificate
+  |  one token per direction          v
+  v                                 Proxmox VE API, PBS API (with PBS)
+Host agent (root, port 8090)
+  USB disks: detection, health, preparation, mounts, passthrough
+```
 
-The current MVP stage is intentionally simple:
+| Part | Folder | Role |
+| --- | --- | --- |
+| API | `apps/api` | decides everything: runs, plannings, checks, notifications, settings |
+| Web pages | `apps/web` | show the state and send the actions; built once, served by the API |
+| Host agent | `apps/agent` | does what needs root on the Proxmox host, from a fixed list of actions |
+| Install and update | `scripts/install` | the only code that runs as root in the container |
 
-- a dedicated VM runs the API, web application, and PostgreSQL database
-- a lightweight Python agent runs on the Proxmox host and can also be deployed on the PBS host
-- Proxmox Backup Server (PBS) remains the backup engine
-- external removable disks are attached to the Proxmox host and observed by the agent
-- notifications go through Apprise channels (ntfy, Gotify, Discord, Telegram, e-mail, webhooks…), see NOTIFICATIONS.md
+PBO uses the Proxmox API for the list of machines, the storages, the backups (`vzdump`),
+the restores and the USB passthrough. The agent does only what this API does not offer.
+With PBS, PBO drives PBS through its API; installations made before that still have a
+second agent on the PBS VM ([PBS_API.md](PBS_API.md)).
 
-## Component Roles
+## State
 
-### VM for App
+- PostgreSQL holds the disks, the machines, the runs and their journals, the plannings, the
+  settings and the queue of notifications. Alembic creates and changes every table at start.
+- Secrets are encrypted in the database with a key made from `AUTH_SECRET_KEY`, which is
+  only in `/etc/pbo/pbo.env`.
+- The browser gets the changes by a stream of events (`/api/v1/events`), and reads the
+  API at intervals only while this stream is cut.
 
-The application VM hosts the main control plane:
+## Disks
 
-- FastAPI backend with PostgreSQL-backed domain models and REST endpoints
-- React frontend for monitoring and simple operator edits
-- read-only Proxmox VE inventory sync for one configured node
-- read-only PBS snapshot sync for one configured datastore
-- PostgreSQL for persisted application state
-
-## Current Domain Scope
-
-This stage introduces database-backed MVP entities for:
-
-- virtual machines and containers
-- external removable disks
-- disk-to-workload assignments
-- backup run history
-- host agent heartbeat and disk report ingestion
-
-The dashboard currently reads from the API, can trigger a read-only Proxmox inventory sync, and exposes a small amount of inline editing for MVP flags.
-
-## External Disk Foundation
-
-External disks are now first-class persisted entities. The system can store:
-
-- serial number and display name
-- model and filesystem metadata
-- mount path and connection state
-- last seen timestamps
-- detection reason and candidate type
-- trusted/not-trusted operator state
-- user-managed backup flags and notes
-
-Seeded disks still exist for development, but the UI prefers agent-reported disks when available.
-Trusted agent disks are surfaced first.
-
-Only trusted disks are eligible for planning. Planning is currently a simple size-based MVP:
-
-- VM or CT `size_gb` is used as the planning approximation
-- `usable_capacity_gb` overrides raw disk capacity when set
-- `reserved_capacity_gb` is subtracted before fitting assets
-- no PBS chunking, deduplication, or real retention sizing is modeled yet
-
-The first external export flow also uses those trusted disks:
-
-- dedicated disks use a clean `pbs-datastore` target directory
-- coexistence disks preserve existing user data under
-  `proxmox-backup-orchestrator/<serial>/pbs-datastore`
-- coexistence mode never writes directly at the disk root
-- the current execution path is PBS-native-like by design, with a controlled command boundary
-  ready for later host-side PBS export wiring
-
-Before export, disks can now be prepared through the application itself:
-
-- preserve mode keeps the existing filesystem and mounts it under an application-managed path
-- dedicated mode formats the disk as `ext4` and mounts it as backup-only media
-- both flows are executed by the host-agent boundary rather than requiring manual shell commands
+A udev rule on the host starts a report when a USB disk is plugged in or out; a timer sends
+one every 5 minutes as well. The agent reports USB and removable disks only, never those
+of the system or of a storage. PBO uses a disk only after you accepted it.
 
 ## Backup Modes
 
-An installation works in one backup mode, decided when it is installed and fixed
+An installation works in one backup mode, chosen in the setup wizard and fixed
 afterwards (`BACKUP_MODE`, shown in Settings › About):
 
 | Mode | Where the disk is | Who copies | State |
 | --- | --- | --- | --- |
-| `pbs` | handed to the PBS VM (USB passthrough) | PBS, onto a removable datastore | available, every installation |
-| `direct` | stays on the Proxmox host | vzdump, full backups | chosen in the setup wizard: backups, verification, retention, restore (DIRECT_MODE.md) |
+| `pbs` | handed to the PBS VM (USB passthrough) | PBS, onto a removable datastore | available |
+| `direct` | stays on the Proxmox host | vzdump, full backups | available, see [DIRECT_MODE.md](DIRECT_MODE.md) |
 
 `PBS_MODE` (`api` or `agent`) is something else: how PBO drives PBS inside the
 `pbs` mode.
@@ -96,7 +67,7 @@ engines/base.py        BackupEngine: what a run needs
         +-- engines/pbs.py    PbsEngine -> disk_handoff, external_backup_execution,
         |                     post_sync, repair_run, disk_eject, passthrough_watch
         +-- engines/direct.py DirectEngine -> direct_disks, direct_storage
-                              (a backup answers 409 backup_mode_not_available)
+                              direct_backup, direct_verify, direct_retention
 ```
 
 The common code calls the engine in this order:
@@ -134,112 +105,17 @@ The agent holds every guard about the disk; the app holds the keys, the storage
 and what the user sees. The agent never mounts by itself: its service has a
 private mount namespace that Proxmox does not see. Before any write, the app
 stores the UUIDs the disk is going to have and its key, so an interrupted
-preparation can always go on. Details: DIRECT_MODE.md.
+preparation can always go on. Details: [DIRECT_MODE.md](DIRECT_MODE.md).
 
-## Proxmox Integration
+## Restores
 
-The first infrastructure integration is intentionally narrow:
+`restore_plan.py` examines, without writing anything: the same check serves the window, the
+start, and the last look before the request to Proxmox. `guest_restores.py` then does the
+work for both modes, and after a failure says what is left. Where the backup comes from is
+the only difference: `direct_restore.py` or `pbs_restore.py`. See [RESTORE.md](RESTORE.md).
 
-- the backend checks connectivity to the Proxmox VE API
-- it fetches QEMU VM and LXC container inventory from one configured node
-- it upserts that inventory into the existing `VirtualMachine` table
-- it preserves user-managed metadata such as the `critical` flag
+## Updates
 
-This integration is read-only. It does not create, modify, or delete workloads in Proxmox VE.
-
-## PBS Integration
-
-The PBS integration is also intentionally narrow:
-
-- the backend checks connectivity to the PBS API
-- it reads snapshot metadata from one configured datastore
-- it infers the most recent backup time per VM or CT
-- it updates `VirtualMachine.last_backup_at` for matching Proxmox inventory rows
-
-Authentication is done with a PBS API token, not user-password basic auth. Token ACLs and datastore permissions are managed on PBS.
-
-This phase is read-only. It does not orchestrate disks, trigger exports, or manage retention.
-
-### Agent on Proxmox Host
-
-The agent is expected to run close to the hardware and will later provide:
-
-- USB disk detection
-- mount / presence reporting
-- host-local signals useful for removable-media workflows
-
-In this phase, the agent contract is intentionally small:
-
-- heartbeat reporting
-- backup-candidate disk report ingestion based on host inspection
-- periodic `sync-state` execution combining heartbeat and disk report
-
-By default, the agent now follows a strict external-only policy:
-
-- exclude obvious virtual devices
-- exclude disks backing the host system and main storage stack where possible
-- report only disks that are clearly external or removable
-- internal SATA or ATA disks are excluded by default, even if they look unused
-
-An explicit advanced mode is available through `AGENT_INCLUDE_NON_USB_CANDIDATES=true`
-for environments that truly need standalone non-USB candidates, but the default remains
-strict because false-positive internal disks are dangerous in a backup workflow.
-
-Real hotplug detection and orchestration are intentionally deferred.
-
-For operational persistence, the intended host-side deployment is a small systemd service
-and timer on the Proxmox host. Since the one-line install, a udev rule triggers a report as
-soon as a USB disk is plugged or unplugged (see INSTALLATION.md, "Instant disk detection"),
-and the timer is a 5-minute fallback; the legacy units ran every 2 minutes. The backend
-interprets agent health using a configurable stale threshold rather than assuming continuous
-connectivity.
-
-The same host agent is also the boundary for external datastore preparation,
-but PBS-native export execution is no longer attempted on the Proxmox VE host.
-In this phase:
-
-- the backend stores run state in PostgreSQL
-- the backend calls the Proxmox host agent API over HTTP with a shared token for disk work
-- the Proxmox host agent performs host-local preparation and mount management
-- the backend calls a separate PBS agent API over HTTP for PBS-native export execution
-- the backend persists the final status plus message/command/stdout/stderr/return-code details
-
-Operationally, the Proxmox host agent is split into two pieces:
-
-- a timer-driven sync command for heartbeat and disk reporting
-- a long-running HTTP service for on-demand disk preparation actions
-
-### Agent on PBS Host
-
-The same agent app is also deployed on the PBS host as a dedicated execution boundary for PBS-native export commands.
-
-In this phase:
-
-- the PBS agent exposes the same authenticated HTTP server shape
-- the backend uses it for `/inspect-disk`, `/prepare-disk`, `/prepare-external-datastore`, and `/run-external-export`
-- commands requiring `proxmox-backup-manager` are isolated to the PBS machine where that tooling belongs
-- the backend orchestrates a USB handoff through the Proxmox API before PBS-native export starts
-
-### PBS as Backup Engine
-
-PBS remains responsible for performing and storing backups. The orchestrator focuses on coordination, visibility, and workflow state rather than replacing PBS.
-
-Disk orchestration, removable-media exports, and real USB hotplug coordination are still deferred. This phase establishes visibility, persisted disk metadata, a two-agent contract, and a pragmatic end-to-end external export flow.
-External removable-media export now prepares the path through the Proxmox host agent,
-then hands the USB disk through to the PBS VM through the Proxmox API, waits for PBS visibility,
-and attempts a real PBS-native sync through the PBS agent by creating a target datastore on the removable media,
-creating a temporary PBS remote and sync job, running the sync, and storing the resulting command/stdout/stderr logs in `external_backup_runs`.
-Full restore and end-to-end PBS-native disaster recovery workflows are still deferred.
-
-### External Removable Disks
-
-External disks are part of the operational model for offline or rotating backup media. The future system should track whether required disks are present before specific backup actions are triggered.
-
-### Notifications
-
-One Apprise-based engine (docs/NOTIFICATIONS.md) sends event notifications such as:
-
-- disk missing
-- backup completed
-- backup failed
-- operator action required
+PBO runs without root and cannot update itself. It creates an empty file; a systemd unit
+sees it and starts the same `update` command as by hand, which chooses the version itself
+([SECURITY.md](SECURITY.md)). The agent updates itself from PBO, never from another place.

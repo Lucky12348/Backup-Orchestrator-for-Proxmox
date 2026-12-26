@@ -3,9 +3,8 @@
 PBO can centralize two routine protection tasks:
 
 - mark assets as ignored for coverage calculations
-- edit the selected VMID list of an existing Proxmox Datacenter backup job
-
-PBO does not create or delete Proxmox backup jobs yet. Schedule, storage, retention, notification mode, and pruning remain managed in Proxmox.
+- manage the Proxmox backup jobs (Datacenter › Backup): create, edit, run, delete, and
+  choose their machines
 
 ## Ignored Assets
 
@@ -29,39 +28,17 @@ resource you re-include is never ignored again automatically.
 
 Use this for infrastructure VMs or containers that should be visible in inventory but should not affect backup coverage targets.
 
-## Proxmox Backup Job Selection
+## Proxmox Backup Jobs
 
-The Resources page shows existing Proxmox backup jobs from Datacenter -> Backup.
+The Resources page shows the backup jobs of Proxmox (Datacenter › Backup). From there
+you can create a job, change its machines, storage, schedule and retention, run it now
+or delete it. The notifications of a job stay managed in Proxmox.
 
-Supported for editing:
+Only the jobs that list their machines one by one can have them changed here. Those
+that take all the machines, a pool or an exclude list are changed in Proxmox.
 
-- existing jobs only
-- selection mode: include selected VMs
-- selected VMID list only
-
-Read-only in PBO:
-
-- schedule
-- storage
-- retention
-- node scope
-- notification mode
-- unsupported selection modes such as all VMs, pools, or exclude lists
-
-When saving a selection change, PBO fetches the current job first, preserves existing fields, updates only `vmid`, and sends the update back to Proxmox. PBO logs before and after VMID lists without API tokens or secrets.
-
-After a successful update, refresh Proxmox inventory and PBS inventory if protection state does not update immediately.
-
-## Recommended Workflow
-
-1. Open Resources.
-2. Mark assets that should not affect coverage as ignored.
-3. In Jobs de sauvegarde Proxmox, choose the existing PBS backup job.
-4. Click Gerer la selection.
-5. Add or remove VMIDs.
-6. Save and confirm.
-7. Verify in Proxmox Datacenter -> Backup that the selected VMIDs match.
-8. Run Proxmox/PBS sync in PBO if needed.
+When it changes the machines of a job, PBO reads the job again first and keeps
+everything else as it is.
 
 ## Troubleshooting
 

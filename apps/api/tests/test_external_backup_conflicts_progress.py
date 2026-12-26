@@ -69,12 +69,12 @@ class ExternalBackupConflictProgressTests(TestCase):
 
     def test_external_backup_plan_preserves_existing_pbs_mount_path(self):
         disk = _disk()
-        disk.serial_number = "WXD2DA1L1E7C"
-        disk.pbs_mount_path = "/mnt/pbo/WD-WXD2DA1L1E7C/pbs-datastore"
+        disk.serial_number = "WX12A3456789"
+        disk.pbs_mount_path = "/mnt/pbo/WD-WX12A3456789/pbs-datastore"
 
         plan = build_external_backup_plan(disk)
 
-        self.assertEqual(plan.target_path, "/mnt/pbo/WD-WXD2DA1L1E7C/pbs-datastore")
+        self.assertEqual(plan.target_path, "/mnt/pbo/WD-WX12A3456789/pbs-datastore")
 
     def test_progress_parser_updates_external_run(self):
         disk = _disk()
@@ -147,7 +147,7 @@ class _IncompatibleBridge:
 
 def _disk() -> ExternalDisk:
     return ExternalDisk(
-        serial_number="WD-WXD2DA1L1E7C",
+        serial_number="WD-WX12A3456789",
         display_name="WD",
         capacity_gb=1000,
         connected=True,
@@ -167,7 +167,7 @@ def _run(disk_id: int, status: BackupRunStatus) -> ExternalBackupRun:
         status=status,
         started_at=now,
         finished_at=None,
-        target_path="/mnt/pbo/WD-WXD2DA1L1E7C/pbs-datastore",
+        target_path="/mnt/pbo/WD-WX12A3456789/pbs-datastore",
         datastore_name=SOURCE_DATASTORE_NAME,
         message=None,
         stdout_log=None,

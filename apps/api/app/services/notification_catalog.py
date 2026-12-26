@@ -74,7 +74,7 @@ EVENTS: tuple[EventSpec, ...] = (
            ("No backup for {days} days", "{disk}: last backup {days} days ago."),
            ("Aucune sauvegarde depuis {days} jours", "{disk} : dernière sauvegarde il y a {days} jours.")),
     _event("disk_space", "disks", "warning", 24, "/disks/{disk_id}",
-           ("Disk {percent} % full", "{disk}: {used} GiB used of {total} GiB."),
+           ("Disk {percent}% full", "{disk}: {used} GiB used of {total} GiB."),
            ("Disque plein à {percent} %", "{disk} : {used} Gio utilisés sur {total} Gio.")),
     _event("smart_degraded", "disks", "warning", 24, "/disks/{disk_id}",
            ("Disk health degraded", "{disk}: SMART {status}. Check the disk sheet."),

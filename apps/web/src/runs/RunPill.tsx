@@ -1,5 +1,7 @@
 
 import type { TranslationDictionary } from "../i18n";
+import { languageOf } from "../i18nDirect";
+import { wholePercent } from "../units";
 import { useRunMonitor } from "./RunMonitor";
 import { currentStep, isRunning, runPercent, type JournalEntry } from "./runModel";
 import { StatusIcon } from "../ui/StatusIcon";
@@ -37,7 +39,7 @@ export function RunPill({ t, className }: { t: TranslationDictionary; className?
       <span className="hidden h-1 w-16 overflow-hidden rounded-full bg-border sm:block">
         <span className="block h-full rounded-full bg-accent" style={{ width: `${percent}%` }} />
       </span>
-      <span className="whitespace-nowrap text-xs text-muted">{percent} %</span>
+      <span className="whitespace-nowrap text-xs text-muted">{wholePercent(percent, languageOf(t))}</span>
     </button>
     {/* B56: cancel from any page, confirmed first. */}
     <CancelRunButton run={run} t={t} onDone={monitor.refresh} compact />

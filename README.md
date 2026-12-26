@@ -1,28 +1,53 @@
-<p align="center">
-  <img src="docs/assets/beautyfullImage.png" alt="Proxmox Backup Orchestrator presentation logo" width="720">
-</p>
-
 # Proxmox Backup Orchestrator
 
-Proxmox Backup Orchestrator (PBO) copies the VMs and containers of a small Proxmox VE host to USB disks that you rotate and keep elsewhere. It works with or without Proxmox Backup Server (PBS). The web UI and the API run in a container; what needs root on the Proxmox host goes through a small agent.
+Proxmox Backup Orchestrator (PBO) copies the VMs and containers of a Proxmox VE host to USB disks that you rotate and keep somewhere else.
+
+![PBO dashboard: the USB disk plugged in, two other disks kept elsewhere, what there is to do and the latest backups](docs/assets/screens/dashboard.png)
+
+- **Back up.** Plug in a disk, choose the machines, start. Or plan it: PBO tells you which disk to plug in, and when.
+- **Verify.** PBO can read the copies back and tells you which ones are damaged.
+- **Rotate.** Several disks take turns. PBO knows what each one holds, how old it is, and warns you when a disk has waited too long.
+- **Eject.** The disk is unmounted before PBO says that you can unplug it.
+- **Restore.** A whole machine, under a new number or in place of the existing one.
+
+It also removes old versions with rules that you choose, watches the health of the disks, and sends notifications (ntfy, Gotify, Discord, Telegram, e-mail, webhooks).
+
+> [!WARNING]
+> **This is a beta.** Keep your other backups, and try a restore before you rely on PBO.
+>
+> - **Preparing a disk erases everything on it.** PBO shows what is on the disk and asks you to confirm.
+> - **Keep the recovery key of an encrypted disk away from the server**, on paper or in a password manager. PBO shows it once. If the server is lost and you do not have the key, nobody can read the disk.
 
 ## Install
 
-In a Debian 13 LXC (unprivileged, nesting on), as root:
+You need:
+
+- Proxmox VE 8 or 9;
+- a Debian 13 container on it: **unprivileged**, with **nesting** on, 2 CPUs, 2 GiB of memory and an 8 GiB disk;
+- a USB disk of 32 GiB or more, plugged into the Proxmox host;
+- an Internet connection during the installation.
+
+In the container, as root:
 
 ```bash
-curl -fsSLO https://raw.githubusercontent.com/Lucky12348/Backup-Orchestrator-for-Proxmox/main/scripts/install/pbo-install.sh
-bash pbo-install.sh
+curl -fsSLO https://github.com/Lucky12348/Backup-Orchestrator-for-Proxmox/releases/download/v1.0.0-beta.1/pbo-install.sh
+bash pbo-install.sh --channel beta
 ```
 
-Open `https://<lxc-ip>` and follow the setup wizard: admin account, **with or
-without PBS**, host agent (two commands to run on the Proxmox host), then Proxmox
-VE (and PBS) are connected for you — no API token to create or copy
-([permissions](docs/PERMISSIONS.md)). The last step checks everything. Update from Settings › About, or with `update` inside the LXC. Full guide:
-[docs/INSTALLATION.md](docs/INSTALLATION.md). The Docker Compose app VM is the
-legacy path ([docs/INSTALLATION_DOCKER_LEGACY.md](docs/INSTALLATION_DOCKER_LEGACY.md)).
+Then open the address shown at the end, `https://<address of the container>`. The browser warns you about the certificate, because the container made it itself.
+
+A setup wizard does the rest:
+
+1. you create your account;
+2. you choose with or without Proxmox Backup Server;
+3. you run two commands on the Proxmox host. They install a small agent, which looks after the USB disks;
+4. PBO connects to Proxmox by itself, then checks that everything is ready.
+
+Later, PBO tells you when a new version is there and installs it from Settings › About. The full guide is in [Installation](docs/INSTALLATION.md).
 
 ## With or without PBS
+
+PBO works with or without Proxmox Backup Server (PBS).
 
 | | Without PBS | With PBS |
 | --- | --- | --- |
@@ -33,185 +58,63 @@ legacy path ([docs/INSTALLATION_DOCKER_LEGACY.md](docs/INSTALLATION_DOCKER_LEGAC
 | Encryption of the disk | offered by PBO (LUKS2, on by default) | not done by PBO |
 | To maintain | PBO | PBO and a PBS server |
 
-No PBS today and a few machines: choose **without PBS**. PBS already runs, or you
-want many versions of large machines: choose **with PBS**. The choice is made in the
-wizard and is final once it is finished. The full comparison is in
-[INSTALLATION.md](docs/INSTALLATION.md#with-or-without-pbs).
+No PBS today and a few machines: choose **without PBS**. PBS already runs, or you want many versions of large machines: choose **with PBS**. The choice is final once the wizard is finished. See the [full comparison](docs/INSTALLATION.md#with-or-without-pbs).
 
-## What It Does
+## Four styles
 
-Without PBS, the disk stays on the Proxmox host: PBO prepares it, has Proxmox write
-each backup on it (`vzdump`), reads the copies back, removes the old ones, ejects the
-disk, and restores whole machines ([direct mode](docs/DIRECT_MODE.md)).
+The interface has four styles, each one light or dark, in English or French. Change it at any time in Settings › Appearance.
 
-With PBS, the project coordinates a focused removable-media workflow:
+| Bay, the default | Matrix |
+| --- | --- |
+| ![Bay style: each disk is a coloured block that fills up](docs/assets/screens/dashboard.png) | ![Matrix style: a table of machines and disks, coloured by the age of the newest copy](docs/assets/screens/style-matrix.png) |
+| **Phrase** | **Classic** |
+| ![Phrase style: one large sentence says that all is safe except one machine](docs/assets/screens/style-phrase.png) | ![Classic style: the share of machines covered, the next rotation and the last runs on cards](docs/assets/screens/style-classic.png) |
 
-1. Detect an eligible external disk on the Proxmox host.
-2. Pass that USB device through to the PBS VM.
-3. Prepare or reuse a PBS datastore on the external media.
-4. Sync backups from the main PBS datastore to the removable datastore.
-5. Safely eject the disk by unmounting it on PBS and removing USB passthrough.
+Dark mode, here with Bay:
 
-The same control plane also covers inventory sync, backup visibility, planning, notifications, and maintenance operations around that workflow.
+![The Bay dashboard in dark mode](docs/assets/screens/dashboard-dark.png)
 
-## Architecture
+<details>
+<summary>More screenshots: machines, a disk, a phone</summary>
 
-```text
-Browser
-  |
-  v
-LXC "pbo" (Debian 13): web UI + API + PostgreSQL, https://<lxc-ip>
-  |
-  | HTTPS, pinned certificates, one token per agent
-  v
-Proxmox host root agent (:8090)
-  - disk discovery, SMART
-  - without PBS: prepares, mounts, verifies and ejects the disk
-  - with PBS: passes the USB disk to the PBS VM
-  |
-  | with PBS only: USB passthrough
-  v
-PBS VM, driven through its REST API (no agent needed)
-```
+![Resources page: for each machine, the age of its copy on each disk, and the versions that can be restored](docs/assets/screens/resources.png)
 
-Operationally important defaults:
+![Page of a disk: its contents, free space, health and how many versions it keeps](docs/assets/screens/disk.png)
 
-- Web UI + API (same origin): `443` in the LXC, `8000` in the legacy Docker app VM
-- Vite dev server (local development only): `5173`
-- Proxmox host agent: `8090`
-- PBS agent (legacy installations only): `8091`
+<img src="docs/assets/screens/phone.png" alt="The dashboard on a phone, with the disk plugged in at the top" width="320">
 
-Agent ports are intended to be tightly firewalled. PBO should be the only machine allowed to reach them, and every call is additionally protected with `X-Agent-Token`.
+</details>
 
-## Repository Map
+## What PBO does not do
 
-- `apps/api`: FastAPI backend, database models, schemas, routes, orchestration services, auth.
-- `apps/web`: React + Vite frontend for dashboards, disks, planning, integrations, notifications, settings, and activity views.
-- `apps/agent`: root-capable Python agent used on both the Proxmox host and PBS VM.
-- `infra/docker`: Dockerfiles and the main `docker-compose.yml` used by the app VM.
-- `infra/scripts`: bootstrap helpers for local setup.
-- `docs`: production-oriented runbooks and architecture/operations documentation.
-- `scripts`: small local utilities such as admin password hash generation.
-- `packages`: reserved shared package area; currently lightweight compared with the app directories.
+- **One account.** No other users, no roles, no second factor.
+- **One Proxmox host.** The other nodes of a cluster are not seen.
+- **No restore of a single file.** PBO restores whole machines.
+- **USB disks only.** No network share, tape or cloud.
+- **One backup at a time.**
+- **It does not back up the Proxmox host itself**, and by default it leaves out its own container and the PBS VM. The [disaster recovery](docs/DISASTER_RECOVERY.md) page says what to save.
+- **What Proxmox leaves out of a backup is not copied**: bind mounts of containers, and the disks marked "no backup".
+- **Without PBS**, a damaged copy cannot be repaired: you delete it and copy the machine again.
+- **With PBS**, PBS must run in a VM of the same host. PBO copies the backups already in PBS, it does not replace your backup jobs. It restores from the main PBS datastore; to restore from a USB disk, you follow [manual steps](docs/RESTORE.md).
 
-## Main Workflows
+How far it is tested: the mode without PBS has an [end-to-end test](docs/E2E.md) on a Proxmox test host, with a simulated USB disk. With PBS, that test covers the connection and the restore, not the copy to a USB disk.
 
-### External backup workflow (with PBS)
+## Documentation
 
-1. The API receives an operator action from the web UI.
-2. The API coordinates the Proxmox host agent to inspect the selected disk and manage USB passthrough.
-3. The API coordinates the PBS agent to prepare or reuse the target datastore.
-4. The PBS agent runs the export/sync boundary and reports progress back to the API.
-5. The UI reads persisted activity and run state from Postgres.
+- Start: [Installation](docs/INSTALLATION.md) · [Planning](docs/PLANNING.md) · [Notifications](docs/NOTIFICATIONS.md) · [Restore](docs/RESTORE.md)
+- Disks: [without PBS](docs/DIRECT_MODE.md) · [with PBS](docs/OPERATIONS.md)
+- Look after it: [Maintenance](docs/MAINTENANCE.md) · [Disaster recovery](docs/DISASTER_RECOVERY.md) · [Coverage and Proxmox jobs](docs/PROTECTION.md)
+- How it works: [Security](docs/SECURITY.md) · [Permissions](docs/PERMISSIONS.md) · [Architecture](docs/architecture.md)
+- [What changed](CHANGELOG.md)
 
-### Safe eject workflow (with PBS)
+## Help
 
-1. The API asks the PBS agent to unmount and clean up the dedicated datastore.
-2. The API asks the Proxmox host agent to detach the USB device from the PBS VM.
-3. The UI exposes the disk as safe to unplug.
+- A bug or an idea: [open an issue](../../issues/new/choose).
+- A security problem: report it in private, see [SECURITY.md](SECURITY.md).
+- To take part: [CONTRIBUTING.md](CONTRIBUTING.md).
 
-### Updates
+PBO is an independent project, not made nor endorsed by Proxmox Server Solutions GmbH.
 
-LXC: Settings › About, or `update` inside the container. Host agent: automatic self-update. Legacy
-Docker app VM: `git pull` + `docker compose … up --build` by hand. The old
-in-app "git pull" update center was removed in Phase 5j (see
-[docs/MAINTENANCE.md](docs/MAINTENANCE.md)).
+## License
 
-### Notifications
-
-One engine on Apprise: ntfy, Gotify, Discord, Telegram, SMTP e-mail, JSON
-webhooks or any Apprise URL, several channels, per-channel events, level,
-quiet hours and daily summary, retries and a sending journal (see
-[docs/NOTIFICATIONS.md](docs/NOTIFICATIONS.md)).
-
-## Local Development
-
-The repository is structured as a monorepo, but app setup is still mostly per-application.
-
-### API
-
-```powershell
-cd apps/api
-py -m venv .venv
-.venv\Scripts\pip install -e .
-.venv\Scripts\uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
-```
-
-### Web
-
-```powershell
-cd apps/web
-npm install
-npm run dev
-```
-
-### App stack with Docker Compose (legacy)
-
-```powershell
-Copy-Item .env.example .env
-docker compose --env-file .env -f infra/docker/docker-compose.yml up --build
-```
-
-`--env-file .env` is required, not optional: without it, Compose resolves the
-`${VAR}` references inside `docker-compose.yml`'s `environment:` block against
-its own default env-file lookup (next to the compose file, i.e.
-`infra/docker/.env`, which doesn't exist) instead of the real `.env` at the
-repo root — silently blanking out bootstrap settings
-even though `env_file: ../../.env` loaded them correctly one line earlier.
-
-### Generate the admin password hash
-
-```powershell
-py scripts/generate_password_hash.py
-```
-
-Fresh installs do not need it: the administrator is created on the first-run screen. The script is only for pre-seeding a legacy `AUTH_PASSWORD_HASH`, imported once into the `users` table on first start; it prints a Compose-safe line, keep the doubled `$` characters intact when copying into `.env`.
-
-## Production And Operations Docs
-
-- [Installation](docs/INSTALLATION.md) (LXC + setup wizard) — [API permissions](docs/PERMISSIONS.md) — [legacy Docker](docs/INSTALLATION_DOCKER_LEGACY.md)
-- [Operations](docs/OPERATIONS.md)
-- [Maintenance](docs/MAINTENANCE.md)
-- [Security](docs/SECURITY.md)
-- [Disaster Recovery](docs/DISASTER_RECOVERY.md)
-- [Protection Management](docs/PROTECTION.md)
-- [Restore](docs/RESTORE.md)
-- [Notifications](docs/NOTIFICATIONS.md)
-- [Planning](docs/PLANNING.md)
-- [Architecture Notes](docs/architecture.md)
-- [Direct mode, without PBS](docs/DIRECT_MODE.md)
-- [End-to-end bench of the direct mode](docs/E2E.md) (for developers)
-
-## Safety Notes
-
-- Dedicated PBS datastore preparation can format the selected disk. Treat it as destructive until proven otherwise.
-- Do not expose ports `8090` or `8091` broadly. Restrict them to the app VM or localhost as appropriate.
-- Never commit `.env` or agent environment files. Shared tokens and API secrets are the trust boundary for privileged actions.
-- Bcrypt hashes in Docker Compose env files must escape `$` as `$$`, or the API may receive a truncated hash and reject login.
-- The agents execute host-local commands such as mount, partition, QEMU USB attach/detach, and `proxmox-backup-manager`. Read the relevant docs before changing those paths.
-
-## Current Constraints
-
-- The product is intentionally single-user and admin-driven.
-- The backup flow is specialized for removable disks, not a generic backup orchestrator.
-- Real privileged operations depend on the host and PBS agents running with root-level capabilities.
-- With a legacy PBS agent, the export depends on `proxmox-backup-manager` on the PBS host.
-- Some monorepo convenience targets in `Makefile` are placeholders; the most reliable commands remain the per-app ones and Docker Compose.
-
-## Agent Onboarding
-
-**[`AGENTS.md`](AGENTS.md)** is the primary, tool-agnostic onboarding file for any
-AI coding agent (Claude Code, Codex, Cursor, Copilot, etc.). Read it first — it
-covers architecture, repo map, entrypoints, sensitive workflows, local dev
-commands, testing status, and the hard rule that agents must never commit or
-push on their own initiative.
-
-Repo-local Codex skills also live under `.codex/skills` for tools that support
-Codex-style skills, mirroring the same guidance in task-specific slices:
-
-- `project-orientation`
-- `backup-workflow-backend`
-- `ops-and-agents`
-
-See [`ROADMAP.md`](ROADMAP.md) for planned work and known gaps (CI, e2e tests,
-multi-user support, auto-eject coverage, etc.).
+[MIT](LICENSE)

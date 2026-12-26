@@ -18,6 +18,8 @@ import {
 import { useBackupMode } from "../../backupMode";
 import { cn } from "../../components/ui/utils";
 import type { Language, TranslationDictionary } from "../../i18n";
+import { languageOf } from "../../i18nDirect";
+import { wholePercent } from "../../units";
 import { openRunModal } from "../../runs/openRun";
 import type { ExternalDisk, ScheduledBackupEvent, VirtualMachine } from "../../types";
 import { PageBar } from "../../shell/areas";
@@ -475,7 +477,7 @@ export function EventChip({
 }) {
   const tone = itemTone(item);
   const disk = useDisk({ serial: item.disk_serial });
-  const sub = item.status === "running" && item.progress_percent != null ? `${item.disk_label ?? ""} · ${Math.round(item.progress_percent)} %` : item.disk_label ?? "";
+  const sub = item.status === "running" && item.progress_percent != null ? `${item.disk_label ?? ""} · ${wholePercent(Math.round(item.progress_percent), languageOf(t))}` : item.disk_label ?? "";
   const menu = useContextMenu(useContext(EventMenuContext)(item), fill(t.menu.label, { name: itemLabel(item, t) }));
   return (
     <>
@@ -1036,7 +1038,7 @@ export function DetailCard({
   const text = t.planningV2;
   const start = zoned(new Date(item.starts_at), tz);
   const day = `${weekdayName(start.weekday, lang, "long")} ${start.d} ${new Intl.DateTimeFormat(lang === "fr" ? "fr-FR" : "en-GB", { month: "long", timeZone: "UTC" }).format(new Date(Date.UTC(start.y, start.m - 1, 1)))}`;
-  const statusText = item.status === "running" && item.progress_percent != null ? `${text.status.running} · ${Math.round(item.progress_percent)} %` : text.status[item.status];
+  const statusText = item.status === "running" && item.progress_percent != null ? `${text.status.running} · ${wholePercent(Math.round(item.progress_percent), lang)}` : text.status[item.status];
   const actions = itemActions(item);
   const menu = useContext(EventMenuContext)(item);
   const noStart = menu.find((entry) => entry.key === "run_now" && entry.disabled)?.hint;

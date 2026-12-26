@@ -16,7 +16,7 @@ import { DiskMark, DiskTag, useDisk, withDisk } from "../disks/DiskTag";
 import { useDiskMenu } from "../disks/diskMenu";
 import { useRunMenu } from "../../runs/runMenu";
 import { ActionMenuArea, ActionMenuButton } from "../../ui/ActionMenu";
-import { usageParts } from "../../units";
+import { usageParts, wholePercent } from "../../units";
 import { runPercent } from "../../runs/runModel";
 import { runTone } from "../../runs/runState";
 import { fill, formatDay, formatSize, formatTime } from "../format";
@@ -24,7 +24,7 @@ import { useDashboard, usePlannedRun, type DashboardViewProps } from "./useDashb
 
 const RING = 2 * Math.PI * 56;
 
-function Ring({ percent, tone, label }: { percent: number; tone: "ok" | "warn" | "off"; label: string }) {
+function Ring({ percent, text, tone, label }: { percent: number; text: string; tone: "ok" | "warn" | "off"; label: string }) {
   const stroke = tone === "ok" ? "rgb(var(--pbo-success))" : tone === "warn" ? "rgb(var(--pbo-warning))" : "rgb(var(--pbo-border-strong))";
   const filled = (Math.max(0, Math.min(100, percent)) / 100) * RING;
   return (
@@ -46,7 +46,7 @@ function Ring({ percent, tone, label }: { percent: number; tone: "ok" | "warn" |
         ) : null}
       </svg>
       <div className="absolute inset-0 flex flex-col items-center justify-center">
-        <span className="text-[30px] font-semibold tracking-[-0.03em]">{percent} %</span>
+        <span className="text-[30px] font-semibold tracking-[-0.03em]">{text}</span>
         <span className="text-xs text-faint">{label}</span>
       </div>
     </div>
@@ -96,7 +96,7 @@ export function DashboardView(props: DashboardViewProps) {
       <div className="flex flex-wrap items-stretch gap-5">
         <section aria-label={text.protectionLabel} className={cn(card, "flex min-w-0 flex-[2_1_520px] flex-col")} data-protection={protection.state} data-state={state}>
           <div className="flex flex-wrap items-center gap-7 p-7">
-            <Ring percent={protection.percent} tone={state === "protected" ? "ok" : state === "empty" ? "off" : "warn"} label={text.coverage} />
+            <Ring percent={protection.percent} text={wholePercent(protection.percent, language)} tone={state === "protected" ? "ok" : state === "empty" ? "off" : "warn"} label={text.coverage} />
             <div className="flex flex-[1_1_260px] flex-col gap-2.5">
               <span className={cn("text-2xl font-semibold tracking-[-0.02em]", (state === "at_risk" || state === "attention") && "text-warning-text")}>{headline}</span>
               <span className="text-sm leading-normal text-muted">{sentence}</span>
@@ -135,7 +135,7 @@ export function DashboardView(props: DashboardViewProps) {
                   <span className="block h-1.5 flex-[1_1_120px] overflow-hidden rounded-full bg-subtle">
                     <span className="block h-full rounded-full bg-accent" style={{ width: `${runPercent(current.run as never)}%` }} />
                   </span>
-                  <span className="text-[13px] text-muted" data-run-percent>{Math.floor(runPercent(current.run as never))} %</span>
+                  <span className="text-[13px] text-muted" data-run-percent>{wholePercent(Math.floor(runPercent(current.run as never)), language)}</span>
                   <span className="text-[13px] font-medium text-accent-text">{text.follow}</span>
                 </>
               ) : (

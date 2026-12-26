@@ -17,7 +17,7 @@
   "website": "https://github.com/Lucky12348/Backup-Orchestrator-for-Proxmox",
   "repository": "https://github.com/Lucky12348/Backup-Orchestrator-for-Proxmox",
   "logo": "https://cdn.jsdelivr.net/gh/selfhst/icons@main/webp/proxmox.webp",
-  "description": "Rotating external-disk backups for Proxmox VE + Proxmox Backup Server: detects a USB disk on the host, passes it through to the PBS VM, prepares a removable PBS datastore, syncs the backups to it and ejects it safely. Includes planning, notifications and an iCalendar feed.",
+  "description": "Copies the VMs and containers of a Proxmox VE host to USB disks that you rotate and keep elsewhere: backup, verification, retention, safe eject and restore. Works with or without Proxmox Backup Server. Includes planning, notifications and an iCalendar feed.",
   "install_methods": [
     {
       "type": "default",
@@ -42,11 +42,11 @@
       "type": "info"
     },
     {
-      "text": "USB passthrough needs an agent on the Proxmox VE host: the app shows a one-line install command (Agents > Add).",
+      "text": "The USB disks need an agent on the Proxmox VE host: the setup wizard shows the two commands that install it.",
       "type": "info"
     },
     {
-      "text": "Proxmox Backup Server 3.3 or newer is required (removable datastores).",
+      "text": "Proxmox Backup Server is optional. With it, version 3.3 or newer is required (removable datastores).",
       "type": "warning"
     },
     {

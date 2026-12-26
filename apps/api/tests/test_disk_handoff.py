@@ -15,7 +15,7 @@ from app.services.disk_handoff import (
 
 def _disk(**overrides):
     values = {
-        "serial_number": "WD-WXD2DA1L1E7C",
+        "serial_number": "WD-WX12A3456789",
         "model_name": "WDC WD40NMZW-59BCBS0",
         "display_name": "WDC WD40NMZW-59BCBS0",
         "candidate_type": "usb",
@@ -66,7 +66,7 @@ class DiskHandoffUsbMatchTests(TestCase):
                     "usbpath": "5",
                 },
                 {
-                    "serial": "WD-WXD2DA1L1E7C",
+                    "serial": "WD-WX12A3456789",
                     "product": "WDC WD40NMZW-59BCBS0",
                     "usbpath": "7",
                     "busnum": 3,

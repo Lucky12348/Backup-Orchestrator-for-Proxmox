@@ -26,7 +26,7 @@ import { useConfirm } from "../../ui/confirm";
 import { PageTitle } from "../../ui/PageTitle";
 import { DetailsPanel, PageBar, useShellAreas } from "../../shell/areas";
 import { useErrorToast, useToast } from "../../ui/toast";
-import { usageParts } from "../../units";
+import { usageParts, wholePercent } from "../../units";
 import { runPercent } from "../../runs/runModel";
 import { fill, formatSize, formatWhen } from "../format";
 import { DiskAvatar, PbsConfigNotice, VerifyNowButton } from "./DiskBits";
@@ -265,7 +265,7 @@ function capacityLine(row: DiskRow<ExternalDisk>, language: Language, t: Transla
 function noteText(row: DiskRow<ExternalDisk>, t: TranslationDictionary, language: Language, summary: string, rejectText: (disk: ExternalDisk, reason: string) => string): string {
   const reason = rejectReason(row.disk);
   if (row.status === "rejected" && reason) return rejectText(row.disk, reason);
-  if (row.status === "running" && row.run) return `${t.disksV2.status.running} · ${Math.floor(runPercent(row.run as never))} %`;
+  if (row.status === "running" && row.run) return `${t.disksV2.status.running} · ${wholePercent(Math.floor(runPercent(row.run as never)), language)}`;
   return summary;
 }
 

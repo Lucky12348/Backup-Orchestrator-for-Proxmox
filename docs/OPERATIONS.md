@@ -1,6 +1,7 @@
 # Operations
 
-Use this runbook for routine external backups and safe disk handling.
+Use this runbook for routine external backups and safe disk handling **with PBS**.
+Without PBS, everything about the disks is in [DIRECT_MODE.md](DIRECT_MODE.md).
 
 For asset ignore rules and existing Proxmox backup job selection management, see [Protection Management](PROTECTION.md).
 
@@ -9,12 +10,12 @@ For asset ignore rules and existing Proxmox backup job selection management, see
 Open the Web UI:
 
 ```text
-https://<app-host>/        # TLS reverse proxy in front of the API port 8000
+https://<container-ip>/
 ```
 
-The API serves the UI on port `8000` (no separate web container). On a fresh
-database the first screen creates the administrator account; afterwards, log
-in with that account. Upgraded installs keep their former
+On a new installation the first screen creates the administrator account; afterwards,
+log in with that account. The former Docker installation answers on port `8000`, and
+keeps its
 `AUTH_USERNAME` / `AUTH_PASSWORD_HASH` login (imported once at first start).
 
 If login succeeds but you land back on the login screen, see the

@@ -1,20 +1,37 @@
 name: Release
 
-# Tag v1.2.3 -> GitHub release with pbo-1.2.3.tar.gz (+ .sha256): the sources
-# plus the pre-built web UI (apps/web/dist), so that pbo-install.sh / update
-# and community-scripts (`fetch_and_deploy_gh_release ... prebuild`) need no
-# Node.js inside the container.
+# Tag v1.2.3 -> GitHub release with three files (scripts/ci/release.sh):
+#   pbo-1.2.3.tar.gz         what is installed, web UI already built: pbo-install.sh,
+#                            `update` and community-scripts need no Node.js
+#   pbo-1.2.3.tar.gz.sha256  `update` and pbo-install.sh refuse an archive without it
+#   pbo-install.sh           the first installation (README.md)
+# Nothing is published before the whole CI has passed on the commit of the tag.
 
 on:
   push:
     tags: ["v*"]
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
-  release:
+  check:
+    name: version and release notes
     runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: The tag is a version, CHANGELOG.md has its section
+        run: bash scripts/ci/release.sh check "${GITHUB_REF_NAME}"
+
+  tests:
+    needs: check
+    uses: ./.github/workflows/ci.yml
+
+  release:
+    needs: tests
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v4
 
@@ -30,22 +47,12 @@ jobs:
           node ../../scripts/ci/check-lockfile.mjs package-lock.json
           npm ci
           npm run build
-          npm test
 
-      - name: Assemble pbo-<version>.tar.gz
-        id: assemble
+      - name: Prepare the files and the notes
         run: |
           set -euo pipefail
-          tag="${GITHUB_REF_NAME}"
-          version="${tag#v}"
-          name="pbo-${version}"
-          mkdir -p "build/${name}"
-          git archive --format=tar HEAD | tar -x -C "build/${name}"
-          cp -r apps/web/dist "build/${name}/apps/web/dist"
-          echo "${tag}" > "build/${name}/VERSION"
-          tar -C build --owner=0 --group=0 --sort=name -czf "${name}.tar.gz" "${name}"
-          sha256sum "${name}.tar.gz" > "${name}.tar.gz.sha256"
-          echo "asset=${name}.tar.gz" >> "$GITHUB_OUTPUT"
+          bash scripts/ci/release.sh build "${GITHUB_REF_NAME}" apps/web/dist release
+          bash scripts/ci/release.sh notes "${GITHUB_REF_NAME}" > notes.md
 
       - name: Publish
         env:
@@ -53,14 +60,16 @@ jobs:
         run: |
           set -euo pipefail
           tag="${GITHUB_REF_NAME}"
-          asset="${{ steps.assemble.outputs.asset }}"
+          mapfile -t files < <(bash scripts/ci/release.sh files "${tag}" | sed 's|^|release/|')
           # v1.2.0-beta.1 is a preview: the latest stable release stays "latest".
           options=()
           case "${tag}" in *-*) options=(--prerelease --latest=false) ;; esac
           if gh release view "${tag}" >/dev/null 2>&1; then
-            gh release upload "${tag}" "${asset}" "${asset}.sha256" --clobber
+            # This workflow run again: the same files and notes, and no draft left behind.
+            gh release upload "${tag}" "${files[@]}" --clobber
+            gh release edit "${tag}" --draft=false --notes-file notes.md "${options[@]}"
           else
-            # In one command: a release is never visible without its archive and
-            # its checksum, which `update` requires.
-            gh release create "${tag}" "${asset}" "${asset}.sha256" --title "${tag}" --generate-notes "${options[@]}"
+            # In one command: a release is never visible without its archive, its
+            # checksum and the installer.
+            gh release create "${tag}" "${files[@]}" --verify-tag --title "${tag}" --notes-file notes.md "${options[@]}"
           fi

@@ -64,7 +64,7 @@ class BuildBackupJobPayloadTests(TestCase):
         payload = ProxmoxBackupJobUpsert(
             storage="pbs",
             schedule="sun 03:00",
-            node="promox",
+            node="pve-host",
             selected_vmids=[100],
             enabled=False,
             comment="nightly",
@@ -73,7 +73,7 @@ class BuildBackupJobPayloadTests(TestCase):
 
         data = _build_backup_job_payload(payload)
 
-        self.assertEqual(data["node"], "promox")
+        self.assertEqual(data["node"], "pve-host")
         self.assertEqual(data["comment"], "nightly")
         self.assertEqual(data["enabled"], 0)
         self.assertEqual(data["prune-backups"], "keep-last=4")

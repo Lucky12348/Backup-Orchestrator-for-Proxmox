@@ -88,11 +88,20 @@ Create an **unprivileged** Debian 13 container with the **nesting** feature
 8 GiB disk, then inside it, as root:
 
 ```bash
-curl -fsSLO https://raw.githubusercontent.com/Lucky12348/Backup-Orchestrator-for-Proxmox/main/scripts/install/pbo-install.sh
-bash pbo-install.sh                  # latest stable release
-# bash pbo-install.sh --channel beta # the newest release, previews included
-# bash pbo-install.sh --ref main   # a branch or tag (the web UI is built in the CT with a temporary Node.js)
+curl -fsSLO https://github.com/Lucky12348/Backup-Orchestrator-for-Proxmox/releases/download/v1.0.0-beta.1/pbo-install.sh
+bash pbo-install.sh --channel beta
 ```
+
+This is the first preview: there is no stable version yet. Once there is one, this
+installs the newest stable version:
+
+```bash
+curl -fsSLO https://github.com/Lucky12348/Backup-Orchestrator-for-Proxmox/releases/latest/download/pbo-install.sh
+bash pbo-install.sh
+```
+
+`bash pbo-install.sh --ref <branch or tag>` installs a version from the source code
+instead; the web UI is then built in the container with a temporary Node.js.
 
 The script installs the packages, creates the `pbo` system user, fetches the
 code into `/opt/pbo` (release archive with a pre-built UI, or a `git clone`

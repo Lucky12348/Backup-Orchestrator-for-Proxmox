@@ -157,17 +157,17 @@ class Component extends DCLogic {
     const T = { ok: ['var(--ok-s)','var(--ok-t)','var(--ok)'], run: ['var(--accent-s)','var(--accent-t)','var(--accent)'], warn: ['var(--warn-s)','var(--warn-t)','var(--warn)'], err: ['var(--err-s)','var(--err-t)','var(--err)'], off: ['var(--subtle)','var(--text2)','var(--muted)'] };
     const D = [
       { id: 'wd', groups: ['plugged','approved'], name: 'WD 4 To', model: 'WDC WD40NMZW · USB 3.0', tone: 'run', status: 'Sauvegarde en cours', capLeft: '727 Go utilisés · 2,9 To libres', capRight: '3,66 To', capW: '20%', note: 'Disque de rotation · datastore PBS prêt', tags: ['Branché','Approuvé','Rotation A'],
-        summary: 'Branché sur l’hôte promox · visible dans PBS', history: [['ok','Sauvegarde réussie · 312 Go','15 nov. 14:02'],['ok','Sauvegarde réussie · 298 Go','1 nov. 09:34'],['ok','Approuvé et préparé','28 mai']],
-        tech: [['Série','WXD2DA1L1E7C'],['Série USB','WD-WXD2DA1L1E7C'],['Modèle','WDC WD40NMZW-59BCBS0'],['Chemin hôte','/dev/disk/by-id/usb-WD_…7C'],['USB','bus 2 · port 3'],['Datastore','pbo-wxd2da1l1e7c']] },
+        summary: 'Branché sur l’hôte pve-host · visible dans PBS', history: [['ok','Sauvegarde réussie · 312 Go','15 nov. 14:02'],['ok','Sauvegarde réussie · 298 Go','1 nov. 09:34'],['ok','Approuvé et préparé','28 mai']],
+        tech: [['Série','WX12A3456789'],['Série USB','WD-WX12A3456789'],['Modèle','WDC WD40NMZW-59BCBS0'],['Chemin hôte','/dev/disk/by-id/usb-WD_…7C'],['USB','bus 2 · port 3'],['Datastore','pbo-wx12a3456789']] },
       { id: 'tosh', groups: ['approved'], name: 'Toshiba 3 To', model: 'TOSHIBA MQ03UBB300 · USB 3.0', tone: 'off', status: 'Débranché', capLeft: '1,9 To utilisés · 0,8 To libres', capRight: '2,73 To', capW: '70%', note: 'Attendu dimanche 22 nov. à 09:00 — pensez à le brancher', tags: ['Approuvé','Rotation B'],
         summary: 'Vu pour la dernière fois le 8 nov.', history: [['err','Rotation manquée : non branché','15 nov. 09:00'],['ok','Sauvegarde réussie · 301 Go','8 nov. 09:41']],
-        tech: [['Série','Z87CTEM3T'],['Modèle','TOSHIBA MQ03UBB300'],['Datastore','pbo-z87ctem3t']] },
+        tech: [['Série','Q12ABCD3E'],['Modèle','TOSHIBA MQ03UBB300'],['Datastore','pbo-q12abcd3e']] },
       { id: 'sandisk', groups: ['plugged','review'], name: 'SanDisk Extreme 1 To', model: 'SanDisk SDSSDE61 · USB 3.2', tone: 'warn', status: 'À examiner', capLeft: 'Contient des données (exFAT)', capRight: '931 Go', capW: '44%', note: 'Nouveau disque détecté ce matin à 08:41', tags: ['Branché','Inconnu'],
         summary: 'Branché il y a 8 h · en attente de votre décision', history: [['warn','Détecté pour la première fois','15 nov. 08:41']],
         tech: [['Série','32343133464E3335'],['Modèle','SanDisk SDSSDE61-1T00'],['Système de fichiers','exFAT « Photos-2024 »']] },
       { id: 'game', groups: ['rejected'], name: 'Game Drive', model: 'Seagate Game Drive · USB', tone: 'err', status: 'Rejeté', capLeft: 'Capacité illisible', capRight: '0 o', capW: '0%', note: 'Taille rapportée 0 o : câble ou port USB probablement défaillant', tags: ['Rejet automatique'],
         summary: 'Vu pour la dernière fois le 31 mai', history: [['err','Rejeté automatiquement · taille 0 o','31 mai 21:29']],
-        tech: [['Série','575844324441314C31453743'],['Modèle','Game Drive']] }
+        tech: [['Série','575831324133343536373839'],['Modèle','Game Drive']] }
     ];
     const counts = { all: D.length, plugged: 2, approved: 2, review: 1, rejected: 1 };
     const tabs = [['all','Tous'],['plugged','Branchés'],['approved','Approuvés'],['review','À examiner'],['rejected','Rejetés']].map(([k,label]) => ({ label, n: counts[k], pick: () => this.setState({ tab: k }),

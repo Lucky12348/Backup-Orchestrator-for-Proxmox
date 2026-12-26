@@ -11,7 +11,7 @@ import { formatPercent } from "../../units";
 import { useNow } from "../../ui/useNow";
 import { nextRotation } from "../../views/dashboard/dashboardModel";
 import { useDiskDirectory } from "../../views/disks/DiskTag";
-import { fill, formatDay, formatTime } from "../../views/format";
+import { dayInSentence, fill, formatTime } from "../../views/format";
 import type { ShellStatus } from "../types";
 import { bayText } from "./text";
 
@@ -59,7 +59,7 @@ export function BayStatus({ status, language, t }: { status: ShellStatus; langua
       ) : (
         <Link to="/planning" className="bay-status-link bay-status-next">
           {rotation
-            ? fill(text.next, { when: fill(text.at, { day: formatDay(rotation.at, language).toLowerCase(), time: formatTime(rotation.at, language) }), disk: rotation.diskLabel })
+            ? fill(text.next, { when: fill(text.at, { day: dayInSentence(rotation.at, language), time: formatTime(rotation.at, language) }), disk: rotation.diskLabel })
             : text.noRotation}
         </Link>
       )}

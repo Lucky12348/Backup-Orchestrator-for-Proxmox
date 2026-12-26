@@ -26,11 +26,7 @@ from app.core.config import get_settings
 from app.models import RegisteredAgent
 
 REPOSITORY = "Lucky12348/Backup-Orchestrator-for-Proxmox"
-LINKS = {
-    "repository": f"https://github.com/{REPOSITORY}",
-    "releases": f"https://github.com/{REPOSITORY}/releases",
-    "docs": f"https://github.com/{REPOSITORY}/tree/main/docs",
-}
+RELEASES_PAGE = f"https://github.com/{REPOSITORY}/releases"
 CACHE_SECONDS = 6 * 3600
 RETRY_SECONDS = 15 * 60  # after a failure
 NOTES_LIMIT = 4000
@@ -47,6 +43,17 @@ def installed_version() -> str:
             if text:
                 return text
     return "dev"
+
+
+def links(version: str) -> dict[str, str]:
+    """The documentation is the one of the installed version; a branch or a local
+    archive has no tag of its own."""
+    ref = version if versions.parse(version) is not None else "main"
+    return {
+        "repository": f"https://github.com/{REPOSITORY}",
+        "releases": RELEASES_PAGE,
+        "docs": f"https://github.com/{REPOSITORY}/tree/{ref}/docs",
+    }
 
 
 def update_available(installed: str, latest: str | None) -> bool | None:
@@ -86,7 +93,7 @@ def plain_notes(text: Any) -> tuple[str, bool]:
 
 
 def _https(url: Any) -> str:
-    return url if isinstance(url, str) and url.startswith("https://") else LINKS["releases"]
+    return url if isinstance(url, str) and url.startswith("https://") else RELEASES_PAGE
 
 
 def latest_release(*, refresh: bool = False, fetch: Any = None) -> dict[str, Any] | None:
@@ -151,6 +158,6 @@ def about(db: Session, *, refresh: bool = False) -> dict[str, Any]:
         "update_available": update_available(version, latest["version"] if latest else None),
         "agent_build": shipped,
         "agents": agents,
-        "links": LINKS,
+        "links": links(version),
         "update_command": "update",
     }

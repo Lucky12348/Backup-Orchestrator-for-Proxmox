@@ -176,8 +176,8 @@ function inApp(child: unknown) {
 
 const baseDisk = {
   id: 1,
-  serial_number: "WXD2DA1L1E7C",
-  reported_serial_number: "WD-WXD2DA1L1E7C",
+  serial_number: "WX12A3456789",
+  reported_serial_number: "WD-WX12A3456789",
   display_name: "WD 4 To",
   model_name: "WDC WD40NMZW",
   capacity_gb: 4000,
@@ -188,7 +188,7 @@ const baseDisk = {
   filesystem_total_gb: 3660,
   filesystem_used_gb: 727,
   handoff_status: null,
-  pbs_datastore_name: "pbo-wxd2da1l1e7c",
+  pbs_datastore_name: "pbo-wx12a3456789",
   status: "known",
   reject_reason: null,
   operator_decision: null,
@@ -282,7 +282,7 @@ test("DashboardView: protected block, next rotation, to do, rotation disks, last
         runs: [
           { id: 5, disk_id: 1, disk_name: "WD 4 To", status: "success", started_at: "2026-11-16T09:00:00Z", finished_at: "2026-11-16T10:00:00Z", current_step: "success", progress_percent: 100 },
         ],
-        events: [{ id: 1, title: "Rotation hebdo", enabled: true, disk_serial: "WXD2DA1L1E7C", disk_label_or_model: null, next_occurrence_at: "2026-11-22T08:00:00Z", next_disk_serial: "WXD2DA1L1E7C" }],
+        events: [{ id: 1, title: "Rotation hebdo", enabled: true, disk_serial: "WX12A3456789", disk_label_or_model: null, next_occurrence_at: "2026-11-22T08:00:00Z", next_disk_serial: "WX12A3456789" }],
         scheduledRuns: [],
         agentStatus: { status: "connected" },
         agentConfigured: true,

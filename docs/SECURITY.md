@@ -1,6 +1,8 @@
 # Security
 
-This project intentionally separates normal application logic from privileged host operations. The app VM runs Docker Compose without direct root access to Proxmox or PBS internals. Root-only operations are exposed by two narrow HTTP agents and must be protected by strong tokens and firewall rules.
+This project intentionally separates normal application logic from privileged host operations. PBO runs in its own container, as a user without rights on the Proxmox host. What needs root on the host goes through one agent with a fixed list of actions, protected by a token, a pinned certificate and firewall rules. With a PBS server, PBO uses its API; only old installations have a second agent there.
+
+To report a vulnerability: [SECURITY.md](../SECURITY.md) at the root of the repository.
 
 Do not use `code_secret`.
 
@@ -185,7 +187,7 @@ The node-local host firewall file is:
 Example:
 
 ```text
-/etc/pve/nodes/promox/host.fw
+/etc/pve/nodes/<node>/host.fw
 ```
 
 Cluster-wide firewall configuration is separate and lives in:

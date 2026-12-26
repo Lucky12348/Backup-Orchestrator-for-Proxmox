@@ -12,12 +12,12 @@ const NNBSP = " ";
 
 test("one usage formatter: small values stay readable, never '0 / 491 Gio · 0 %'", () => {
   assert.deepEqual(usageParts(0.18, 491, "fr"), { usage: "184 Mio / 491 Gio", pct: `< 1${NNBSP}%` });
-  assert.deepEqual(usageParts(0.18, 491, "en"), { usage: "184 MiB / 491 GiB", pct: "< 1 %" });
-  assert.equal(usageParts(0, 491, "en")?.pct, "0 %");
+  assert.deepEqual(usageParts(0.18, 491, "en"), { usage: "184 MiB / 491 GiB", pct: "< 1%" });
+  assert.equal(usageParts(0, 491, "en")?.pct, "0%");
   assert.equal(usageParts(null, 491, "en"), null);
   assert.equal(usageParts(10, 0, "en"), null);
-  assert.equal(formatPercent(19.6, "en"), "20 %");
-  assert.equal(formatPercent(120, "en"), "100 %");
+  assert.equal(formatPercent(19.6, "en"), "20%");
+  assert.equal(formatPercent(120, "en"), "100%");
   assert.equal(formatPercent(null, "en"), "—");
   for (const lang of ["fr", "en"] as const) assert.ok(!translations[lang].disksV2.usage.includes("%"), "the % comes from formatPercent");
 });

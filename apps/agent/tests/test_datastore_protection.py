@@ -29,7 +29,7 @@ def _disk(partition_mount: str | None = None, partition_fstype: str | None = "ex
         "kname": "sdc",
         "path": "/dev/sdc",
         "type": "disk",
-        "serial": "WD-WXD2DA1L1E7C",
+        "serial": "WD-WX12A3456789",
         "size": "3.6T",
         "mountpoint": None,
         "children": [
@@ -96,7 +96,7 @@ class FormatGuardTests(TestCase):
             {"name": "store8to", "path": "/mnt/datastore/store8to"},
             {"name": "offsite", "path": "/srv/offsite/store"},
         ]
-        self._assert_guard(_disk("/mnt/pbo/WD-WXD2DA1L1E7C/pbs-datastore"), *datastores, mount_source="/dev/sda3")
+        self._assert_guard(_disk("/mnt/pbo/WD-WX12A3456789/pbs-datastore"), *datastores, mount_source="/dev/sda3")
 
     def test_refuses_when_datastore_is_stored_on_disk_even_if_lsblk_shows_no_mount(self):
         with self.assertRaises(RuntimeError) as raised:
@@ -104,7 +104,7 @@ class FormatGuardTests(TestCase):
         self.assertIn("is stored on `/dev/sdc1`", str(raised.exception))
 
     def test_refuses_mount_made_after_disk_snapshot(self):
-        mount = "/mnt/pbo/WD-WXD2DA1L1E7C/pbs-datastore"
+        mount = "/mnt/pbo/WD-WX12A3456789/pbs-datastore"
         with self.assertRaises(RuntimeError):
             self._assert_guard(_disk(None), {"name": "old-pbo", "path": mount}, extra=[mount])
 
@@ -166,7 +166,7 @@ class FormatGuardTests(TestCase):
 
     def test_static_check_allows_pbo_managed_mount(self):
         with patch("agent.main.load_udev_properties", return_value={}):
-            _assert_safe_dedicated_disk(_disk("/mnt/pbo/WD-WXD2DA1L1E7C/pbs-datastore"))
+            _assert_safe_dedicated_disk(_disk("/mnt/pbo/WD-WX12A3456789/pbs-datastore"))
 
 
 class DestructivePathGuardTests(TestCase):
@@ -194,7 +194,7 @@ class DestructivePathGuardTests(TestCase):
             ):
                 try:
                     return prepare_dedicated_pbs_datastore_result(
-                        "/dev/sdc", "pbo-wd-wxd2da1l1e7c", True, True, AgentSettings()
+                        "/dev/sdc", "pbo-wd-wx12a3456789", True, True, AgentSettings()
                     ), commands
                 except RuntimeError as exc:
                     return exc, commands

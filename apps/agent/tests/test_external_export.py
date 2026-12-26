@@ -179,7 +179,7 @@ class ExternalExportDatastoreCreateTests(TestCase):
             "kname": "sdc",
             "path": "/dev/sdc",
             "type": "disk",
-            "serial": "WD-WXD2DA1L1E7C",
+            "serial": "WD-WX12A3456789",
             "size": "16M",
             "children": [],
         }
@@ -191,7 +191,7 @@ class ExternalExportDatastoreCreateTests(TestCase):
         ):
             prepare_dedicated_pbs_datastore_result(
                 "/dev/sdc",
-                "pbo-WD-WXD2DA1L1E7C",
+                "pbo-WD-WX12A3456789",
                 True,
                 False,
                 AgentSettings(),
@@ -208,9 +208,9 @@ class ExternalExportDatastoreCreateTests(TestCase):
 
         with (
             patch("agent.main.list_all_block_nodes", return_value=[disk]),
-            patch("agent.main.load_udev_properties", return_value={"ID_SERIAL_SHORT": "WD-WXD2DA1L1E7C"}),
+            patch("agent.main.load_udev_properties", return_value={"ID_SERIAL_SHORT": "WD-WX12A3456789"}),
         ):
-            resolved, _ = resolve_disk("WXD2DA1L1E7C")
+            resolved, _ = resolve_disk("WX12A3456789")
 
         self.assertEqual(resolved["path"], "/dev/sdc")
 
@@ -220,22 +220,22 @@ class ExternalExportDatastoreCreateTests(TestCase):
 
         with (
             patch("agent.main.list_all_block_nodes", return_value=[disk]),
-            patch("agent.main.load_udev_properties", return_value={"ID_SERIAL_SHORT": "575844324441314C31453743"}),
+            patch("agent.main.load_udev_properties", return_value={"ID_SERIAL_SHORT": "575831324133343536373839"}),
         ):
-            resolved, _ = resolve_disk("WXD2DA1L1E7C")
+            resolved, _ = resolve_disk("WX12A3456789")
 
         self.assertEqual(resolved["path"], "/dev/sdc")
 
     def test_dedicated_prepare_reuses_existing_marker_without_formatting(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             base = Path(temp_dir)
-            mount = base / "WD-WXD2DA1L1E7C" / "pbs-datastore"
+            mount = base / "WD-WX12A3456789" / "pbs-datastore"
             mount.mkdir(parents=True)
             (mount / ".pbo-dedicated-datastore.json").write_text(
                 json.dumps(
                     {
-                        "serial": "WD-WXD2DA1L1E7C",
-                        "datastore_name": "pbo-wd-wxd2da1l1e7c",
+                        "serial": "WD-WX12A3456789",
+                        "datastore_name": "pbo-wd-wx12a3456789",
                         "created_at": "2026-05-18T00:00:00Z",
                         "app_name": "proxmox_backup_orchestrator",
                         "filesystem_type": "ext4",
@@ -257,14 +257,14 @@ class ExternalExportDatastoreCreateTests(TestCase):
                 patch("agent.main.default_mount_base_path", return_value=base),
                 patch("agent.main.shutil.which", return_value="/usr/sbin/proxmox-backup-manager"),
                 patch("agent.main._is_mounted_at", return_value=True),
-                patch("agent.main._find_pbs_datastore_name_for_path", return_value="pbo-wd-wxd2da1l1e7c"),
+                patch("agent.main._find_pbs_datastore_name_for_path", return_value="pbo-wd-wx12a3456789"),
                 patch("agent.main.ensure_mountpoint"),
                 patch("agent.main.ensure_fstab_entry"),
                 patch("agent.main._run_logged_command", side_effect=fake_run_logged_command),
             ):
                 result = prepare_dedicated_pbs_datastore_result(
                     "/dev/sdc",
-                    "pbo-wd-wxd2da1l1e7c",
+                    "pbo-wd-wx12a3456789",
                     True,
                     False,
                     AgentSettings(),
@@ -280,7 +280,7 @@ class ExternalExportDatastoreCreateTests(TestCase):
     def test_dedicated_prepare_refuses_unmarked_ext4_without_force(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             base = Path(temp_dir)
-            mount = base / "WD-WXD2DA1L1E7C" / "pbs-datastore"
+            mount = base / "WD-WX12A3456789" / "pbs-datastore"
             mount.mkdir(parents=True)
             disk = _dedicated_test_disk()
 
@@ -297,7 +297,7 @@ class ExternalExportDatastoreCreateTests(TestCase):
             ):
                 prepare_dedicated_pbs_datastore_result(
                     "/dev/sdc",
-                    "pbo-wd-wxd2da1l1e7c",
+                    "pbo-wd-wx12a3456789",
                     True,
                     False,
                     AgentSettings(),
@@ -307,7 +307,7 @@ class ExternalExportDatastoreCreateTests(TestCase):
 
     def test_eject_dedicated_datastore_refuses_when_export_sync_is_running(self):
         with tempfile.TemporaryDirectory() as temp_dir:
-            mount = Path(temp_dir) / "WD-WXD2DA1L1E7C" / "pbs-datastore"
+            mount = Path(temp_dir) / "WD-WX12A3456789" / "pbs-datastore"
             mount.mkdir(parents=True)
             with (
                 patch("agent.main.default_mount_base_path", return_value=Path(temp_dir)),
@@ -318,8 +318,8 @@ class ExternalExportDatastoreCreateTests(TestCase):
                 self.assertRaises(RuntimeError) as raised,
             ):
                 eject_dedicated_pbs_datastore_result(
-                    "WD-WXD2DA1L1E7C",
-                    "pbo-wd-wxd2da1l1e7c",
+                    "WD-WX12A3456789",
+                    "pbo-wd-wx12a3456789",
                     str(mount),
                     AgentSettings(),
                 )
@@ -329,7 +329,7 @@ class ExternalExportDatastoreCreateTests(TestCase):
     def test_eject_dedicated_datastore_unmounts_when_idle(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             base = Path(temp_dir)
-            mount = base / "WD-WXD2DA1L1E7C" / "pbs-datastore"
+            mount = base / "WD-WX12A3456789" / "pbs-datastore"
             mount.mkdir(parents=True)
             commands: list[list[str]] = []
 
@@ -348,8 +348,8 @@ class ExternalExportDatastoreCreateTests(TestCase):
                 patch("agent.main.subprocess.Popen", side_effect=_fake_sync_popen(commands)),
             ):
                 result = eject_dedicated_pbs_datastore_result(
-                    "WD-WXD2DA1L1E7C",
-                    "pbo-wd-wxd2da1l1e7c",
+                    "WD-WX12A3456789",
+                    "pbo-wd-wx12a3456789",
                     str(mount),
                     AgentSettings(),
                 )
@@ -379,9 +379,9 @@ class ExternalExportDatastoreCreateTests(TestCase):
             patch("agent.main.subprocess.Popen", side_effect=_fake_sync_popen(commands)),
         ):
             result = eject_dedicated_pbs_datastore_result(
-                "WXD2DA1L1E7C",
-                "pbo-wd-wxd2da1l1e7c",
-                "/mnt/pbo/WD-WXD2DA1L1E7C/pbs-datastore",
+                "WX12A3456789",
+                "pbo-wd-wx12a3456789",
+                "/mnt/pbo/WD-WX12A3456789/pbs-datastore",
                 AgentSettings(),
             )
 
@@ -389,27 +389,27 @@ class ExternalExportDatastoreCreateTests(TestCase):
         self.assertTrue(
             any(
                 command[0] == "umount"
-                and command[1].replace("\\", "/").endswith("WD-WXD2DA1L1E7C/pbs-datastore")
+                and command[1].replace("\\", "/").endswith("WD-WX12A3456789/pbs-datastore")
                 for command in commands
             )
         )
 
     def test_expected_pbo_datastore_mount_paths_include_wd_historical_aliases(self):
         with patch("agent.main.default_mount_base_path", return_value=Path("/mnt/pbo")):
-            paths = {str(path).replace("\\", "/") for path in _expected_pbo_datastore_mount_paths("WXD2DA1L1E7C")}
+            paths = {str(path).replace("\\", "/") for path in _expected_pbo_datastore_mount_paths("WX12A3456789")}
 
-        self.assertIn("/mnt/pbo/WXD2DA1L1E7C/pbs-datastore", paths)
-        self.assertIn("/mnt/pbo/WD-WXD2DA1L1E7C/pbs-datastore", paths)
-        self.assertIn("/mnt/pbo/WDC-WXD2DA1L1E7C/pbs-datastore", paths)
-        self.assertIn("/mnt/pbo/WDC_WXD2DA1L1E7C/pbs-datastore", paths)
+        self.assertIn("/mnt/pbo/WX12A3456789/pbs-datastore", paths)
+        self.assertIn("/mnt/pbo/WD-WX12A3456789/pbs-datastore", paths)
+        self.assertIn("/mnt/pbo/WDC-WX12A3456789/pbs-datastore", paths)
+        self.assertIn("/mnt/pbo/WDC_WX12A3456789/pbs-datastore", paths)
 
     def test_expected_pbo_datastore_mount_paths_include_decoded_hex_aliases(self):
         with patch("agent.main.default_mount_base_path", return_value=Path("/mnt/pbo")):
-            paths = {str(path).replace("\\", "/") for path in _expected_pbo_datastore_mount_paths("575844324441314C31453743")}
+            paths = {str(path).replace("\\", "/") for path in _expected_pbo_datastore_mount_paths("575831324133343536373839")}
 
-        self.assertIn("/mnt/pbo/575844324441314C31453743/pbs-datastore", paths)
-        self.assertIn("/mnt/pbo/WXD2DA1L1E7C/pbs-datastore", paths)
-        self.assertIn("/mnt/pbo/WD-WXD2DA1L1E7C/pbs-datastore", paths)
+        self.assertIn("/mnt/pbo/575831324133343536373839/pbs-datastore", paths)
+        self.assertIn("/mnt/pbo/WX12A3456789/pbs-datastore", paths)
+        self.assertIn("/mnt/pbo/WD-WX12A3456789/pbs-datastore", paths)
 
     def test_eject_refuses_unsafe_mount_paths(self):
         for path in [
@@ -419,8 +419,8 @@ class ExternalExportDatastoreCreateTests(TestCase):
             "/mnt/datastore",
             f"/mnt/datastore/{SOURCE_DATASTORE_NAME}",
             f"/mnt/datastore/{SOURCE_DATASTORE_NAME}/pbs-datastore",
-            "/tmp/WXD2DA1L1E7C/pbs-datastore",
-            "/mnt/pbo/WXD2DA1L1E7C/not-pbs",
+            "/tmp/WX12A3456789/pbs-datastore",
+            "/mnt/pbo/WX12A3456789/not-pbs",
         ]:
             with self.subTest(path=path), self.assertRaises(RuntimeError):
                 _assert_safe_pbo_datastore_mount_path(Path(path))
@@ -428,7 +428,7 @@ class ExternalExportDatastoreCreateTests(TestCase):
     def test_eject_busy_datastore_restarts_pbs_services_when_only_pbs_blocks_mount(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             base = Path(temp_dir)
-            mount = base / "WD-WXD2DA1L1E7C" / "pbs-datastore"
+            mount = base / "WD-WX12A3456789" / "pbs-datastore"
             mount.mkdir(parents=True)
             commands: list[list[str]] = []
 
@@ -459,8 +459,8 @@ class ExternalExportDatastoreCreateTests(TestCase):
                 patch("agent.main.subprocess.Popen", side_effect=_fake_sync_popen(commands)),
             ):
                 result = eject_dedicated_pbs_datastore_result(
-                    "WD-WXD2DA1L1E7C",
-                    "pbo-wd-wxd2da1l1e7c",
+                    "WD-WX12A3456789",
+                    "pbo-wd-wx12a3456789",
                     str(mount),
                     AgentSettings(),
                 )
@@ -474,8 +474,8 @@ class ExternalExportDatastoreCreateTests(TestCase):
     def test_fuser_parser_ignores_kernel_mount_and_accepts_truncated_pbs_process(self):
         output = (
             "                     USER        PID ACCESS COMMAND\n"
-            "/mnt/pbo/WD-WXD2DA1L1E7C/pbs-datastore:\n"
-            "                     root     kernel mount /mnt/pbo/WD-WXD2DA1L1E7C/pbs-datastore\n"
+            "/mnt/pbo/WD-WX12A3456789/pbs-datastore:\n"
+            "                     root     kernel mount /mnt/pbo/WD-WX12A3456789/pbs-datastore\n"
             "                     backup    13053 F.... proxmox-backup-\n"
         )
 
@@ -484,7 +484,7 @@ class ExternalExportDatastoreCreateTests(TestCase):
     def test_eject_busy_datastore_with_truncated_pbs_fuser_output_retries_umount(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             base = Path(temp_dir)
-            mount = base / "WD-WXD2DA1L1E7C" / "pbs-datastore"
+            mount = base / "WD-WX12A3456789" / "pbs-datastore"
             mount.mkdir(parents=True)
             commands: list[list[str]] = []
 
@@ -499,8 +499,8 @@ class ExternalExportDatastoreCreateTests(TestCase):
                 0,
                 "",
                 "                     USER        PID ACCESS COMMAND\n"
-                "/mnt/pbo/WD-WXD2DA1L1E7C/pbs-datastore:\n"
-                "                     root     kernel mount /mnt/pbo/WD-WXD2DA1L1E7C/pbs-datastore\n"
+                "/mnt/pbo/WD-WX12A3456789/pbs-datastore:\n"
+                "                     root     kernel mount /mnt/pbo/WD-WX12A3456789/pbs-datastore\n"
                 "                     backup    13053 F.... proxmox-backup-\n",
             )
             with (
@@ -516,8 +516,8 @@ class ExternalExportDatastoreCreateTests(TestCase):
                 patch("agent.main.subprocess.Popen", side_effect=_fake_sync_popen(commands)),
             ):
                 result = eject_dedicated_pbs_datastore_result(
-                    "WD-WXD2DA1L1E7C",
-                    "pbo-wd-wxd2da1l1e7c",
+                    "WD-WX12A3456789",
+                    "pbo-wd-wx12a3456789",
                     str(mount),
                     AgentSettings(),
                 )
@@ -532,7 +532,7 @@ class ExternalExportDatastoreCreateTests(TestCase):
     def test_exfat_coexistence_prepare_returns_loop_backed_target(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             mount = Path(temp_dir)
-            target = mount / "proxmox-backup-orchestrator" / "WD-WXD2DA1L1E7C" / "pbs-datastore"
+            target = mount / "proxmox-backup-orchestrator" / "WD-WX12A3456789" / "pbs-datastore"
             settings = AgentSettings(loop_datastore_size_gb=50)
             commands: list[list[str]] = []
 
@@ -550,19 +550,19 @@ class ExternalExportDatastoreCreateTests(TestCase):
         self.assertTrue(result["loop_backed"])
         self.assertEqual(
             result["actual_target_path"],
-            str((mount / "proxmox-backup-orchestrator" / "WD-WXD2DA1L1E7C" / "loop-pbs-datastore").resolve()),
+            str((mount / "proxmox-backup-orchestrator" / "WD-WX12A3456789" / "loop-pbs-datastore").resolve()),
         )
         self.assertEqual(result["target_path"], result["actual_target_path"])
         self.assertEqual(
             result["loop_image_path"],
-            str((mount / "proxmox-backup-orchestrator" / "WD-WXD2DA1L1E7C" / "images" / "pbs-export.ext4").resolve()),
+            str((mount / "proxmox-backup-orchestrator" / "WD-WX12A3456789" / "images" / "pbs-export.ext4").resolve()),
         )
         self.assertIn(["truncate", "-s", "50G", result["loop_image_path"]], commands)
 
     def test_ext4_coexistence_prepare_keeps_direct_target(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             mount = Path(temp_dir)
-            target = mount / "proxmox-backup-orchestrator" / "WD-WXD2DA1L1E7C" / "pbs-datastore"
+            target = mount / "proxmox-backup-orchestrator" / "WD-WX12A3456789" / "pbs-datastore"
             with patch("agent.main.filesystem_type_for_path", return_value="ext4"):
                 result = prepare_external_datastore_result(str(mount), str(target), "coexistence", AgentSettings())
 
@@ -765,7 +765,7 @@ class ExternalExportDatastoreCreateTests(TestCase):
                     stdout = json.dumps(
                         [
                             {"name": "source-store", "path": "/srv/source-store"},
-                            {"name": "pbo-wd-wxd2da1l1e7c", "path": str(target)},
+                            {"name": "pbo-wd-wx12a3456789", "path": str(target)},
                         ]
                     )
                     return SubprocessResult(command, 0, stdout, "")
@@ -792,14 +792,14 @@ class ExternalExportDatastoreCreateTests(TestCase):
                     "source-store",
                     "dedicated",
                     settings,
-                    target_datastore_name="pbo-wd-wxd2da1l1e7c",
+                    target_datastore_name="pbo-wd-wx12a3456789",
                     persist_target_datastore=True,
                 )
 
         self.assertTrue(result["success"])
         self.assertIn(["/usr/sbin/proxmox-backup-manager", "sync-job", "remove", "pbo-export-sync-old"], calls)
         self.assertIn(["/usr/sbin/proxmox-backup-manager", "remote", "remove", "pbo-export-remote-old"], calls)
-        self.assertNotIn(["/usr/sbin/proxmox-backup-manager", "datastore", "remove", "pbo-wd-wxd2da1l1e7c"], calls)
+        self.assertNotIn(["/usr/sbin/proxmox-backup-manager", "datastore", "remove", "pbo-wd-wx12a3456789"], calls)
 
     def test_export_refuses_cleanup_when_old_temp_sync_job_is_running(self):
         with tempfile.TemporaryDirectory() as temp_dir:
@@ -810,7 +810,7 @@ class ExternalExportDatastoreCreateTests(TestCase):
                     stdout = json.dumps(
                         [
                             {"name": "source-store", "path": "/srv/source-store"},
-                            {"name": "pbo-wd-wxd2da1l1e7c", "path": str(target)},
+                            {"name": "pbo-wd-wx12a3456789", "path": str(target)},
                         ]
                     )
                     return SubprocessResult(command, 0, stdout, "")
@@ -836,7 +836,7 @@ class ExternalExportDatastoreCreateTests(TestCase):
                     "source-store",
                     "dedicated",
                     settings,
-                    target_datastore_name="pbo-wd-wxd2da1l1e7c",
+                    target_datastore_name="pbo-wd-wx12a3456789",
                     persist_target_datastore=True,
                 )
 
@@ -941,7 +941,7 @@ def _dedicated_test_disk() -> dict[str, object]:
         "kname": "sdc",
         "path": "/dev/sdc",
         "type": "disk",
-        "serial": "WD-WXD2DA1L1E7C",
+        "serial": "WD-WX12A3456789",
         "size": "3.6T",
         "mountpoint": None,
         "children": [

@@ -77,7 +77,7 @@ class EjectNotFinishedTests(TestCase):
         Base.metadata.create_all(self.engine)
         self.session = Session(self.engine)
         self.disk = ExternalDisk(
-            serial_number="WD-WXD2DA1L1E7C",
+            serial_number="WD-WX12A3456789",
             display_name="Western Digital Game Drive",
             capacity_gb=0,
             connected=True,
@@ -91,8 +91,8 @@ class EjectNotFinishedTests(TestCase):
             pbs_visible=True,
             pbs_handoff_slot="usb0",
             pbs_device_path="/dev/sdc",
-            pbs_datastore_name="pbo-wd-wxd2da1l1e7c",
-            pbs_mount_path="/mnt/pbo/WD-WXD2DA1L1E7C/pbs-datastore",
+            pbs_datastore_name="pbo-wd-wx12a3456789",
+            pbs_mount_path="/mnt/pbo/WD-WX12A3456789/pbs-datastore",
         )
         self.session.add(self.disk)
         self.session.commit()

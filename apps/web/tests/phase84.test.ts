@@ -67,7 +67,7 @@ const run = (overrides: Partial<RunLike> = {}): RunLike => ({
   current_step: "vzdump",
   progress_percent: 40,
   source_datastore: "pve",
-  target_path: "/mnt/pbo/wxd2da1l1e7c",
+  target_path: "/mnt/pbo/wx12a3456789",
   machines: [done("vm/100", 2 * GIB), machine("ct/101", { status: "running", started_at: "2026-12-24T10:02:00", written_bytes: GIB }), machine("vm/102")],
   ...overrides,
 });
@@ -223,7 +223,7 @@ const visible = (markup: string) => markup.replace(/<[^>]+>/g, " ").replace(/&#x
 
 const disk = {
   id: 7,
-  serial_number: "WXD2DA1L1E7C",
+  serial_number: "WX12A3456789",
   display_name: "Rotation A",
   model_name: "WD Elements",
   capacity_gb: 465,

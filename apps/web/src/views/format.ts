@@ -99,6 +99,12 @@ export function formatDay(iso: string, lang: Lang, timeZone?: string): string {
   return text.charAt(0).toUpperCase() + text.slice(1);
 }
 
+/** The same inside a sentence: "dimanche 22 nov." / "Sunday 22 Nov" (English keeps its capitals). */
+export function dayInSentence(iso: string, lang: Lang): string {
+  const text = formatDay(iso, lang);
+  return lang === "fr" ? text.toLowerCase() : text;
+}
+
 /** Sizes stored in GiB → "931 Gio" / "3,57 Tio" (src/units.ts, one convention). */
 export function formatSize(gb: number | null | undefined, lang: Lang): string {
   return formatGib(gb, lang);

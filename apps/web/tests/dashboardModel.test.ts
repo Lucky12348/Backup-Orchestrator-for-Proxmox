@@ -20,8 +20,8 @@ import { fill, formatSize, formatWhen } from "../src/views/format.ts";
 const NOW = new Date("2026-11-16T12:00:00Z");
 
 const disks: DiskLike[] = [
-  { id: 1, serial_number: "WXD2DA1L1E7C", display_name: "WD 4 To", capacity_gb: 4000, connected: true, trusted: true, filesystem_total_gb: 3660, filesystem_used_gb: 727 },
-  { id: 2, serial_number: "Z87CTEM3T", display_name: "Toshiba 3 To", capacity_gb: 3000, connected: false, trusted: true, status: "unplugged" },
+  { id: 1, serial_number: "WX12A3456789", display_name: "WD 4 To", capacity_gb: 4000, connected: true, trusted: true, filesystem_total_gb: 3660, filesystem_used_gb: 727 },
+  { id: 2, serial_number: "Q12ABCD3E", display_name: "Toshiba 3 To", capacity_gb: 3000, connected: false, trusted: true, status: "unplugged" },
   { id: 3, serial_number: "SANDISK1", display_name: "SanDisk", capacity_gb: 1000, connected: true, trusted: false, status: "new" },
 ];
 
@@ -63,9 +63,9 @@ test("current task first, else the last run", () => {
 
 test("next rotation: the earliest enabled occurrence, with its disk plugged or not", () => {
   const events = [
-    { id: 1, title: "Weekly", enabled: true, disk_serial: "z87-ctem3t", disk_label_or_model: null, next_occurrence_at: "2026-11-22T08:00:00Z", next_disk_serial: "z87-ctem3t" },
-    { id: 2, title: "Disabled", enabled: false, disk_serial: "WXD2DA1L1E7C", disk_label_or_model: null, next_occurrence_at: "2026-11-17T08:00:00Z", next_disk_serial: "WXD2DA1L1E7C" },
-    { id: 3, title: "Past", enabled: true, disk_serial: "WXD2DA1L1E7C", disk_label_or_model: null, next_occurrence_at: "2026-11-10T08:00:00Z", next_disk_serial: "WXD2DA1L1E7C" },
+    { id: 1, title: "Weekly", enabled: true, disk_serial: "q12-abcd3e", disk_label_or_model: null, next_occurrence_at: "2026-11-22T08:00:00Z", next_disk_serial: "q12-abcd3e" },
+    { id: 2, title: "Disabled", enabled: false, disk_serial: "WX12A3456789", disk_label_or_model: null, next_occurrence_at: "2026-11-17T08:00:00Z", next_disk_serial: "WX12A3456789" },
+    { id: 3, title: "Past", enabled: true, disk_serial: "WX12A3456789", disk_label_or_model: null, next_occurrence_at: "2026-11-10T08:00:00Z", next_disk_serial: "WX12A3456789" },
   ];
   assert.deepEqual(nextRotation(events, disks, NOW), {
     at: "2026-11-22T08:00:00Z",
@@ -78,13 +78,13 @@ test("next rotation: the earliest enabled occurrence, with its disk plugged or n
 });
 
 test("next rotation: the disk whose turn it is, not the first one of the rotation", () => {
-  const event = { id: 1, title: "Weekly", enabled: true, disk_serial: "WXD2DA1L1E7C", disk_label_or_model: "WD 4 To", next_occurrence_at: "2026-11-22T08:00:00Z" };
+  const event = { id: 1, title: "Weekly", enabled: true, disk_serial: "WX12A3456789", disk_label_or_model: "WD 4 To", next_occurrence_at: "2026-11-22T08:00:00Z" };
   const shown = (next_disk_serial: string) => {
     const next = nextRotation([{ ...event, next_disk_serial }], disks, NOW);
     return [next?.diskLabel, next?.diskId, next?.diskPlugged];
   };
-  assert.deepEqual(shown("WXD2DA1L1E7C"), ["WD 4 To", 1, true]);
-  assert.deepEqual(shown("Z87CTEM3T"), ["Toshiba 3 To", 2, false]);
+  assert.deepEqual(shown("WX12A3456789"), ["WD 4 To", 1, true]);
+  assert.deepEqual(shown("Q12ABCD3E"), ["Toshiba 3 To", 2, false]);
   assert.deepEqual(shown("SANDISK1"), ["SanDisk", 3, true]);
   assert.deepEqual(shown("GONE"), ["GONE", null, false], "never the name of the first disk");
 });

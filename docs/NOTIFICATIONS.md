@@ -69,7 +69,7 @@ PBO posts Apprise's JSON document, with PBO's own keys added:
 
 - `type`: `info`, `success`, `warning` or `failure`.
 - `level`: PBO's level (`info`, `warning` or `error`).
-- `link`: empty when no [public address](#links) is set.
+- `link`: empty when no [public address](#links-and-appearance) is set.
 - **Headers** you add are sent as is, e.g. `Authorization: Bearer …`. Their
   values are stored as secrets.
 

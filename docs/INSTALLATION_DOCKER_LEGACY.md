@@ -96,8 +96,8 @@ old in-app update center and its maintenance agent were removed in Phase 5j
 (see [MAINTENANCE.md](MAINTENANCE.md)).
 
 Start the app stack (run from the repository root; `--env-file .env` is
-required — see the note in `docs/setup.md` about why omitting it silently
-reverts settings like notifications to their defaults):
+required: without it, Compose looks for a `.env` next to the compose file, finds none,
+and starts with empty bootstrap settings):
 
 ```bash
 docker compose --env-file .env -f infra/docker/docker-compose.yml up -d --build

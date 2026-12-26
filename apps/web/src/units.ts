@@ -54,12 +54,17 @@ export function formatUsage(usedGib: number | null | undefined, totalGib: number
   return `${number(used / scale, usedDigits, lang)} / ${total} ${unit}`;
 }
 
-/** "42 %", "< 1 %" for a small non-zero share (never "0 %" for something there). */
+/** "42 %" in French, "42%" in English; "< 1 %" for a small non-zero share (never "0 %" for something there). */
 export function formatPercent(value: number | null | undefined, lang: Lang): string {
   if (value === null || value === undefined || Number.isNaN(value)) return "—";
-  const space = lang === "fr" ? " " : " ";
+  const space = lang === "fr" ? "\u202f" : "";
   if (value > 0 && value < 1) return `< 1${space}%`;
   return `${Math.round(Math.min(100, Math.max(0, value)))}${space}%`;
+}
+
+/** A whole percentage as it is given (progress): "42 %" in French, "42%" in English. */
+export function wholePercent(value: number, lang: Lang): string {
+  return `${value}${lang === "fr" ? " " : ""}%`;
 }
 
 /** Phase 5h.1, ONE formatter for every "used / total · %" (cards, dashboard,

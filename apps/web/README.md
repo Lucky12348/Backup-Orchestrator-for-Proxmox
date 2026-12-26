@@ -1,14 +1,15 @@
 # Web
 
-React + Vite frontend for the monitoring and orchestration dashboard.
+The interface of PBO: React, TypeScript and Vite. The API serves the built pages.
 
-## Run locally
+```bash
+npm ci
+npm run dev      # http://localhost:5173, sends /api to localhost:8000
+npm run build
+npm test
+```
 
-1. Install dependencies with `npm install`
-2. Start the dev server with `npm run dev`
-
-## Current scope
-
-- lightweight dashboard shell
-- language selector placeholder
-- placeholder cards for system coverage, removable disks, and backup history
+- `src/views`: the pages; `src/setup`: the first-run wizard; `src/runs`: the window of a run.
+- `src/styles/<style>`: what is specific to each of the four styles
+  ([DESIGN.md](../../docs/DESIGN.md)).
+- `src/i18n.ts`, `src/i18nDirect.ts`: every text, in English and French.

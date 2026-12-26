@@ -55,8 +55,7 @@ task asks you to change them):
 - `Makefile` targets `install`, `dev`, `lint`, `test` are placeholders (`@echo`).
   Use the per-app commands below instead.
 
-See `ROADMAP.md` for planned/known-missing work (CI, e2e tests, multi-user,
-auto-eject gaps, etc.) before assuming something is unimplemented by accident.
+See `ROADMAP.md` for known-missing work (multi-user, browser tests, etc.) before assuming something is unimplemented by accident.
 
 ## Architecture
 
@@ -1333,6 +1332,26 @@ Operator: `docs/INSTALLATION.md` "Updates". The door to root: `docs/SECURITY.md`
   only, then copied inside; python3 added; not root): about one minute. On Windows, only
   the short cases, one suite at a time.
 
+## Publishing a release (Phase 11, read before touching release.yml, CHANGELOG or the README)
+
+- Tag `v*` → `release.yml`: `release.sh check` (tag, notes) → the whole `ci.yml` (called,
+  `workflow_call`; a tag alone does not start CI) → build and `gh release create` with
+  `pbo-<version>.tar.gz`, its `.sha256` and `pbo-install.sh`. A suffix = preview.
+- `scripts/ci/release.sh` is the only place that names the published files and what the
+  archive leaves out (`NOT_INSTALLED`). **Never use `export-ignore`**: it also changes the
+  archive of a commit, which the bench downloads and compares.
+- The notes are the section `## <version>` of `CHANGELOG.md`; empty or missing = nothing is
+  published. PBO shows them as text, 4000 characters at most, without relative links.
+- `scripts/ci/check-docs.py` checks each relative link and anchor of every `*.md`, and that
+  the commands of `README.md` and `docs/INSTALLATION.md` name published files and the newest
+  version of the changelog. `scripts/ci/test-release.sh` tests both the notes and the archive.
+- The documentation links of the UI follow the installed version (`about.links`): the tag of
+  a release, else `main`.
+- UI in English: no space before "%" (`units.formatPercent`, `wholePercent`), days and months
+  keep their capital (`format.dayInSentence`). Never `.toLowerCase()` a date.
+- README and CHANGELOG are for users: simple words, no phase number, no promise that the code
+  does not keep. Development goes in `CONTRIBUTING.md`.
+
 ## Repository map
 
 - `apps/api` — FastAPI backend: routes, services, models, schemas, auth.
@@ -1380,7 +1399,7 @@ Operator: `docs/INSTALLATION.md` "Updates". The door to root: `docs/SECURITY.md`
   `docs/OPERATIONS.md`, `docs/SECURITY.md` first.
 
 Prefer targeted search (`rg "symbol-or-endpoint"`) over reading the whole repo.
-Treat source of truth as layered: runtime code first, then `README.md`, then
+Treat source of truth as layered: runtime code first, then this file, then
 `docs/*.md`.
 
 ## Backend deep-dive (FastAPI orchestration)
@@ -1410,7 +1429,7 @@ Sensitive areas — read the code and tests carefully before touching:
 - `disk_*`, `disks.py`, `disk_handoff.py`, `disk_eject.py` — destructive or hardware-adjacent workflows.
   Note: eject today only supports disks that are `dedicated_backup_disk` or
   `prepared_as_pbs_datastore` (see `disk_eject.py`); there is currently no eject
-  path for coexistence-mode disks — see `ROADMAP.md`.
+  path for coexistence-mode disks (legacy PBS agent only) — see `ROADMAP.md`.
 - `planning*` — scheduler behavior, reminders, planning assumptions. Auto-eject
   after a successful run is currently wired only through
   `ScheduledBackupEvent.auto_eject_after_success` in `planning_scheduler.py`,
@@ -1490,8 +1509,8 @@ build) → stop → `pg_dump` to `/var/backups/pbo` → swap `/opt/pbo` ↔
 agent installed by `install.sh` is **not** a git checkout: it is updated by
 its self-update (Phase 5g: the app pushes its build, see "Agent self-update"
 below; `update` ends with `python -m app.agent_update_cli`); an agent older
-than the self-update needs its install command once more. Releases: tag `v*`
-→ `.github/workflows/release.yml` publishes `pbo-<version>.tar.gz` (+ sha256).
+than the self-update needs its install command once more. Releases: see
+"Publishing a release".
 Settings › About shows the installed version (`VERSION` file) and whether a
 newer release exists (`services/about.py`, GitHub, cached 6 h).
 
@@ -1599,7 +1618,7 @@ rule), and a
 `docker build` of the API image. `.github/workflows/release.yml` builds
 the release archive on `v*` tags.
 No e2e framework (no Playwright/Cypress) exists for the web app. Several
-routes/services have no dedicated test file — see `ROADMAP.md` before claiming
+routes/services have no dedicated test file — look before claiming
 a change is "fully tested."
 
 ## Safety notes

@@ -13,6 +13,7 @@ import { CancelRunButton, canCancel, cancelKind, cancelText, isStopping, useCanc
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "../components/ui/dialog";
 import { cn } from "../components/ui/utils";
 import type { Language, TranslationDictionary } from "../i18n";
+import { wholePercent } from "../units";
 import { useRunMonitor } from "./RunMonitor";
 import { isCancelledRun } from "./runState";
 import {
@@ -280,7 +281,7 @@ export function RunView({ run: loaded, t, language }: { run: RunLike; t: Transla
               {fill(copied.done > 1 ? t.direct.run.copiedMany : t.direct.run.copiedOne, copied)}
             </span>
           ) : direct && run.status === "failed" ? null : (
-            <span className="text-[36px] font-semibold leading-none tracking-[-0.03em]" data-percent={Math.floor(percent)}>{Math.floor(percent)} %</span>
+            <span className="text-[36px] font-semibold leading-none tracking-[-0.03em]" data-percent={Math.floor(percent)}>{wholePercent(Math.floor(percent), lang)}</span>
           )}
           {statsLine ? <span className="text-[13px] text-muted" data-stats>{statsLine}</span> : null}
         </div>
@@ -491,7 +492,7 @@ function machineFacts(row: ResourceRow, t: TranslationDictionary, lang: "fr" | "
       return [formatBytes(machine.size_bytes, lang), machine.verify_result ? t.direct.verify.result[machine.verify_result] : null, duration].filter(Boolean).join(" · ");
     case "running":
       return [
-        machine.percent !== null ? `${Math.floor(machine.percent)} %` : null,
+        machine.percent !== null ? wholePercent(Math.floor(machine.percent), lang) : null,
         machine.written_bytes ? fill(machine.status === "done" ? text.read : text.written, { size: formatBytes(machine.written_bytes, lang) }) : null,
         formatRate(machine.speed, lang),
         machine.status === "done" ? null : duration,

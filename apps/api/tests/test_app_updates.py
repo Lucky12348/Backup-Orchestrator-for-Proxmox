@@ -127,6 +127,14 @@ def test_update_runs_the_same_code_alone():
     assert subprocess.run([*command, "compare", "v1.0.0-beta.2", "v1.0.0-beta.10"], capture_output=True, text=True, check=True).stdout.strip() == "-1"
 
 
+@pytest.mark.parametrize(
+    ("installed", "ref"),
+    [("v1.0.0-beta.1", "v1.0.0-beta.1"), ("v1.2.0", "v1.2.0"), ("main@1a2b3c4", "main"), ("local-20261226120000", "main"), ("dev", "main")],
+)
+def test_the_documentation_is_the_one_of_the_installed_version(installed, ref):
+    assert about.links(installed)["docs"] == f"https://github.com/{about.REPOSITORY}/tree/{ref}/docs"
+
+
 def test_notes_are_plain_text():
     notes, cut = about.plain_notes('## News\r\n<img src="https://evil/x.png"><script>alert(1)</script>\n![shot](https://evil/y.png) see [docs](https://x) <!-- hidden\n --> 1 < 2')
     assert "<img" not in notes and "script>" not in notes and "https://" not in notes and "hidden" not in notes
