@@ -1,6 +1,7 @@
 """Backup modes (Phase 8.2): who does the work of a run.
 
-`BACKUP_MODE` is chosen at installation and never changes afterwards:
+`BACKUP_MODE` is chosen in the first-run wizard (services/backup_mode.py) and never
+changes once it is finished. Before the choice there is no engine at all:
 
 * "pbs"    the USB disk is handed to the PBS VM, PBS copies its datastore onto
            it (`engines/pbs.py`). `PBS_MODE` (api | agent) is a detail of it;

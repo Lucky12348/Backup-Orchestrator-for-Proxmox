@@ -1,8 +1,9 @@
 """First-run wizard: progress (setup_progress) and automatic provisioning.
 
-Steps: admin → agent → pve → pbs → done. The admin step is implicit (done
-once an account exists); the others are stored server-side so a reload
-resumes where the operator left off. Only non-secret results are kept in
+Steps: admin → mode → agent → pve → pbs → notifications → checks → done. The
+admin step is implicit (done once an account exists); "mode" only exists on a new
+install (services/backup_mode.py) and "pbs" only in this mode. The others are
+stored server-side so a reload resumes where the operator left off. Only non-secret results are kept in
 `setup_progress.data`; tokens go to `app_settings` (encrypted).
 """
 
@@ -22,6 +23,7 @@ import httpx
 from sqlalchemy.orm import Session
 
 from app.models.setup_progress import SetupProgress
+from app.services import backup_mode, setup_checks
 from app.services.agent_registry import active_agent
 from app.services.engines import get_engine
 from app.services.host_agent import HostAgentClient, HostAgentError
@@ -40,14 +42,14 @@ from app.services.users import has_users
 
 logger = logging.getLogger(__name__)
 
-# "notifications" is prepared for an optional step (hidden in the UI for now).
-STEPS = ("admin", "agent", "pve", "pbs", "notifications", "done")
+STEPS = ("admin", "mode", "agent", "pve", "pbs", "notifications", "checks", "done")
 PROGRESS_ID = 1
 MAX_PROGRESS_BYTES = 32_000
 _SECRET_MARKERS = ("secret", "password", "passwd", "ticket")
 
 # Names and privileges shown in the "manual configuration" commands. The PVE
-# list must match apps/agent/src/agent/pve_access.py (checked by a test).
+# list must match apps/agent/src/agent/pve_access.py (checked by a test). Both backup
+# modes need every one of them, each for its own reasons: docs/PERMISSIONS.md.
 PVE_USER = "pbo@pve"
 PVE_TOKEN_NAME = "pbo"
 PVE_ROLE = "PBO"
@@ -114,7 +116,7 @@ def setup_completed(db: Session) -> bool:
     row = _row(db)
     if row is not None:
         return row.completed_at is not None
-    return has_users(db) and _legacy_configured(db)
+    return not backup_mode.is_open(db) and has_users(db) and _legacy_configured(db)
 
 
 def current_step(db: Session) -> str:
@@ -123,6 +125,8 @@ def current_step(db: Session) -> str:
     if setup_completed(db):
         return "done"
     row = _row(db)
+    if backup_mode.is_open(db) and not backup_mode.chosen(db):
+        return "mode"  # nothing else can be done before
     step = row.current_step if row is not None else "agent"
     return step if step in STEPS[1:] else "agent"
 
@@ -132,7 +136,7 @@ def get_progress(db: Session) -> dict[str, Any]:
     return {
         "current_step": current_step(db),
         "completed": setup_completed(db),
-        "backup_mode": effective_settings(db).backup_mode,
+        **backup_mode.state(db),
         "data": _load_data(row),
         "updated_at": row.updated_at if row is not None else None,
     }
@@ -159,12 +163,39 @@ def save_progress(db: Session, *, step: str | None = None, data: dict[str, Any] 
     return get_progress(db)
 
 
+def forget_progress(db: Session, key: str) -> None:
+    """Part of the change of mode: the caller commits."""
+    row = _row(db)
+    data = _load_data(row)
+    if row is not None and data.pop(key, None) is not None:
+        row.data = json.dumps(data, separators=(",", ":"), default=str)
+
+
+def choose_mode(db: Session, mode: str) -> dict[str, Any]:
+    try:
+        backup_mode.choose(db, mode)
+    except backup_mode.ModeRefused as exc:
+        raise SetupError(exc.code, str(exc), status_code=409) from None
+    return save_progress(db, step="agent")
+
+
 def complete_setup(db: Session) -> dict[str, Any]:
+    if setup_completed(db):
+        return get_progress(db)
+    with backup_mode.lock:
+        return _complete_setup(db)
+
+
+def _complete_setup(db: Session) -> dict[str, Any]:
+    if backup_mode.is_open(db) and not backup_mode.chosen(db):
+        raise SetupError("mode_missing", "Choose how the backups are made first.", status_code=409)
     settings = effective_settings(db)
     if not (settings.pve_api_url and settings.pve_api_token_id and stored_secret(db, "PVE_API_TOKEN_SECRET")):
-        raise SetupError("pve_missing", "Connect Proxmox VE first (step 3).")
+        raise SetupError("pve_missing", "Connect Proxmox VE first.")
     if get_engine().uses_pbs and not (settings.pbs_api_url and settings.pbs_token_id and settings.pbs_datastore):
-        raise SetupError("pbs_missing", "Connect PBS and choose the source datastore first (step 4).")
+        raise SetupError("pbs_missing", "Connect PBS and choose the source datastore first.")
+    if any(item["status"] != "ok" for item in setup_checks.run_all(settings)):
+        raise SetupError("checks_failed", "A check still fails: nothing is finished yet.", status_code=409)
     progress = save_progress(db, step="done")
     row = _row(db)
     if row is not None and row.completed_at is None:
@@ -194,7 +225,7 @@ def agent_status(db: Session) -> dict[str, Any]:
 def host_agent_client(db: Session) -> HostAgentClient:
     settings = effective_settings(db)
     if not settings.host_agent_fingerprint or not settings.host_agent_base_url:
-        raise SetupError("agent_missing", "No host agent is registered yet: finish step 2 (agent installation) first.")
+        raise SetupError("agent_missing", "No host agent is registered yet: install it first.")
     return HostAgentClient(
         base_url=settings.host_agent_base_url,
         token=settings.host_agent_token,
@@ -210,7 +241,7 @@ def _agent_error(exc: HostAgentError, action: str) -> SetupError:
         return SetupError(
             "agent_outdated",
             f"The host agent does not support {action}: it predates this version. "
-            "Re-run its install command (step 2) to update it, or use the manual configuration.",
+            "Re-run its install command to update it, or use the manual configuration.",
             status_code=502,
         )
     if exc.status_code is None:
@@ -223,7 +254,7 @@ def _agent_error(exc: HostAgentError, action: str) -> SetupError:
     return SetupError("agent_failed", f"The host agent could not complete {action}: {exc}", status_code=502)
 
 
-# --- Step 3: Proxmox VE -------------------------------------------------------
+# --- Proxmox VE -------------------------------------------------------
 
 
 def provision_pve(
@@ -311,7 +342,7 @@ def record_manual_pve(db: Session) -> dict[str, Any]:
     return summary
 
 
-# --- Step 4: PBS --------------------------------------------------------------
+# --- PBS --------------------------------------------------------------
 
 
 def _port_open(address: str, port: int = 8007, timeout: float = 1.5) -> bool:
@@ -334,7 +365,7 @@ def pbs_candidates(
     settings = effective_settings(db)
     secret = stored_secret(db, "PVE_API_TOKEN_SECRET")
     if not (settings.pve_api_url and settings.pve_api_token_id and secret):
-        raise SetupError("pve_missing", "Connect Proxmox VE first (step 3).")
+        raise SetupError("pve_missing", "Connect Proxmox VE first.")
     try:
         probe = probe_proxmox(
             settings.pve_api_url, settings.pve_api_token_id, secret,

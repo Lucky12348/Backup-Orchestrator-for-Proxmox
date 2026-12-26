@@ -846,3 +846,17 @@ def test_an_identifier_holding_pve_does_not_hide_the_disk():
     node = report_node(serial, f"pbo-{key}", f"/mnt/pbo/{key}")
     node["children"][0]["mountpoint"] = f"/mnt/pbo/{key}"  # not encrypted
     assert get_exclusion_reason(node, {}) is None
+
+
+def test_the_tools_this_host_lacks_are_named_with_their_package():
+    """Phase 8.6: the last check of the setup wizard."""
+    assert direct_disk.missing_tools(lambda tool: f"/usr/sbin/{tool}") == []
+    lacking = direct_disk.missing_tools(lambda tool: None if tool == "cryptsetup" else tool)
+    assert lacking == [{"tool": "cryptsetup", "package": "cryptsetup"}]
+
+
+@pytest.mark.parametrize(("role", "expected"), [("host", [{"tool": "x", "package": "y"}]), ("pbs", [])])
+def test_the_version_tells_the_missing_tools(monkeypatch, role, expected):
+    monkeypatch.setattr(server, "missing_tools", lambda: [{"tool": "x", "package": "y"}])
+    settings = server.AgentSettings(**{**server.get_settings().__dict__, "role": role})
+    assert server.version(None, settings)["missing_tools"] == expected

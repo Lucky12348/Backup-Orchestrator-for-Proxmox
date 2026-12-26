@@ -80,6 +80,11 @@ class ScheduledBackupEventUpdate(BaseModel):
     verify_after_backup: bool | None = None
 
 
+class ScheduledDiskRead(UTCDateTimeModel):
+    disk_serial: str
+    scheduled_for: datetime
+
+
 class ScheduledBackupEventRead(UTCDateTimeModel, ScheduledBackupEventBase):
     id: int
     last_status: str | None = None
@@ -87,6 +92,9 @@ class ScheduledBackupEventRead(UTCDateTimeModel, ScheduledBackupEventBase):
     last_completed_at: datetime | None = None
     deleted_at: datetime | None = None
     next_occurrence_at: datetime | None = None
+    # The disk expected at `next_occurrence_at` (rotation), and the next date of each disk.
+    next_disk_serial: str | None = None
+    upcoming_disks: list[ScheduledDiskRead] = []
     # What "Skip the next occurrence" cancels (the one waiting now, else the next).
     skip_occurrence_at: datetime | None = None
     last_backup_run_id: int | None = None

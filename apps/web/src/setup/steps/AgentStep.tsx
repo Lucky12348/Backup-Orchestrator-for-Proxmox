@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ArrowRight, CheckCircle2, Loader2, RefreshCw } from "lucide-react";
+import { ArrowLeft, ArrowRight, CheckCircle2, Loader2, RefreshCw } from "lucide-react";
 
 import { Button } from "../../components/ui/button";
 import { CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "../../components/ui/card";
@@ -10,11 +10,11 @@ import { CommandBlock, ErrorAlert, Fingerprint, useText } from "../shared";
 const POLL_MS = 3000;
 
 /**
- * Step 2 — the pairing code is generated automatically, the two commands are
+ * The pairing code is generated automatically, the two commands are
  * shown in a selectable block (no copy button: uBlock "ClickFix"), and the
  * screen waits live for the agent's first heartbeat.
  */
-export function AgentStep({ onNext }: { onNext: () => void }) {
+export function AgentStep({ onNext, onBack }: { onNext: () => void; onBack?: () => void }) {
   const text = useText();
   const [status, setStatus] = useState<SetupAgentStatus | null>(null);
   const [pairing, setPairing] = useState<AgentPairing | null>(null);
@@ -143,7 +143,13 @@ export function AgentStep({ onNext }: { onNext: () => void }) {
           </button>
         ) : null}
       </CardContent>
-      <CardFooter className="justify-end">
+      <CardFooter className={onBack ? undefined : "justify-end"}>
+        {onBack ? (
+          <Button variant="ghost" onClick={onBack}>
+            <ArrowLeft />
+            {text.back}
+          </Button>
+        ) : null}
         <Button onClick={onNext} disabled={!connected}>
           {text.continue}
           <ArrowRight />

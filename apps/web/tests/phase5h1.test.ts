@@ -80,13 +80,12 @@ test("history: pages of N, a type filter", () => {
   assert.equal(historyPage(items, "repair", 5).items.length, 0);
 });
 
-test("next rotation: the earliest enabled planning naming the disk (rotation included)", () => {
+test("next rotation: the earliest date that expects this disk, not the next date of its planning", () => {
   const disk = { id: 1, serial_number: "PBOTESTA", serial_aliases: [] };
-  const events = [
-    { enabled: true, disk_serial: "OTHER", rotation_disk_serials: ["OTHER", "PBOTEST-a"], next_occurrence_at: "2026-11-20T03:00:00Z" },
-    { enabled: true, disk_serial: "PBOTESTA", next_occurrence_at: "2026-11-25T03:00:00Z" },
-    { enabled: false, disk_serial: "PBOTESTA", next_occurrence_at: "2026-11-18T03:00:00Z" },
-  ];
-  assert.equal(nextRotationFor(disk, events), "2026-11-20T03:00:00Z");
+  const at = (disk_serial: string, day: number) => ({ disk_serial, scheduled_for: `2026-11-${day}T03:00:00Z` });
+  const rotation = { enabled: true, upcoming_disks: [at("OTHER", 20), at("PBOTEST-a", 27)] };
+  assert.equal(nextRotationFor(disk, [rotation]), "2026-11-27T03:00:00Z");
+  assert.equal(nextRotationFor(disk, [{ enabled: true, upcoming_disks: [at("OTHER", 20), at("THIRD", 22), at("PBOTESTA", 24)] }]), "2026-11-24T03:00:00Z");
+  assert.equal(nextRotationFor(disk, [rotation, { enabled: true, upcoming_disks: [at("PBOTESTA", 25)] }, { enabled: false, upcoming_disks: [at("PBOTESTA", 18)] }]), "2026-11-25T03:00:00Z");
   assert.equal(nextRotationFor(disk, []), null);
 });

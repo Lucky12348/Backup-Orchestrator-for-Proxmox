@@ -2,6 +2,8 @@
 // Appearance, Backups defaults), stored server-side, applied to the .pbo-ui
 // root. Pure (node:test).
 
+import { FALLBACK_STYLE, readStyle, type UiStyle } from "../styles/styleModel.ts";
+
 export type ThemeChoice = "system" | "light" | "dark";
 export type Accent = "steel" | "teal" | "green" | "amber" | "rose" | "violet";
 export type Density = "comfortable" | "compact";
@@ -24,6 +26,7 @@ export const ACCENT_SWATCH: Record<Accent, string> = {
 };
 
 export interface UiPrefs {
+  style: UiStyle;
   theme: ThemeChoice;
   accent: Accent;
   density: Density;
@@ -37,6 +40,7 @@ export interface UiPrefs {
 }
 
 export const DEFAULT_UI_PREFS: UiPrefs = {
+  style: FALLBACK_STYLE,
   theme: "system",
   accent: "steel",
   density: "comfortable",
@@ -51,6 +55,7 @@ export const DEFAULT_UI_PREFS: UiPrefs = {
 
 /** Setting key of each preference (SETTING_SPECS on the API side). */
 export const PREF_KEYS: Record<keyof UiPrefs, string> = {
+  style: "UI_STYLE",
   theme: "UI_THEME",
   accent: "UI_ACCENT",
   density: "UI_DENSITY",
@@ -69,6 +74,7 @@ export function prefsFromValues(values: Record<string, unknown>): UiPrefs {
   const d = DEFAULT_UI_PREFS;
   const bool = (key: string, fallback: boolean) => (typeof values[key] === "boolean" ? (values[key] as boolean) : fallback);
   return {
+    style: readStyle(values.UI_STYLE),
     theme: oneOf(values.UI_THEME, ["system", "light", "dark"] as const, d.theme),
     accent: oneOf(values.UI_ACCENT, ACCENTS, d.accent),
     density: oneOf(values.UI_DENSITY, ["comfortable", "compact"] as const, d.density),

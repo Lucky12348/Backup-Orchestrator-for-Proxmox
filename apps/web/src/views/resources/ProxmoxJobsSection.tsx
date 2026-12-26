@@ -101,7 +101,7 @@ export function ProxmoxJobsSection({
   }
 
   return (
-    <section id="proxmox-jobs" aria-label={text.title} className="flex flex-col gap-4 rounded-lg border border-solid border-border bg-surface p-5">
+    <section id="proxmox-jobs" aria-label={text.title} className="flex flex-col gap-4 pbo-card rounded-lg border border-solid border-border bg-surface p-5">
       <div className="flex flex-wrap items-center gap-3">
         <h2 className="m-0 flex-1 text-sm font-semibold">{text.title}</h2>
         <button type="button" className={ghost} onClick={() => setEditing({ mode: "create" })}>
@@ -309,7 +309,7 @@ function JobDialog({
           <button type="button" onClick={onClose} className="rounded-lg border border-solid border-border bg-subtle px-3.5 py-2 text-sm font-medium text-fg hover:brightness-110">
             {t.confirmDialogs.cancel}
           </button>
-          <button type="button" disabled={busy} onClick={() => void save()} className="rounded-lg border-0 bg-accent px-3.5 py-2 text-sm font-medium text-white hover:brightness-110 disabled:opacity-60">
+          <button type="button" disabled={busy} onClick={() => void save()} className="rounded-lg border-0 bg-accent px-3.5 py-2 text-sm font-medium text-accent-fg hover:brightness-110 disabled:opacity-60">
             {editing.mode === "create" ? text.createAction : text.save}
           </button>
         </div>
@@ -340,7 +340,7 @@ export function DayPills({ days, onToggle, lang }: { days: readonly DayCode[]; o
             onClick={() => onToggle(day)}
             className={cn(
               "h-9 w-9 rounded-full border border-solid text-[13px] font-semibold",
-              active ? "border-accent bg-accent text-white" : "border-border bg-transparent text-muted hover:border-border-strong hover:text-fg",
+              active ? "border-accent bg-accent text-accent-fg" : "border-border bg-transparent text-muted hover:border-border-strong hover:text-fg",
             )}
           >
             {PILL[lang][index]}

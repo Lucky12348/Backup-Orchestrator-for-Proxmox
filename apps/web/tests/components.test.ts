@@ -49,7 +49,7 @@ before(async () => {
         'export { ProxmoxJobsSection, DayPills } from "./src/views/resources/ProxmoxJobsSection";',
         'export { ChooseDatastoreDialog } from "./src/views/datastores/ChooseDatastoreDialog";',
         'export { PlanningDialog } from "./src/views/planning/PlanningDialog";',
-        'export { UserMenu } from "./src/shell/AppShellV2";',
+        'export { UserMenu } from "./src/shell/UserMenu";',
         'export { ChannelWizard } from "./src/views/notifications/ChannelWizard";',
         'export { ServiceGrid, EventsPicker, WhenFields } from "./src/views/notifications/ChannelForm";',
         'export { ChannelLogo } from "./src/views/notifications/ChannelLogo";',
@@ -282,7 +282,7 @@ test("DashboardView: protected block, next rotation, to do, rotation disks, last
         runs: [
           { id: 5, disk_id: 1, disk_name: "WD 4 To", status: "success", started_at: "2026-11-16T09:00:00Z", finished_at: "2026-11-16T10:00:00Z", current_step: "success", progress_percent: 100 },
         ],
-        events: [{ id: 1, title: "Rotation hebdo", enabled: true, disk_serial: "WXD2DA1L1E7C", disk_label_or_model: null, next_occurrence_at: "2026-11-22T08:00:00Z" }],
+        events: [{ id: 1, title: "Rotation hebdo", enabled: true, disk_serial: "WXD2DA1L1E7C", disk_label_or_model: null, next_occurrence_at: "2026-11-22T08:00:00Z", next_disk_serial: "WXD2DA1L1E7C" }],
         scheduledRuns: [],
         agentStatus: { status: "connected" },
         agentConfigured: true,
@@ -422,7 +422,7 @@ test("PlanningView: toolbar, views, calendars and the export button (FR)", () =>
 
 const planning = {
   id: 1, title: "Rotation A", enabled: true, disk_serial: "WD-A", disk_label_or_model: null, rotation_disk_serials: ["WD-A", "TOSH-B"],
-  next_occurrence_at: "2026-12-24T08:00:00Z", skip_occurrence_at: "2026-12-24T08:00:00Z", last_backup_run_id: 7, active_run: null,
+  next_occurrence_at: "2026-12-24T08:00:00Z", next_disk_serial: null, upcoming_disks: [], skip_occurrence_at: "2026-12-24T08:00:00Z", last_backup_run_id: 7, active_run: null,
 };
 const planningDisks = [
   { id: 1, serial_number: "WD-A", display_name: "WD 4 To", connected: true },
@@ -479,6 +479,9 @@ test("My plannings: name, date, disks, state and a visible menu button; useful w
   for (const part of ["Mes planifications", "Rotation A", "jeu. 24 déc. · 09:00", "WD-A", "TOSH-B", "Active", "Inactive"]) assert.ok(markup.includes(part), part);
   assert.equal(markup.match(/data-menu-button/g)?.length, 2);
   assert.ok(markup.indexOf("Rotation A") < markup.indexOf("Ancienne"));
+  // The disk after the date is the one expected then, not the first of the rotation.
+  const next = render([{ ...planning, title: "Rotation", next_disk_serial: "TOSH-B" }], "fr");
+  assert.ok(next.indexOf("TOSH-B") < next.indexOf("puis") && next.indexOf("puis") < next.indexOf("WD-A"));
   assert.ok(render([], "fr").includes("Créer une première planification"));
   assert.ok(render([], "en").includes("Create a first planning"));
 });

@@ -6,6 +6,7 @@ import { cn } from "../components/ui/utils";
 import type { TranslationDictionary } from "../i18n";
 import { loginMessage, waitText, type LoginFailure } from "../loginModel";
 import { LogoMark } from "../ui/Logo";
+import { useUiStyle } from "../styles/StyleProvider";
 import { useTheme } from "../ui/theme";
 
 interface LoginPageProps {
@@ -18,6 +19,7 @@ const LANGUAGES = ["fr", "en"] as const;
 export function LoginPage({ t }: LoginPageProps) {
   const { login, language, setLanguage, sessionExpired } = useAuth();
   const { preference, theme, cycle } = useTheme();
+  const { style } = useUiStyle();
   const text = t.login;
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
@@ -62,7 +64,7 @@ export function LoginPage({ t }: LoginPageProps) {
     "w-full rounded-lg border border-solid border-border-strong bg-bg px-3 py-2.5 text-sm text-fg outline-none placeholder:text-faint focus:border-accent disabled:opacity-60";
 
   return (
-    <div className="pbo-ui min-h-screen bg-bg text-fg" data-theme={theme}>
+    <div className="pbo-ui min-h-screen bg-bg text-fg" data-theme={theme} data-style={style}>
       <div className="mx-auto flex min-h-screen w-full max-w-[420px] flex-col px-4 pb-16 pt-6 sm:pt-10">
         <header className="mb-10 flex items-center justify-end gap-1">
           <div role="radiogroup" aria-label={t.shell.language} className="flex rounded-md border border-solid border-border p-0.5 text-xs font-medium">
@@ -99,7 +101,7 @@ export function LoginPage({ t }: LoginPageProps) {
           <p className="m-0 text-sm text-muted">{text.subtitleV2}</p>
         </div>
 
-        <form onSubmit={handleSubmit} className="mt-8 flex flex-col gap-4 rounded-lg border border-solid border-border bg-surface p-6" noValidate>
+        <form onSubmit={handleSubmit} className="mt-8 flex flex-col gap-4 pbo-card rounded-lg border border-solid border-border bg-surface p-6" noValidate>
           {sessionExpired && !error ? (
             <div role="status" className="flex gap-2.5 rounded-md bg-warning/15 p-3 text-[13px] leading-[1.45] text-warning-text">
               <Clock className="mt-0.5 h-4 w-4 flex-none" />
@@ -149,7 +151,7 @@ export function LoginPage({ t }: LoginPageProps) {
           <button
             type="submit"
             disabled={loading || locked || !username || !password}
-            className="mt-1 flex items-center justify-center gap-2 rounded-lg border-0 bg-accent px-4 py-2.5 text-sm font-medium text-white hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-50"
+            className="mt-1 flex items-center justify-center gap-2 rounded-lg border-0 bg-accent px-4 py-2.5 text-sm font-medium text-accent-fg hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-50"
           >
             {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : <LogIn className="h-4 w-4" />}
             {loading ? text.submittingV2 : text.submitV2}

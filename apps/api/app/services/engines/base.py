@@ -33,7 +33,7 @@ class BackupModeNotAvailable(HTTPException):
     code = "backup_mode_not_available"
 
     def __init__(self, mode: str) -> None:
-        self.message = f"Not available in the backup mode of this installation ({mode})."
+        self.message = f"Not available in the backup mode of this installation ({mode})." if mode else "The backup mode is not chosen yet."
         super().__init__(status_code=status.HTTP_409_CONFLICT, detail={"code": self.code, "message": self.message})
 
 

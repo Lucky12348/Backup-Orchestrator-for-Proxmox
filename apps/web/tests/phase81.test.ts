@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { translations } from "../src/i18n.ts";
-import { momentLabel, rotationOf, sortPlannings } from "../src/views/planning/calendarModel.ts";
+import { momentLabel, rotationFromNext, rotationOf, sortPlannings } from "../src/views/planning/calendarModel.ts";
 import { firstOccurrence, newPlanForm } from "../src/views/planning/planningForm.ts";
 
 const PARIS = "Europe/Paris";
@@ -27,6 +27,8 @@ test("plannings: active by next date, without a date, then inactive by name", ()
   assert.deepEqual(sorted.map((item) => item.title), ["Soon", "Later", "Once", "Disk 2", "Disk 10"]);
   assert.deepEqual(rotationOf({ disk_serial: "a", rotation_disk_serials: ["a", "b"] }), ["a", "b"]);
   assert.deepEqual(rotationOf({ disk_serial: "a", rotation_disk_serials: null }), ["a"]);
+  const from = (next_disk_serial: string | null, ...serials: string[]) => rotationFromNext({ disk_serial: "a", rotation_disk_serials: serials, next_disk_serial }).join("");
+  assert.deepEqual([from("a", "a", "b"), from("b", "a", "b"), from("b", "a", "b", "c"), from("c", "a", "b", "c"), from(null, "a", "b")], ["ab", "ba", "bca", "cab", "ab"]);
 });
 
 test("added from a day of the calendar: that day and hour come first, nothing before", () => {

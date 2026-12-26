@@ -29,11 +29,13 @@ from app.schemas.setup import (
     PveProvisionRead,
     SetupAdminCreate,
     SetupAgentStatusRead,
+    SetupCheckRead,
+    SetupModeChoice,
     SetupProgressRead,
     SetupProgressUpdate,
     SetupStatusRead,
 )
-from app.services import setup_wizard
+from app.services import backup_mode, setup_checks, setup_wizard
 from app.services.pbs_provisioning import PbsProvisionError, provision_pbs_access
 from app.services.settings_service import (
     effective_settings,
@@ -71,7 +73,7 @@ def _setup_error(exc: setup_wizard.SetupError) -> HTTPException:
 
 @public_router.get("/status", response_model=SetupStatusRead)
 def get_setup_status(db: DbSession) -> SetupStatusRead:
-    settings = effective_settings(db)
+    settings, mode = effective_settings(db), backup_mode.state(db)
     return SetupStatusRead(
         needs_setup=not has_users(db),
         proxmox_configured=bool(settings.pve_api_url and settings.pve_api_token_id and settings.pve_api_token_secret),
@@ -80,7 +82,9 @@ def get_setup_status(db: DbSession) -> SetupStatusRead:
         ),
         setup_completed=setup_wizard.setup_completed(db),
         current_step=setup_wizard.current_step(db),
-        backup_mode=settings.backup_mode,
+        backup_mode=mode["backup_mode"],
+        mode_step=mode["mode_step"],
+        ui_style=settings.ui_style,
     )
 
 
@@ -108,9 +112,8 @@ def create_admin(payload: SetupAdminCreate, response: Response, db: DbSession) -
         set_user_language(db, user.username, payload.language)
     if timezone_value:
         update_settings(db, {"TIMEZONE": timezone_value})
-    # A fresh install starts the wizard at the agent step.
     if not setup_wizard.setup_completed(db):
-        setup_wizard.save_progress(db, step="agent")
+        setup_wizard.save_progress(db, step="mode" if backup_mode.is_open(db) else "agent")
     return start_session(response, user.username, language=payload.language)
 
 
@@ -140,6 +143,21 @@ def complete(db: DbSession) -> SetupProgressRead:
         raise _setup_error(exc) from None
 
 
+@router.post("/mode", response_model=SetupProgressRead)
+def choose_mode(payload: SetupModeChoice, db: DbSession) -> SetupProgressRead:
+    """Without PBS, or with it: 409 once the wizard is finished or a disk prepared."""
+    try:
+        return SetupProgressRead(**setup_wizard.choose_mode(db, payload.mode))
+    except setup_wizard.SetupError as exc:
+        raise _setup_error(exc) from None
+
+
+@router.get("/checks", response_model=list[SetupCheckRead])
+def get_checks(db: DbSession) -> list[SetupCheckRead]:
+    """Read now, each time: "Check again" is the same request."""
+    return [SetupCheckRead(**item) for item in setup_checks.run_all(effective_settings(db))]
+
+
 @router.get("/agent", response_model=SetupAgentStatusRead)
 def get_agent(db: DbSession) -> SetupAgentStatusRead:
     return SetupAgentStatusRead(**setup_wizard.agent_status(db))
@@ -150,7 +168,7 @@ def get_manual_commands() -> ManualCommandsRead:
     return ManualCommandsRead(**setup_wizard.manual_commands())
 
 
-# --- Step 3: Proxmox VE (automatic) ---------------------------------------------
+# --- Proxmox VE (automatic) ---------------------------------------------
 
 
 @router.post("/pve/provision", response_model=PveProvisionRead)
@@ -161,7 +179,7 @@ def provision_pve(db: DbSession) -> PveProvisionRead:
         raise _setup_error(exc) from None
 
 
-# --- Step 4: PBS (automatic) -----------------------------------------------------
+# --- PBS (automatic) -----------------------------------------------------
 
 
 @router.get("/pbs/candidates", response_model=PbsCandidatesRead, dependencies=[PbsOnly])

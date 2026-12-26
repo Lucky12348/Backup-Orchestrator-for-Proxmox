@@ -1,6 +1,8 @@
 // B55: the ⌘K command palette, pure parts (node:test): entries, search,
 // grouping, keyboard selection.
 
+import type { UiStyle } from "../styles/styleModel.ts";
+
 export type PaletteGroup = "actions" | "pages" | "disks" | "guests" | "runs" | "settings";
 export const PALETTE_GROUPS: PaletteGroup[] = ["actions", "pages", "disks", "guests", "runs", "settings"];
 
@@ -12,6 +14,7 @@ export type PaletteTarget =
   | { kind: "restore"; guest?: string }
   | { kind: "run"; runId: number }
   | { kind: "theme"; value: "system" | "light" | "dark" }
+  | { kind: "style"; value: UiStyle }
   | { kind: "language"; value: "en" | "fr" };
 
 export interface PaletteEntry {

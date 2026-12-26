@@ -15,6 +15,7 @@ import {
   LayoutDashboard,
   Monitor,
   Moon,
+  Palette,
   Plug,
   Bell,
   Play,
@@ -36,6 +37,7 @@ import type { Language, TranslationDictionary } from "../i18n";
 import { openRunModal } from "../runs/openRun";
 import { isCancelledRun } from "../runs/runState";
 import type { ExternalBackupRun, ExternalDisk, VirtualMachine } from "../types";
+import { UI_STYLES } from "../styles/styleModel";
 import { useAppearance } from "../ui/AppearanceProvider";
 import { useErrorToast } from "../ui/toast";
 import { useCommands } from "../views/commands";
@@ -89,13 +91,15 @@ function iconOf(entry: PaletteEntry): typeof Search {
       return History;
     case "theme":
       return target.value === "dark" ? Moon : target.value === "light" ? Sun : Monitor;
+    case "style":
+      return Palette;
     case "language":
       return Languages;
   }
 }
 
 /** The header field (desktop) that opens the palette, shortcut shown. */
-export function PaletteButton({ t }: { t: TranslationDictionary }) {
+export function PaletteButton({ t, label = t.shell.search }: { t: TranslationDictionary; label?: string }) {
   const shortcut = shortcutLabel(typeof navigator === "undefined" ? "" : navigator.platform || navigator.userAgent);
   return (
     <>
@@ -107,7 +111,7 @@ export function PaletteButton({ t }: { t: TranslationDictionary }) {
         data-palette-open
       >
         <Search className="h-3.5 w-3.5" aria-hidden />
-        <span className="min-w-0 flex-1 truncate">{t.shell.search}</span>
+        <span className="min-w-0 flex-1 truncate">{label}</span>
         <kbd className="rounded border border-solid border-border-strong px-[5px] font-mono text-[11px]">{shortcut}</kbd>
       </button>
       <button
@@ -190,6 +194,9 @@ export function CommandPalette({
     result.push({ id: "action:new-channel", group: "actions", label: text.newChannel, keywords: text.newChannelKeywords, target: { kind: "navigate", to: `/notifications${NEW_CHANNEL_HASH}` }, suggested: true });
     for (const value of ["system", "light", "dark"] as const) {
       result.push({ id: `action:theme:${value}`, group: "actions", label: fill(text.theme, { theme: t.settingsV2.themes[value] }), keywords: text.themeKeywords, target: { kind: "theme", value } });
+    }
+    for (const value of UI_STYLES) {
+      result.push({ id: `action:style:${value}`, group: "actions", label: fill(text.style, { style: t.settingsV2.styles[value].name }), keywords: text.styleKeywords, target: { kind: "style", value } });
     }
     const otherLanguage = language === "fr" ? "en" : "fr";
     result.push({
@@ -297,6 +304,9 @@ export function CommandPalette({
           break;
         case "theme":
           await update({ theme: target.value });
+          break;
+        case "style":
+          await update({ style: target.value });
           break;
         case "language":
           onLanguageChange(target.value);

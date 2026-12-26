@@ -365,6 +365,13 @@ export function rotationOf(event: { disk_serial: string; rotation_disk_serials?:
   return event.rotation_disk_serials?.length ? event.rotation_disk_serials : [event.disk_serial];
 }
 
+/** The same disks from the one expected next: the list shows them after the next date. */
+export function rotationFromNext(event: Parameters<typeof rotationOf>[0] & { next_disk_serial: string | null }): string[] {
+  const serials = rotationOf(event);
+  const next = Math.max(0, serials.indexOf(event.next_disk_serial ?? ""));
+  return [...serials.slice(next), ...serials.slice(0, next)];
+}
+
 type Listed = { title: string; enabled: boolean; next_occurrence_at: string | null };
 
 /** Active first, by next date (without a date last); then the inactive ones by name. */

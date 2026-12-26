@@ -20,6 +20,7 @@ import type { Language, TranslationDictionary } from "../../i18n";
 import { ActionMenuButton, type MenuAction } from "../../ui/ActionMenu";
 import { useReconnect } from "../../useConnection";
 import { PageTitle } from "../../ui/PageTitle";
+import { PageBar } from "../../shell/areas";
 import { StatusDot } from "../../ui/StatusDot";
 import { StatusIcon } from "../../ui/StatusIcon";
 import { useErrorToast, useToast } from "../../ui/toast";
@@ -44,7 +45,7 @@ import {
   type WizardStep,
 } from "./notificationsModel";
 
-const section = "rounded-lg border border-solid border-border bg-surface";
+const section = "pbo-card rounded-lg border border-solid border-border bg-surface";
 const STATUSES: NotificationDelivery["status"][] = ["pending", "digest", "sent", "failed", "cancelled"];
 
 /** Opens the channel assistant (also from the ⌘K palette: "New channel"). */
@@ -156,14 +157,14 @@ export function NotificationsView({ language, t }: { language: Language; t: Tran
 
   return (
     <div className="flex flex-col gap-6">
-      <div className="flex flex-wrap items-center gap-3">
+      <PageBar>
         <PageTitle tip={text.info}>{text.title}</PageTitle>
         <span className="flex-1" />
         <button type="button" className={primary} disabled={!catalog} onClick={() => setWizard({ channel: null, step: "service" })} data-add-channel>
           <Plus className="h-4 w-4" />
           {text.add}
         </button>
-      </div>
+      </PageBar>
 
       <section className={section} aria-labelledby="channels-title">
         <h2 id="channels-title" className="m-0 border-0 border-b border-solid border-border px-4 py-3 text-sm font-semibold">

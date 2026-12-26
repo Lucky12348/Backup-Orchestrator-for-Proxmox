@@ -65,8 +65,9 @@ before(async () => {
 
 // --- Wizard, direct mode --------------------------------------------------------------
 const ABOUT_PBS = /PBS|Proxmox Backup Server|datastore/i;
-// Texts of the PBS step, and of the lines DoneStep only shows in PBS mode (rendered below).
-const PBS_ONLY = /^(pbs\.|steps\.pbs$|manual\.(introPbs|datastore)$|done\.(pbs|datastore|syncPbs)$|errors\.(pbs_\w+|bad_credentials|password_required|unknown_datastore|fingerprint_not_confirmed)$)/;
+// Texts of the PBS step, of the lines only shown in PBS mode (rendered below), and
+// of the step that offers both modes (Phase 8.6).
+const PBS_ONLY = /^(pbs\.|mode\.|steps\.pbs$|checks\.(onPbs$|labels\.pbs|problems\.pbs_)|manual\.(introPbs|datastore)$|done\.(pbs|datastore|syncPbs)$|errors\.(pbs_\w+|bad_credentials|password_required|unknown_datastore|fingerprint_not_confirmed)$)/;
 
 test("direct mode: no text of the wizard is about PBS, in both languages", () => {
   for (const lang of LANGS) {
@@ -89,7 +90,7 @@ test("direct mode: what each step shows is not about PBS either", () => {
     const card = { id: 1, revision: 1, title: "WD", serial: "S", capacityGb: 14, minSizeGb: 32, status: "rejected", rejectReason: "too_small", unplugged: false };
     const pve = { node: "pve", api_url: "https://pve:8006", fingerprint: "AA", token_id: "pbo@pve!pbo", vm_count: 3, ct_count: 1 };
     const steps = {
-      stepper: createElement(ui.Stepper, { steps: visibleSteps(true, true), current: "admin", labels: text.steps, ariaLabel: text.stepsLabel }),
+      stepper: createElement(ui.Stepper, { steps: visibleSteps(true, true, true), current: "admin", labels: text.steps, ariaLabel: text.stepsLabel }),
       admin: createElement(ui.AdminStep),
       agent: createElement(ui.AgentStep, { onNext: noop }),
       pve: createElement(ui.PveStep, { saved: pve, onSaved: noop, onBack: noop, onNext: noop }),

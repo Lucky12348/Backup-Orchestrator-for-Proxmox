@@ -43,7 +43,7 @@ class SettingSpec:
     group: str
     secret: bool = False
     choices: tuple[str, ...] | None = None
-    # Decided at installation: readable, never written by `update_settings`.
+    # Decided in the first-run wizard: readable, never written by `update_settings`.
     read_only: bool = False
 
 
@@ -98,6 +98,7 @@ SETTING_SPECS: tuple[SettingSpec, ...] = (
     _spec("UI_HOME_PAGE", str, "general", choices=("dashboard", "disks", "planning", "activity", "resources")),
     _spec("PUBLIC_URL", str, "general"),
     # Appearance
+    _spec("UI_STYLE", str, "appearance", choices=("classic", "bay")),
     _spec("UI_THEME", str, "appearance", choices=("system", "light", "dark")),
     _spec("UI_ACCENT", str, "appearance", choices=("steel", "teal", "green", "amber", "rose", "violet")),
     _spec("UI_DENSITY", str, "appearance", choices=("comfortable", "compact")),
@@ -197,8 +198,12 @@ def _deserialize(spec: SettingSpec, stored: str) -> Any:
 def load_overrides(db: Session) -> dict[str, Any]:
     """Stored values as `Settings` field overrides. Unreadable rows are skipped."""
     overrides: dict[str, Any] = {}
-    rows = db.scalars(select(AppSetting).where(AppSetting.key.in_(list(SPECS_BY_KEY)))).all()
+    rows = db.scalars(select(AppSetting).where(AppSetting.key.in_([*SPECS_BY_KEY, BACKUP_MODE_OPEN_KEY]))).all()
+    if any(row.key == BACKUP_MODE_OPEN_KEY for row in rows):
+        overrides["backup_mode"] = ""  # not chosen yet, unless a row below says so
     for row in rows:
+        if row.key == BACKUP_MODE_OPEN_KEY:
+            continue
         spec = SPECS_BY_KEY[row.key]
         if row.value is None:
             continue
@@ -222,7 +227,7 @@ def update_settings(db: Session, values: Mapping[str, Any], *, commit: bool = Tr
     for key, raw in values.items():
         spec = SPECS_BY_KEY[key]
         if spec.read_only:
-            raise SettingValidationError(f"{key}: decided at installation, it cannot be changed")
+            raise SettingValidationError(f"{key}: decided in the setup wizard, it cannot be changed here")
         if key == "TIMEZONE" and raw is not None:
             from app.core.timezones import InvalidTimezoneError, validate_timezone
 
@@ -339,27 +344,28 @@ def import_settings_from_env(db: Session, environ: Mapping[str, str]) -> list[st
     return imported
 
 
-EXPERIMENTAL_DIRECT_ENV = "PBO_EXPERIMENTAL_DIRECT"
+# Present while the backup mode belongs to the first-run wizard (services/backup_mode.py):
+# written once, at the first start of a new install. An install without it never
+# sees the step nor changes mode.
+BACKUP_MODE_OPEN_KEY = "meta.backup_mode_open"
 
 
-def ensure_backup_mode(db: Session, environ: Mapping[str, str] | None = None) -> str:
-    """Persist BACKUP_MODE once, "pbs" by default; it is stored so that a later
-    default can never move an existing install to another mode.
-
-    Tests only: PBO_EXPERIMENTAL_DIRECT=1 chooses "direct" until the first-run
-    wizard is finished. It never comes back, and an install already in use never
-    leaves "pbs"."""
+def ensure_backup_mode(db: Session) -> str:
+    """At startup. An install already in use gets "pbs" once and for all; a new one
+    has no mode ("") until the wizard asks. What is stored is never moved here."""
     row = db.get(AppSetting, "BACKUP_MODE")
-    stored = row.value if row is not None else None
-    wanted = BACKUP_MODE_DIRECT if (environ or {}).get(EXPERIMENTAL_DIRECT_ENV, "").strip() == "1" else BACKUP_MODE_PBS
-    if stored == BACKUP_MODE_DIRECT or stored and (wanted == stored or not _is_new_install(db)):
-        return stored
-    mode = wanted if _is_new_install(db) else BACKUP_MODE_PBS
-    db.merge(AppSetting(key="BACKUP_MODE", value=mode, is_secret=False))
+    if row is not None and row.value:
+        return row.value
+    if db.get(AppSetting, BACKUP_MODE_OPEN_KEY) is not None:
+        return ""
+    if _is_new_install(db):
+        db.add(AppSetting(key=BACKUP_MODE_OPEN_KEY, value="1", is_secret=False))
+        mode = ""
+    else:
+        db.merge(AppSetting(key="BACKUP_MODE", value=BACKUP_MODE_PBS, is_secret=False))
+        mode = BACKUP_MODE_PBS
     db.commit()
     invalidate_settings_cache()
-    if mode == BACKUP_MODE_DIRECT:
-        logger.warning("Backup mode \"direct\" chosen by %s: experimental, it cannot be changed afterwards.", EXPERIMENTAL_DIRECT_ENV)
     return mode
 
 
@@ -373,6 +379,13 @@ def _is_new_install(db: Session) -> bool:
         return False
     used = select(ExternalDisk.id).where(ExternalDisk.prepared_as_pbs_datastore.is_(True)).limit(1)
     return db.scalar(used) is None and db.scalar(select(ExternalBackupRun.id).limit(1)) is None
+
+
+def ensure_ui_style(db: Session) -> None:
+    """At startup, once: a new install opens with "bay", one already in use keeps the
+    interface it knows. Then only the operator changes it."""
+    if db.get(AppSetting, "UI_STYLE") is None:
+        update_settings(db, {"UI_STYLE": "bay" if _is_new_install(db) else "classic"})
 
 
 def ensure_pbs_mode(db: Session) -> str:

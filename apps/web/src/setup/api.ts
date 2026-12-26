@@ -1,5 +1,6 @@
 // API calls of the first-run wizard. Errors are WizardError {code, message}:
 // the UI maps codes to explanations, never shows raw JSON.
+import type { BackupMode } from "../backupMode";
 import { parseApiError, type WizardStep } from "./logic";
 
 export class WizardError extends Error {
@@ -68,10 +69,26 @@ export interface PbsSummary {
 }
 
 export interface SetupProgress {
-  backup_mode?: "pbs" | "direct";
+  /** null: not chosen yet. */
+  backup_mode?: BackupMode | null;
+  /** This installation chooses its mode in the wizard. */
+  mode_step?: boolean;
+  /** Why the choice cannot change any more (a code). */
+  mode_locked?: string | null;
+  /** PBO_BACKUP_MODE of the installation, while nothing is chosen. */
+  preselected_mode?: BackupMode | null;
   current_step: WizardStep;
   completed: boolean;
   data: { pve?: PveSummary; pbs?: PbsSummary; [key: string]: unknown };
+}
+
+/** One line of the checks before the end; the codes are translated (`checks` in i18n.ts). */
+export interface SetupCheck {
+  key: string;
+  status: "ok" | "failed" | "skipped";
+  code: string | null;
+  params: Record<string, string | number>;
+  commands: { where: "host" | "pbs"; command: string }[];
 }
 
 export interface SetupAgentStatus {
@@ -143,6 +160,8 @@ export const wizardApi = {
   status: () => call<SetupStatus>("/setup/status"),
   progress: () => call<SetupProgress>("/setup/progress"),
   setStep: (step: Exclude<WizardStep, "admin" | "done">) => call<SetupProgress>("/setup/progress", json("PUT", { step })),
+  chooseMode: (mode: BackupMode) => call<SetupProgress>("/setup/mode", json("POST", { mode })),
+  checks: () => call<SetupCheck[]>("/setup/checks"),
   complete: () => call<SetupProgress>("/setup/complete", json("POST")),
   agent: () => call<SetupAgentStatus>("/setup/agent"),
   pairing: () => call<AgentPairing>("/agents/pairing", json("POST")),

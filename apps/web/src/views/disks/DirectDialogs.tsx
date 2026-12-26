@@ -27,7 +27,7 @@ import {
 import { nameConfirmed } from "./diskModel";
 import { diskSecondary } from "./diskProfile";
 
-const primary = "flex items-center justify-center gap-2 rounded-lg border-0 bg-accent px-3.5 py-2 text-sm font-medium text-white hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-50";
+const primary = "flex items-center justify-center gap-2 rounded-lg border-0 bg-accent px-3.5 py-2 text-sm font-medium text-accent-fg hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-50";
 const danger = "flex items-center justify-center gap-2 rounded-lg border-0 bg-danger px-3.5 py-2 text-sm font-medium text-white hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-40";
 const secondary = "flex items-center justify-center gap-2 rounded-lg border border-solid border-border bg-subtle px-3.5 py-2 text-sm font-medium text-fg hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-50";
 

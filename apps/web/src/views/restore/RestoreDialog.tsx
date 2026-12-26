@@ -467,7 +467,7 @@ export function RestoreDialog({
             {t.confirmDialogs.cancel}
           </button>
           {preview?.needs_mount && !preview.reasons.length ? (
-            <button type="button" disabled={mounting} onClick={() => void mount()} className="flex items-center gap-2 rounded-lg border-0 bg-accent px-3.5 py-2 text-sm font-medium text-white hover:brightness-110 disabled:opacity-50" data-restore-mount>
+            <button type="button" disabled={mounting} onClick={() => void mount()} className="flex items-center gap-2 rounded-lg border-0 bg-accent px-3.5 py-2 text-sm font-medium text-accent-fg hover:brightness-110 disabled:opacity-50" data-restore-mount>
               {mounting ? <Loader2 className="h-4 w-4 animate-spin" /> : <HardDriveDownload className="h-4 w-4" />}
               {disk?.direct_disk?.encrypted ? text.unlockAction : text.mountAction}
             </button>
@@ -476,7 +476,7 @@ export function RestoreDialog({
               type="button"
               disabled={!ready}
               onClick={() => void start()}
-              className={cn("flex items-center gap-2 rounded-lg border-0 px-3.5 py-2 text-sm font-medium text-white hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-50", replace ? "bg-danger" : "bg-accent")}
+              className={cn("flex items-center gap-2 rounded-lg border-0 px-3.5 py-2 text-sm font-medium hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-50", replace ? "bg-danger text-white" : "bg-accent text-accent-fg")}
               data-restore-start
             >
               {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <ArchiveRestore className="h-4 w-4" />}

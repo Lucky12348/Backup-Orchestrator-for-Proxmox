@@ -4,7 +4,7 @@
 
 # Proxmox Backup Orchestrator
 
-Proxmox Backup Orchestrator is a specialized control plane for rotating external-disk backups in a small Proxmox VE and Proxmox Backup Server environment. It keeps the web UI and API inside an application VM while privileged disk, passthrough, and PBS datastore actions stay behind dedicated root agents on the Proxmox host and the PBS VM.
+Proxmox Backup Orchestrator (PBO) copies the VMs and containers of a small Proxmox VE host to USB disks that you rotate and keep elsewhere. It works with or without Proxmox Backup Server (PBS). The web UI and the API run in a container; what needs root on the Proxmox host goes through a small agent.
 
 ## Install
 
@@ -15,16 +15,36 @@ curl -fsSLO https://raw.githubusercontent.com/Lucky12348/Backup-Orchestrator-for
 bash pbo-install.sh
 ```
 
-Open `https://<lxc-ip>` and follow the setup wizard: admin account, host agent
-(two commands to run on the Proxmox host), then Proxmox VE and PBS are
-connected for you — no API token to create or copy
-([permissions](docs/PERMISSIONS.md)). Update with `update` inside the LXC. Full guide:
+Open `https://<lxc-ip>` and follow the setup wizard: admin account, **with or
+without PBS**, host agent (two commands to run on the Proxmox host), then Proxmox
+VE (and PBS) are connected for you — no API token to create or copy
+([permissions](docs/PERMISSIONS.md)). The last step checks everything. Update with `update` inside the LXC. Full guide:
 [docs/INSTALLATION.md](docs/INSTALLATION.md). The Docker Compose app VM is the
 legacy path ([docs/INSTALLATION_DOCKER_LEGACY.md](docs/INSTALLATION_DOCKER_LEGACY.md)).
 
+## With or without PBS
+
+| | Without PBS | With PBS |
+| --- | --- | --- |
+| Needs | nothing else | PBS 3.3 or later, already installed in a VM of the host |
+| Each backup | a complete copy of the machine | only what changed since the last one |
+| Room on the disk | more: every version is complete | less: identical data is kept once |
+| Reading the disk without PBO | any Proxmox host | a PBS server |
+| Encryption of the disk | offered by PBO (LUKS2, on by default) | not done by PBO |
+| To maintain | PBO | PBO and a PBS server |
+
+No PBS today and a few machines: choose **without PBS**. PBS already runs, or you
+want many versions of large machines: choose **with PBS**. The choice is made in the
+wizard and is final once it is finished. The full comparison is in
+[INSTALLATION.md](docs/INSTALLATION.md#with-or-without-pbs).
+
 ## What It Does
 
-The project coordinates a focused removable-media workflow:
+Without PBS, the disk stays on the Proxmox host: PBO prepares it, has Proxmox write
+each backup on it (`vzdump`), reads the copies back, removes the old ones, ejects the
+disk, and restores whole machines ([direct mode](docs/DIRECT_MODE.md)).
+
+With PBS, the project coordinates a focused removable-media workflow:
 
 1. Detect an eligible external disk on the Proxmox host.
 2. Pass that USB device through to the PBS VM.
@@ -40,37 +60,28 @@ The same control plane also covers inventory sync, backup visibility, planning, 
 Browser
   |
   v
-App VM: proxmox_backup_orchestrator
-  Docker Compose
-    - apps/web  -> React + Vite UI
-    - apps/api  -> FastAPI control plane
-    - Postgres  -> persisted state
+LXC "pbo" (Debian 13): web UI + API + PostgreSQL, https://<lxc-ip>
   |
-  | HTTP + shared tokens
+  | HTTPS, pinned certificates, one token per agent
   v
-Proxmox host root agent
-  - disk discovery
-  - disk preparation helpers
-  - QEMU USB passthrough attach/detach
-  - maintenance endpoints for the host-side agent checkout
+Proxmox host root agent (:8090)
+  - disk discovery, SMART
+  - without PBS: prepares, mounts, verifies and ejects the disk
+  - with PBS: passes the USB disk to the PBS VM
   |
-  | USB passthrough
+  | with PBS only: USB passthrough
   v
-PBS VM root agent
-  - inspect visible disks
-  - prepare dedicated PBS datastore
-  - run PBS-native sync/export operations
-  - safe eject / cleanup helpers
+PBS VM, driven through its REST API (no agent needed)
 ```
 
 Operationally important defaults:
 
-- App VM API + web UI (same origin, the API serves the built UI): `8000`
+- Web UI + API (same origin): `443` in the LXC, `8000` in the legacy Docker app VM
 - Vite dev server (local development only): `5173`
 - Proxmox host agent: `8090`
-- PBS agent: `8091`
+- PBS agent (legacy installations only): `8091`
 
-Agent ports are intended to be tightly firewalled. The app VM should be the only machine allowed to reach them, and every call is additionally protected with `X-Agent-Token`.
+Agent ports are intended to be tightly firewalled. PBO should be the only machine allowed to reach them, and every call is additionally protected with `X-Agent-Token`.
 
 ## Repository Map
 
@@ -85,7 +96,7 @@ Agent ports are intended to be tightly firewalled. The app VM should be the only
 
 ## Main Workflows
 
-### External backup workflow
+### External backup workflow (with PBS)
 
 1. The API receives an operator action from the web UI.
 2. The API coordinates the Proxmox host agent to inspect the selected disk and manage USB passthrough.
@@ -93,7 +104,7 @@ Agent ports are intended to be tightly firewalled. The app VM should be the only
 4. The PBS agent runs the export/sync boundary and reports progress back to the API.
 5. The UI reads persisted activity and run state from Postgres.
 
-### Safe eject workflow
+### Safe eject workflow (with PBS)
 
 1. The API asks the PBS agent to unmount and clean up the dedicated datastore.
 2. The API asks the Proxmox host agent to detach the USB device from the PBS VM.
@@ -168,7 +179,7 @@ Fresh installs do not need it: the administrator is created on the first-run scr
 - [Notifications](docs/NOTIFICATIONS.md)
 - [Planning](docs/PLANNING.md)
 - [Architecture Notes](docs/architecture.md)
-- [Direct mode, without PBS](docs/DIRECT_MODE.md) (experimental)
+- [Direct mode, without PBS](docs/DIRECT_MODE.md)
 - [End-to-end bench of the direct mode](docs/E2E.md) (for developers)
 
 ## Safety Notes
@@ -182,9 +193,9 @@ Fresh installs do not need it: the administrator is created on the first-run scr
 ## Current Constraints
 
 - The product is intentionally single-user and admin-driven.
-- The backup flow is specialized for removable-media PBS replication, not a generic backup orchestrator.
+- The backup flow is specialized for removable disks, not a generic backup orchestrator.
 - Real privileged operations depend on the host and PBS agents running with root-level capabilities.
-- PBS-native export behavior depends on `proxmox-backup-manager` and real PBS host semantics.
+- With a legacy PBS agent, the export depends on `proxmox-backup-manager` on the PBS host.
 - Some monorepo convenience targets in `Makefile` are placeholders; the most reliable commands remain the per-app ones and Docker Compose.
 
 ## Agent Onboarding

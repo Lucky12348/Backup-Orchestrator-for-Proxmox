@@ -10,6 +10,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, SecretStr
 
+from agent.direct_disk import missing_tools
 from agent.main import (
     AgentSettings,
     build_command_failure_payload,
@@ -296,6 +297,8 @@ def version(_: None = Depends(require_agent_token), settings: AgentSettings = De
         ),
         "role": settings.role or "all",
         "started_at": SERVER_STARTED_AT,
+        # Mode "direct": the last check of the setup wizard.
+        "missing_tools": [] if settings.role == "pbs" else missing_tools(),
     }
 
 

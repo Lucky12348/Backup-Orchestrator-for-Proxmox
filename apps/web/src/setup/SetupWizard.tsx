@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { Check, Loader2, Monitor, Moon, Sun } from "lucide-react";
 
 
@@ -8,58 +8,27 @@ import { cn } from "../components/ui/utils";
 import { wizardApi, type PbsSummary, type PveSummary, type SetupProgress } from "./api";
 import { wizardText } from "./i18n";
 import {
-  nextThemePreference,
   nextStep,
   normalizeStep,
   NOTIFICATIONS_STEP_ENABLED,
   previousStep,
-  resolveTheme,
   visibleSteps,
   type ReconfigurableStep,
-  type ThemePreference,
   type WizardStep,
 } from "./logic";
+import { useUiStyle } from "../styles/StyleProvider";
 import { Logo } from "../ui/Logo";
+import { useTheme } from "../ui/theme";
 import { ErrorAlert, TextContext } from "./shared";
 import { AdminStep } from "./steps/AdminStep";
 import { AgentStep } from "./steps/AgentStep";
+import { ChecksStep } from "./steps/ChecksStep";
 import { DoneStep } from "./steps/DoneStep";
+import { ModeStep } from "./steps/ModeStep";
 import { PbsStep } from "./steps/PbsStep";
 import { NotificationsStep } from "./steps/NotificationsStep";
 import { PveStep } from "./steps/PveStep";
 import { SUPPORTED_LANGUAGES, type UiLanguage } from "../language";
-
-const THEME_KEY = "pbo:theme";
-
-function readThemePreference(): ThemePreference {
-  try {
-    const value = window.localStorage.getItem(THEME_KEY);
-    return value === "light" || value === "dark" || value === "system" ? value : "system";
-  } catch {
-    return "system";
-  }
-}
-
-function useTheme() {
-  const [preference, setPreference] = useState<ThemePreference>(readThemePreference);
-  const media = useMemo(() => window.matchMedia("(prefers-color-scheme: dark)"), []);
-  const [systemDark, setSystemDark] = useState(media.matches);
-  useEffect(() => {
-    const listener = (event: MediaQueryListEvent) => setSystemDark(event.matches);
-    media.addEventListener("change", listener);
-    return () => media.removeEventListener("change", listener);
-  }, [media]);
-  const cycle = () => {
-    const next = nextThemePreference(preference);
-    setPreference(next);
-    try {
-      window.localStorage.setItem(THEME_KEY, next);
-    } catch {
-      /* private mode: the choice lasts for this page only */
-    }
-  };
-  return { preference, theme: resolveTheme(preference, systemDark), cycle };
-}
 
 /**
  * First-run wizard (/setup), full screen, no sidebar. The current step and
@@ -75,8 +44,9 @@ export function SetupWizard({
   reconfigure?: ReconfigurableStep | null;
 }) {
   // English by default; the selector below is on every screen, the first one included.
-  const { status: authStatus, backupMode, language, setLanguage } = useAuth();
+  const { status: authStatus, backupMode, modeStep: modeStepKnown, language, setLanguage } = useAuth();
   const { preference, theme, cycle } = useTheme();
+  const { style } = useUiStyle();
   const [progress, setProgress] = useState<SetupProgress | null>(null);
   const [error, setError] = useState<unknown>(null);
   const [moving, setMoving] = useState(false);
@@ -95,16 +65,19 @@ export function SetupWizard({
   }, [authStatus, load]);
 
   // Known before the account exists: the first screen already lists the steps.
-  const direct = (progress?.backup_mode ?? backupMode) === "direct";
+  const mode = progress ? progress.backup_mode ?? null : backupMode;
+  const modeStep = !reconfigure && (progress ? Boolean(progress.mode_step) : modeStepKnown);
+  // Not chosen yet: the steps both modes share.
+  const direct = mode !== "pbs";
   const text = wizardText(language, direct);
   // An old link to "Reconfigure PBS": there is no such step here.
-  const noSuchStep = direct && reconfigure === "pbs";
+  const noSuchStep = mode === "direct" && reconfigure === "pbs";
   useEffect(() => {
     if (noSuchStep) onFinished("/integrations");
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [noSuchStep]);
-  const steps = visibleSteps(NOTIFICATIONS_STEP_ENABLED, direct);
-  const step: WizardStep = reconfigure ?? (authStatus === "needs-setup" ? "admin" : normalizeStep(progress?.current_step, NOTIFICATIONS_STEP_ENABLED, direct));
+  const steps = visibleSteps(NOTIFICATIONS_STEP_ENABLED, direct, modeStep);
+  const step: WizardStep = reconfigure ?? (authStatus === "needs-setup" ? "admin" : normalizeStep(progress?.current_step, NOTIFICATIONS_STEP_ENABLED, direct, modeStep));
 
   const goTo = useCallback(async (target: WizardStep) => {
     if (reconfigure) {
@@ -128,9 +101,10 @@ export function SetupWizard({
   const mergeData = (key: "pve" | "pbs", value: PveSummary | PbsSummary) =>
     setProgress((current) => (current ? { ...current, data: { ...current.data, [key]: value } } : current));
 
+  const backFromAgent = previousStep("agent", NOTIFICATIONS_STEP_ENABLED, direct, modeStep) !== null;
   const back = () => {
     if (reconfigure) return onFinished("/integrations");
-    const target = previousStep(step, NOTIFICATIONS_STEP_ENABLED, direct);
+    const target = previousStep(step, NOTIFICATIONS_STEP_ENABLED, direct, modeStep);
     if (target) void goTo(target);
   };
 
@@ -140,7 +114,7 @@ export function SetupWizard({
   if (noSuchStep) return null;
   return (
     <TextContext.Provider value={text}>
-      <div id="pbo-wizard" className="pbo-ui" data-theme={theme}>
+      <div id="pbo-wizard" className="pbo-ui" data-theme={theme} data-style={style}>
         <div className="mx-auto flex min-h-screen w-full max-w-[640px] flex-col px-4 pb-16 pt-6 sm:px-6 sm:pt-10">
           <header className="mb-8 flex items-center justify-between">
             <div className="flex items-center gap-2.5">
@@ -180,7 +154,8 @@ export function SetupWizard({
             ) : (
               <div key={step} className="animate-fade-in">
                 {step === "admin" ? <AdminStep /> : null}
-                {step === "agent" ? <AgentStep onNext={() => void goTo("pve")} /> : null}
+                {step === "mode" && progress ? <ModeStep progress={progress} onChosen={setProgress} /> : null}
+                {step === "agent" ? <AgentStep onNext={() => void goTo("pve")} onBack={backFromAgent ? back : undefined} /> : null}
                 {step === "pve" ? (
                   <PveStep
                     saved={progress?.data.pve}
@@ -200,6 +175,7 @@ export function SetupWizard({
                 {step === "notifications" && NOTIFICATIONS_STEP_ENABLED ? (
                   <NotificationsStep language={language} onBack={back} onNext={() => void goTo(nextStep("notifications") ?? "done")} />
                 ) : null}
+                {step === "checks" ? <ChecksStep onBack={back} onFinish={() => void goTo("done")} /> : null}
                 {step === "done" && progress ? <DoneStep progress={progress} language={language} onFinish={onFinished} /> : null}
                 {error && progress ? (
                   <div className="px-6 pb-6">
@@ -240,12 +216,12 @@ function LanguageSwitch({ value, onChange, label }: { value: UiLanguage; onChang
 export function Stepper({ steps, current, labels, ariaLabel }: { steps: readonly WizardStep[]; current: WizardStep; labels: Record<WizardStep, string>; ariaLabel: string }) {
   const currentIndex = steps.indexOf(current);
   return (
-    <ol className="flex items-center gap-2" aria-label={ariaLabel}>
+    <ol className="flex items-center gap-1 sm:gap-2" aria-label={ariaLabel}>
       {steps.map((step, index) => {
         const done = index < currentIndex || current === "done";
         const active = index === currentIndex && current !== "done";
         return (
-          <li key={step} className="flex flex-1 items-center gap-2" aria-current={active ? "step" : undefined}>
+          <li key={step} className="flex flex-1 items-center gap-1 sm:gap-2" aria-current={active ? "step" : undefined}>
             <span
               className={cn(
                 "flex h-7 w-7 shrink-0 items-center justify-center rounded-full border text-xs font-medium transition-colors",
@@ -256,11 +232,11 @@ export function Stepper({ steps, current, labels, ariaLabel }: { steps: readonly
             >
               {done ? <Check className="h-3.5 w-3.5" strokeWidth={3} /> : index + 1}
             </span>
-            <span className={cn("hidden truncate text-[13px] sm:block", active ? "font-medium text-fg" : "text-faint")}>
+            <span className={cn("hidden truncate text-[13px] font-medium text-fg", active && "sm:block")}>
               {labels[step]}
             </span>
             {index < steps.length - 1 ? (
-              <span className={cn("h-px min-w-3 flex-1", index < currentIndex ? "bg-accent" : "bg-border")} />
+              <span className={cn("h-px min-w-1 flex-1 sm:min-w-3", index < currentIndex ? "bg-accent" : "bg-border")} />
             ) : null}
           </li>
         );

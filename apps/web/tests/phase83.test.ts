@@ -142,9 +142,9 @@ test("every code and step of the host agent and of the API is translated", () =>
 });
 
 test("wizard: no PBS step in direct mode, a stored one resumes after it; PBS mode unchanged", () => {
-  assert.deepEqual(visibleSteps(true, true), ["admin", "agent", "pve", "notifications", "done"]);
+  assert.deepEqual(visibleSteps(true, true), ["admin", "agent", "pve", "notifications", "checks", "done"]);
   assert.equal(nextStep("pve", true, true), "notifications");
-  assert.equal(nextStep("pve", false, true), "done");
+  assert.equal(nextStep("pve", false, true), "checks");
   assert.equal(previousStep("notifications", true, true), "pve");
   assert.equal(normalizeStep("pbs", true, true), "notifications");
   assert.equal(nextStep("pve"), "pbs");

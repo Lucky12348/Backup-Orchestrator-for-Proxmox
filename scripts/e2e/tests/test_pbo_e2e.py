@@ -98,7 +98,7 @@ class Case(unittest.TestCase):
         bench = e2e.Scenarios(dict(ENV), api or FakeApi(), state, self.console, SimpleNamespace(closed=True), threading.Event(), run)
         bench.disk_id, bench.storage, bench.mount_point = 3, "pbo-test", self.folder
         bench.mounted = lambda: "/dev/mapper/pbo-test"
-        (self.folder / "dump").mkdir()
+        (self.folder / "dump").mkdir(exist_ok=True)
         return bench
 
 
@@ -217,7 +217,7 @@ class Arguments(Case):
                 e2e.parse_only(text, range(1, 15))
 
     def test_the_scenarios_of_the_request_are_there(self):
-        self.assertEqual(sorted(e2e.SCENARIOS), list(range(1, 24)))
+        self.assertEqual(sorted(e2e.SCENARIOS), list(range(1, 25)))
         with self.assertRaises(ValueError):
             e2e.scenario(3, "again")(lambda bench: None)
 
@@ -434,8 +434,35 @@ class Playing(Case):
             bench.wait("the disk", down, 0.02, every=0.01)
 
 
+class NewInstallation(Case):
+    """Scenario 24: what decides whether a new PBO can be installed here."""
+
+    def room(self, memory, free, templates):
+        def command(*args):
+            rows = {"--storage": f"head\nlocal-lvm lvmthin active 1 1 {free * 1024**2} 0%", "--content": "head\nlocal dir active 1 1 1 0%"}
+            text = "head\n" + "\n".join(f"local:vztmpl/{name} tzst vztmpl 100" for name in templates) if args[1] == "list" else rows[args[2]]
+            return subprocess.CompletedProcess(args, 0, text)
+
+        meminfo = self.folder / "meminfo"
+        meminfo.write_text(f"MemTotal: 1 kB\nMemAvailable:   {memory * 1024} kB\n")
+        bench = self.bench(command=command)
+        bench.env["STORAGE"] = "local-lvm"
+        with mock.patch.object(e2e, "MEMINFO", meminfo):
+            return bench._need_room()
+
+    def test_the_newest_debian_13_is_used(self):
+        names = ["alpine-3.22.tar.xz", "debian-13-standard_13.1-1_amd64.tar.zst", "debian-13-standard_13.1-2_amd64.tar.zst"]
+        self.assertEqual(self.room(4096, 20, names), f"local:vztmpl/{names[2]}")
+
+    def test_a_host_too_small_is_a_skip_with_its_reason(self):
+        debian = ["debian-13-standard_13.1-2_amd64.tar.zst"]
+        for reason, values in (("memory: 1000 MiB", (1000, 20, debian)), ("room on local-lvm: 4 GiB", (4096, 4, debian)), ("no template of Debian 13", (4096, 20, ["alpine.tar.xz"]))):
+            with self.subTest(reason), self.assertRaisesRegex(e2e.Skip, reason):
+                self.room(*values)
+
+
 class Report(Case):
-    def results(self, status, count=23):
+    def results(self, status, count=24):
         return [e2e.Result(number, "A title " * 5, status, 61, "a reason", "e" * 500, "o\n@@USB plug b" * 90, [f"line {i} " + "x" * 400 for i in range(10)]) for number in range(1, count + 1)]
 
     def test_never_more_than_forty_lines(self):

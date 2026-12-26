@@ -1,6 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 
 import { getSettingsGroups, patchSettings } from "../api";
+import { useUiStyle } from "../styles/StyleProvider";
 import { setFormatPreferences } from "../views/format";
 import { DEFAULT_UI_PREFS, prefsFromValues, rootAttributes, settingValues, type UiPrefs } from "./appearance";
 
@@ -52,6 +53,7 @@ export function AppearanceProvider({ children }: { children: ReactNode }) {
   const [prefs, setPrefs] = useState<UiPrefs>(() => ({ ...DEFAULT_UI_PREFS, theme: typeof window === "undefined" ? "system" : cachedTheme() }));
   const [loaded, setLoaded] = useState(false);
   const systemDark = useSystemDark();
+  const { style, apply: applyStyle } = useUiStyle();
 
   const reload = useCallback(async () => {
     try {
@@ -59,12 +61,13 @@ export function AppearanceProvider({ children }: { children: ReactNode }) {
       const next = prefsFromValues(Object.fromEntries(items.map((item) => [item.key, item.value])));
       setPrefs(next);
       cacheTheme(next.theme);
+      await applyStyle(next.style);
     } catch {
       /* not signed in yet / offline: keep the defaults */
     } finally {
       setLoaded(true);
     }
-  }, []);
+  }, [applyStyle]);
 
   useEffect(() => {
     void reload();
@@ -75,10 +78,20 @@ export function AppearanceProvider({ children }: { children: ReactNode }) {
   }, [prefs.dateOrder, prefs.timeFormat]);
 
   const update = useCallback(async (patch: Partial<UiPrefs>) => {
+    if (patch.style) await applyStyle(patch.style);
     setPrefs((current) => ({ ...current, ...patch }));
     if (patch.theme) cacheTheme(patch.theme);
-    await patchSettings(settingValues(patch));
-  }, []);
+    try {
+      await patchSettings(settingValues(patch));
+    } catch (error) {
+      if (patch.style) {
+        // Not saved: the page must not show a style the next one will not have.
+        setPrefs((current) => ({ ...current, style }));
+        await applyStyle(style);
+      }
+      throw error;
+    }
+  }, [applyStyle, style]);
 
   const value = useMemo<AppearanceValue>(
     () => ({ prefs, attributes: rootAttributes(prefs, systemDark), loaded, update, reload }),

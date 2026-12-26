@@ -3,30 +3,31 @@
 In the `direct` mode, the USB disk stays on the Proxmox host. PBO prepares it,
 encrypts it, mounts it and ejects it there; no PBS server is involved.
 
-**State: experimental.** The disk is managed; backups, started by hand or by a
-planning, are verified and old ones are removed; whole machines are restored from
-PBO. The choice between the two modes comes to
-the first-run wizard in Phase 8.6. Everything else in the documentation describes
-the `pbs` mode, unless it says otherwise.
+It is one of the two ways to use PBO, chosen in the setup wizard. The disk is
+managed; backups, started by hand or by a planning, are verified and old ones are
+removed; whole machines are restored from PBO. How to choose:
+[INSTALLATION.md](INSTALLATION.md#with-or-without-pbs). Everything else in the
+documentation describes the `pbs` mode, unless it says otherwise.
 
-## Turning it on (tests only)
+## Choosing it
 
-The mode is decided once, before the wizard is finished. On a **new** container,
-right after the installation:
+In the wizard, right after the account: **Without PBS**. The PBS step then disappears,
+and the other steps no longer speak of PBS. Settings › About shows the mode.
 
-```bash
-echo 'PBO_EXPERIMENTAL_DIRECT=1' >> /etc/pbo/pbo.env
-systemctl restart pbo
-```
+- The choice can be changed until the wizard is finished, as long as no disk was
+  prepared. Then it is final: `POST /api/v1/setup/mode` answers 409 (`mode_final`,
+  `mode_disk_prepared`), and `BACKUP_MODE` cannot be written by any other way.
+- It takes effect at once. PBO stops watching the disks for the former mode, waits for
+  the end of the check in progress, then starts the watch of the new one: the two never
+  run together, and PBO does not restart.
+- An existing installation keeps its mode, `pbs` or `direct`, whatever is in
+  `/etc/pbo/pbo.env`.
+- `PBO_BACKUP_MODE=direct` preselects the choice
+  ([unattended installation](INSTALLATION.md#option-b--any-debian-13-lxc)).
 
-Then open PBO and go through the wizard: the PBS step is not there, and no text
-of the other steps is about PBS. Settings ›
-About shows the mode.
-
-- As soon as `direct` is stored it stays, even without the variable. To go back
-  to `pbs`, install a new container.
-- An installation already in use stays in `pbs`, even with the variable.
-- `BACKUP_MODE` cannot be changed from the interface nor the API.
+The last step of the wizard checks what this mode needs, tools of the host included:
+`cryptsetup`, `sfdisk`, `wipefs`, `mkfs.ext4`, `systemd-mount`, and those of the
+verification.
 
 ## Life of a disk
 
@@ -542,6 +543,13 @@ start with its network card disconnected.
 
 - Restoring single files, or one disk of a machine.
 - Restoring to another node of the cluster than the one of PBO.
+- Backing up the machines of another node: the disk is only seen by the node it is
+  plugged into.
+- Copying only what changed: `vzdump` always writes complete backups.
+- Changing the mode of an installation in use, or reading in one mode a disk prepared
+  in the other.
+- One host agent serves one PBO: pairing it with a second one takes it away from the
+  first.
 
 ## Tests
 

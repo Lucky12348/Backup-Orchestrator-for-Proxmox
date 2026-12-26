@@ -651,6 +651,10 @@ export interface ScheduledBackupEvent {
   last_triggered_at: string | null;
   last_completed_at: string | null;
   next_occurrence_at: string | null;
+  /** The disk expected at `next_occurrence_at` (rotation, skipped dates included). */
+  next_disk_serial: string | null;
+  /** The next date of each disk of the planning, the soonest first. */
+  upcoming_disks: { disk_serial: string; scheduled_for: string }[];
   /** What "Skip the next occurrence" cancels: the one waiting now, else the next. */
   skip_occurrence_at?: string | null;
   last_backup_run_id?: number | null;
@@ -666,6 +670,8 @@ export type ScheduledBackupEventPayload = Omit<
   | "last_triggered_at"
   | "last_completed_at"
   | "next_occurrence_at"
+  | "next_disk_serial"
+  | "upcoming_disks"
   | "skip_occurrence_at"
   | "last_backup_run_id"
   | "active_run"

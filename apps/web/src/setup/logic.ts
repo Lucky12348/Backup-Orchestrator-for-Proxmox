@@ -2,15 +2,20 @@
 
 export const SETUP_PATH = "/setup";
 
-// Every step the wizard knows, in order. "notifications" (optional, between
-// PBS and Done: a first channel + test, or "Later") is on since Phase 5j.
-export const ALL_WIZARD_STEPS = ["admin", "agent", "pve", "pbs", "notifications", "done"] as const;
+// Every step the wizard knows, in order. "notifications" (optional: a first
+// channel + test, or "Later") is on since Phase 5j.
+export const ALL_WIZARD_STEPS = ["admin", "mode", "agent", "pve", "pbs", "notifications", "checks", "done"] as const;
 export type WizardStep = (typeof ALL_WIZARD_STEPS)[number];
 export const NOTIFICATIONS_STEP_ENABLED = true;
 
-/** `direct`: BACKUP_MODE=direct has no PBS to connect (Phase 8.3). */
-export function visibleSteps(notificationsEnabled: boolean = NOTIFICATIONS_STEP_ENABLED, direct = false): WizardStep[] {
-  return ALL_WIZARD_STEPS.filter((step) => (step !== "notifications" || notificationsEnabled) && (step !== "pbs" || !direct));
+/**
+ * `direct`: no PBS to connect (or not chosen yet). `modeStep`: the installation
+ * chooses its backup mode in the wizard (Phase 8.6); an existing one never does.
+ */
+export function visibleSteps(notificationsEnabled: boolean = NOTIFICATIONS_STEP_ENABLED, direct = false, modeStep = false): WizardStep[] {
+  return ALL_WIZARD_STEPS.filter(
+    (step) => (step !== "notifications" || notificationsEnabled) && (step !== "pbs" || !direct) && (step !== "mode" || modeStep),
+  );
 }
 
 /** Steps shown in the indicator. */
@@ -45,16 +50,13 @@ export function normalizeStep(
   value: string | null | undefined,
   notificationsEnabled: boolean = NOTIFICATIONS_STEP_ENABLED,
   direct = false,
+  modeStep = false,
 ): WizardStep {
-  const steps = visibleSteps(notificationsEnabled, direct) as string[];
+  const steps = visibleSteps(notificationsEnabled, direct, modeStep) as string[];
   if (steps.includes(value ?? "")) return value as WizardStep;
   if (direct && value === "pbs") return nextStep("pve", notificationsEnabled, true) ?? "done";
   // A hidden step stored server-side (feature switched off) resumes on Done's side.
   return value === "notifications" ? "pbs" : "agent";
-}
-
-export function stepIndex(step: WizardStep, notificationsEnabled: boolean = NOTIFICATIONS_STEP_ENABLED, direct = false): number {
-  return visibleSteps(notificationsEnabled, direct).indexOf(step);
 }
 
 /** Step after `step` among the visible ones (null after Done). */
@@ -65,11 +67,28 @@ export function nextStep(step: WizardStep, notificationsEnabled: boolean = NOTIF
 }
 
 /** Back target, or null when going back makes no sense (account created, setup done). */
-export function previousStep(step: WizardStep, notificationsEnabled: boolean = NOTIFICATIONS_STEP_ENABLED, direct = false): WizardStep | null {
-  if (step === "admin" || step === "agent" || step === "done") return null;
-  const steps = visibleSteps(notificationsEnabled, direct);
-  const index = steps.indexOf(step);
-  return index > 0 ? steps[index - 1] : null;
+export function previousStep(step: WizardStep, notificationsEnabled: boolean = NOTIFICATIONS_STEP_ENABLED, direct = false, modeStep = false): WizardStep | null {
+  if (step === "admin" || step === "done") return null;
+  const steps = visibleSteps(notificationsEnabled, direct, modeStep);
+  const previous = steps[steps.indexOf(step) - 1];
+  return previous && previous !== "admin" ? previous : null;
+}
+
+interface CheckState {
+  status: string;
+  code: string | null;
+  params: Record<string, string | number>;
+}
+
+/** The setup can be finished: everything was read, and nothing fails. */
+export function checkReady(checks: readonly CheckState[] | null): boolean {
+  return Boolean(checks?.length) && checks!.every((check) => check.status === "ok");
+}
+
+/** The sentence of a check that is not green, with its values. */
+export function checkProblem(check: CheckState, problems: Record<string, string>): string {
+  const template = problems[check.code ?? ""] ?? check.code ?? "";
+  return template.replace(/\{(\w+)\}/g, (_, name: string) => String(check.params[name] ?? "?"));
 }
 
 export function resolveTheme(preference: ThemePreference, systemPrefersDark: boolean): "light" | "dark" {

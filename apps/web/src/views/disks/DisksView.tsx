@@ -24,6 +24,7 @@ import { openRunModal } from "../../runs/openRun";
 import type { ExternalBackupRun, ExternalDisk } from "../../types";
 import { useConfirm } from "../../ui/confirm";
 import { PageTitle } from "../../ui/PageTitle";
+import { DetailsPanel, PageBar, useShellAreas } from "../../shell/areas";
 import { useErrorToast, useToast } from "../../ui/toast";
 import { usageParts } from "../../units";
 import { runPercent } from "../../runs/runModel";
@@ -99,6 +100,7 @@ export function DisksView({ disks, runs, language, t, onBackup, onEject, isStart
   const { toast } = useToast();
   const toastError = useErrorToast(t);
   const search = useLocation().search;
+  const areas = useShellAreas();
   const [tab, setTab] = useState<DiskTab>(() => initialTab(search));
   const [query, setQuery] = useState("");
   const [rescanning, setRescanning] = useState(false);
@@ -109,7 +111,10 @@ export function DisksView({ disks, runs, language, t, onBackup, onEject, isStart
   const [selectedId, setSelectedId] = useState<number | null>(focusId);
 
   useEffect(() => {
-    if (focusId) setSelectedId(focusId);
+    if (!focusId) return;
+    setSelectedId(focusId);
+    areas?.showPanel();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [focusId]);
   useEffect(() => {
     // Keep a selection: the focused disk, else the first visible card.
@@ -133,7 +138,7 @@ export function DisksView({ disks, runs, language, t, onBackup, onEject, isStart
 
   return (
     <div className="flex flex-col gap-4">
-      <div className="flex flex-wrap items-center gap-3">
+      <PageBar>
         <PageTitle tip={text.info}>{text.title}</PageTitle>
         <span className="flex-1" />
         <button
@@ -145,7 +150,7 @@ export function DisksView({ disks, runs, language, t, onBackup, onEject, isStart
           <RefreshCw className={cn("h-4 w-4", rescanning && "animate-spin")} />
           {text.rescan}
         </button>
-      </div>
+      </PageBar>
 
       <div className="flex flex-wrap items-center gap-3 border-b border-solid border-border">
         <div role="tablist" aria-label={text.tabsLabel} className="-mb-px flex min-w-0 flex-1 gap-5 overflow-x-auto">
@@ -191,7 +196,7 @@ export function DisksView({ disks, runs, language, t, onBackup, onEject, isStart
       {/* B27: cards fill the width (auto-fill), the detail panel sits right next to them. */}
       {/* Cards and panel side by side with no hole: fixed 380 px panel, cards
           auto-fit (empty tracks collapse, the cards fill the row). */}
-      <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_380px]">
+      <div className={cn("grid items-start gap-4", areas ? "" : "lg:grid-cols-[minmax(0,1fr)_380px]")}>
         <div className="grid min-w-0 grid-cols-[repeat(auto-fit,minmax(300px,1fr))] gap-3.5">
           {shown.length === 0 ? (
             <div className="col-span-full rounded-lg border border-dashed border-border-strong px-6 py-10 text-center">
@@ -207,7 +212,10 @@ export function DisksView({ disks, runs, language, t, onBackup, onEject, isStart
                 alerts={alertsFor(alerts, row.disk.id)}
                 runs={runs}
                 selected={selected?.disk.id === row.disk.id}
-                onSelect={() => setSelectedId(row.disk.id)}
+                onSelect={() => {
+                  setSelectedId(row.disk.id);
+                  areas?.showPanel();
+                }}
                 language={language}
                 t={t}
               />
@@ -232,9 +240,9 @@ export function DisksView({ disks, runs, language, t, onBackup, onEject, isStart
             alerts={alertsFor(alerts, selected.disk.id)}
           />
         ) : (
-          <aside className="rounded-lg border border-solid border-border bg-surface p-4 text-[13px] text-muted lg:sticky lg:top-4">
+          <DetailsPanel className="rounded-lg border border-solid border-border bg-surface p-4 text-[13px] text-muted lg:sticky lg:top-4">
             {text.selectHint}
-          </aside>
+          </DetailsPanel>
         )}
       </div>
     </div>
@@ -303,8 +311,10 @@ export function DiskCard({
       actions={actions}
       label={menuLabel}
       data-disk={disk.id}
+      data-disk-row=""
+      data-selected={selected ? "" : undefined}
       className={cn(
-        "relative flex flex-col rounded-lg border border-solid bg-surface text-fg outline-none focus-visible:ring-2 focus-visible:ring-accent",
+        "pbo-card relative flex flex-col rounded-lg border border-solid bg-surface text-fg outline-none focus-visible:ring-2 focus-visible:ring-accent",
         color ? cn("border-l-4", COLOR_CLASS[color].stripe) : "",
         selected ? "border-accent shadow-[0_0_0_3px_rgb(var(--pbo-accent)/0.18)]" : "border-border hover:border-border-strong",
       )}
@@ -356,7 +366,7 @@ export function DiskCard({
 }
 
 /** An alert's full sentence ("Rotation A is 91 % full"). */
-function alertDetail(alert: DiskAlert, name: string, t: TranslationDictionary): string {
+export function alertDetail(alert: DiskAlert, name: string, t: TranslationDictionary): string {
   const params = Object.fromEntries(Object.entries(alert.params).map(([key, value]) => [key, typeof value === "number" ? Math.round(value) : String(value ?? "")]));
   return fill((t.guards.alert as Record<string, string>)[alert.code] ?? alert.code, { name, ...params });
 }
@@ -402,7 +412,7 @@ function useReadiness(disk: ExternalDisk, status: DiskUiStatus, runs: ExternalBa
   return readiness;
 }
 
-const primary = "flex items-center justify-center gap-2 rounded-lg border-0 bg-accent px-3.5 py-2.5 text-sm font-medium text-white hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-50";
+const primary = "flex items-center justify-center gap-2 rounded-lg border-0 bg-accent px-3.5 py-2.5 text-sm font-medium text-accent-fg hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-50";
 /** Discreet text button (Phase 5h.1: "Run detection again" next to "Reactivate"). */
 const quiet = "flex w-fit items-center gap-1.5 self-start rounded-md border-0 bg-transparent px-1 py-1 text-[13px] font-medium text-muted hover:text-fg disabled:opacity-50";
 const secondary = "flex items-center justify-center gap-2 rounded-lg border border-solid border-border bg-subtle px-3 py-2 text-[13px] font-medium text-fg hover:brightness-110 disabled:cursor-not-allowed disabled:text-muted disabled:hover:brightness-100";
@@ -467,7 +477,7 @@ export function DiskDetail({
   ];
 
   return (
-    <aside aria-label={text.selected} className="flex min-w-0 flex-col rounded-lg border border-solid border-border bg-surface lg:sticky lg:top-4">
+    <DetailsPanel label={text.selected} className="flex min-w-0 flex-col rounded-lg border border-solid border-border bg-surface lg:sticky lg:top-4">
       <div className="flex flex-col gap-1 border-b border-solid border-border p-4">
         <span className="text-xs text-faint">{text.selected}</span>
         <span className="text-[17px] font-semibold">{disk.display_name}</span>
@@ -634,7 +644,7 @@ export function DiskDetail({
             ))}
         </div>
       </details>
-    </aside>
+    </DetailsPanel>
   );
 }
 

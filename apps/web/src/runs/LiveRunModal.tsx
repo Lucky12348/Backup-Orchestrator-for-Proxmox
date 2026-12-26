@@ -317,7 +317,7 @@ export function RunView({ run: loaded, t, language }: { run: RunLike; t: Transla
         <div className="flex min-w-0 flex-[1.6_1_420px] flex-col bg-console">
           <div className="flex flex-wrap items-center gap-1.5 border-0 border-b border-solid border-border px-3.5 py-2">
             <span className="flex flex-1 items-center gap-2 text-[13px] font-medium text-console-fg">
-              <span className={cn("h-[7px] w-[7px] rounded-full", running ? "animate-soft-pulse bg-success" : "bg-faint")} />
+              <span className={cn("pbo-dot h-[7px] w-[7px] rounded-full", running ? "animate-soft-pulse bg-success" : "bg-faint")} />
               {text.log}
             </span>
             {(["all", "warn", "err"] as const).map((key) => (
@@ -504,6 +504,15 @@ function machineFacts(row: ResourceRow, t: TranslationDictionary, lang: "fr" | "
   }
 }
 
+/** What is known of a machine of the run, in a few words. */
+export function rowFacts(row: ResourceRow, t: TranslationDictionary, lang: "fr" | "en", now: number): string {
+  if (row.machine) return machineFacts(row, t, lang, now);
+  if (row.state === "pending") return t.runModal.waiting;
+  if (row.bytes) return formatBytes(row.bytes, lang);
+  if (row.state === "running") return t.runModal.inProgress;
+  return row.noChanges ? t.runModal.noChanges : formatBytes(row.bytes, lang);
+}
+
 function ResourceList({
   rows,
   pending,
@@ -548,15 +557,7 @@ function ResourceList({
               ) : null}
             </span>
             <span className="text-xs text-faint">
-              {row.machine
-                ? machineFacts(row, t, lang, now)
-                : row.state === "pending"
-                ? text.waiting
-                : row.state === "running" && !row.bytes
-                  ? text.inProgress
-                  : row.noChanges && !row.bytes
-                    ? text.noChanges
-                    : formatBytes(row.bytes, lang)}
+              {rowFacts(row, t, lang, now)}
             </span>
           </div>
         ))}
@@ -637,7 +638,7 @@ export function LogLines({
             setAtBottom(true);
             toBottom(true);
           }}
-          className="absolute bottom-3 left-1/2 flex -translate-x-1/2 items-center gap-1.5 rounded-full border-0 bg-accent px-3 py-1.5 font-sans text-xs font-medium text-white shadow-lg hover:brightness-110"
+          className="absolute bottom-3 left-1/2 flex -translate-x-1/2 items-center gap-1.5 rounded-full border-0 bg-accent px-3 py-1.5 font-sans text-xs font-medium text-accent-fg shadow-lg hover:brightness-110"
           data-resume
         >
           {resumeLabel}

@@ -1,5 +1,5 @@
 import { createContext, useContext, useId, type InputHTMLAttributes, type ReactNode } from "react";
-import { ChevronRight } from "lucide-react";
+import { CheckCircle2, ChevronRight, Circle, Loader2, XCircle } from "lucide-react";
 
 import { Alert } from "../components/ui/alert";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "../components/ui/collapsible";
@@ -31,20 +31,52 @@ export function ErrorAlert({ error }: { error: unknown }) {
   const detail = error instanceof Error ? error.message : "";
   return (
     <Alert variant={code === "pbs_too_old" ? "warning" : "danger"} title={known ?? text.errors.generic}>
-      {detail ? (
-        <Collapsible>
-          <CollapsibleTrigger className="group flex items-center gap-1 text-[13px] text-muted hover:text-fg">
-            <ChevronRight className="h-3.5 w-3.5 transition-transform group-data-[state=open]:rotate-90" />
-            {text.details}
-          </CollapsibleTrigger>
-          <CollapsibleContent>
-            <p lang="en" className="mt-1.5 whitespace-pre-wrap break-words font-mono text-[12px] text-faint">
-              {detail}
-            </p>
-          </CollapsibleContent>
-        </Collapsible>
-      ) : null}
+      {detail ? <TechnicalNote detail={detail} /> : null}
     </Alert>
+  );
+}
+
+/** The raw text of the failure, in English, folded. */
+export function TechnicalNote({ detail }: { detail: string }) {
+  const text = useText();
+  if (!detail) return null;
+  return (
+    <Collapsible>
+      <CollapsibleTrigger className="group flex items-center gap-1 text-[13px] text-muted hover:text-fg">
+        <ChevronRight className="h-3.5 w-3.5 transition-transform group-data-[state=open]:rotate-90" />
+        {text.details}
+      </CollapsibleTrigger>
+      <CollapsibleContent>
+        <p lang="en" className="mt-1.5 whitespace-pre-wrap break-words font-mono text-[12px] text-faint">
+          {detail}
+        </p>
+      </CollapsibleContent>
+    </Collapsible>
+  );
+}
+
+export type TaskState = "pending" | "running" | "ok" | "failed";
+
+/** One line of a list of checks or tasks; `children` = what to do about it. */
+export function TaskLine({ label, state, children }: { label: string; state: TaskState; children?: ReactNode }) {
+  const icon =
+    state === "ok" ? (
+      <CheckCircle2 className="h-4 w-4 text-success" />
+    ) : state === "failed" ? (
+      <XCircle className="h-4 w-4 text-danger" />
+    ) : state === "running" ? (
+      <Loader2 className="h-4 w-4 animate-spin text-accent" />
+    ) : (
+      <Circle className="h-4 w-4 text-faint" />
+    );
+  return (
+    <li className="flex flex-col gap-1.5" data-state={state}>
+      <span className="flex items-center gap-2.5">
+        {icon}
+        <span className={state === "pending" ? "text-faint" : "text-fg"}>{label}</span>
+      </span>
+      {children}
+    </li>
   );
 }
 

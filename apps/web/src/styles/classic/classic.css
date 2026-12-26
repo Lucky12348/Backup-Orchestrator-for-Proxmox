@@ -1,0 +1,113 @@
+/* Interface style "classic" (docs/DESIGN.md): its fonts, colours and accents. */
+@import "@fontsource-variable/geist/index.css";
+@import "@fontsource-variable/geist-mono/index.css";
+
+/* Design tokens (docs/DESIGN.md): neutral greys + ONE steel-blue accent,
+   reserved for the primary button, focus, progress and links; desaturated
+   status colours. Every text pair is WCAG AA (≥ 4.5:1), dots/rings ≥ 3:1. */
+.pbo-ui[data-style="classic"] {
+  --pbo-font: "Geist Variable", ui-sans-serif, system-ui, sans-serif;
+  --pbo-font-mono: "Geist Mono Variable", ui-monospace, SFMono-Regular, Menlo, monospace;
+  --pbo-bg: 13 14 16; /* #0D0E10 */
+  --pbo-surface: 20 21 24; /* #141518 */
+  --pbo-subtle: 26 27 31; /* #1A1B1F */
+  --pbo-hover: 33 34 39; /* #212227 */
+  --pbo-border: 39 40 45; /* #27282D */
+  --pbo-border-strong: 54 56 62; /* #36383E */
+  --pbo-fg: 236 237 239; /* #ECEDEF  15.6:1 on surface */
+  --pbo-muted: 163 166 174; /* #A3A6AE  7.5:1 */
+  --pbo-faint: 135 138 147; /* #878A93  5.3:1 */
+  --pbo-accent: 58 106 158; /* #3A6A9E  white text 5.6:1 */
+  --pbo-accent-fg: 255 255 255;
+  --pbo-accent-text: 141 179 219; /* #8DB3DB  8.4:1 */
+  --pbo-focus: 92 140 194; /* #5C8CC2  5.2:1 */
+  --pbo-success: 95 163 122; /* #5FA37A */
+  --pbo-success-text: 125 187 149; /* #7DBB95  8.2:1 */
+  --pbo-warning: 201 161 90; /* #C9A15A */
+  --pbo-warning-text: 210 174 106; /* #D2AE6A  8.7:1 */
+  --pbo-danger: 180 80 75; /* #B4504B  white text 5.0:1 */
+  --pbo-danger-text: 227 142 138; /* #E38E8A  7.4:1 */
+  --pbo-console: 10 11 13; /* #0A0B0D */
+  --pbo-console-fg: 212 214 219; /* #D4D6DB  13.5:1 */
+  color-scheme: dark;
+}
+
+.pbo-ui[data-style="classic"][data-theme="light"] {
+  --pbo-bg: 247 247 248; /* #F7F7F8 */
+  --pbo-surface: 255 255 255;
+  --pbo-subtle: 243 243 245; /* #F3F3F5 */
+  --pbo-hover: 236 236 239; /* #ECECEF */
+  --pbo-border: 228 228 232; /* #E4E4E8 */
+  --pbo-border-strong: 210 211 216; /* #D2D3D8 */
+  --pbo-fg: 23 24 28; /* #17181C  17.7:1 */
+  --pbo-muted: 88 91 99; /* #585B63  6.8:1 */
+  --pbo-faint: 107 110 119; /* #6B6E77  5.1:1 */
+  --pbo-accent: 47 93 138; /* #2F5D8A  white text 6.9:1 */
+  --pbo-accent-fg: 255 255 255;
+  --pbo-accent-text: 43 87 130; /* #2B5782  7.5:1 */
+  --pbo-focus: 47 93 138; /* #2F5D8A */
+  --pbo-success: 63 138 95; /* #3F8A5F */
+  --pbo-success-text: 46 107 72; /* #2E6B48  6.3:1 */
+  --pbo-warning: 181 134 46; /* #B5862E */
+  --pbo-warning-text: 135 96 26; /* #87601A  5.7:1 */
+  --pbo-danger: 180 69 63; /* #B4453F  white text 5.4:1 */
+  --pbo-danger-text: 162 61 58; /* #A23D3A  6.4:1 */
+  /* The journal follows the theme: a lightly tinted panel in light mode. */
+  --pbo-console: 244 246 249; /* #F4F6F9 */
+  --pbo-console-fg: 42 44 50; /* #2A2C32  12.9:1 */
+  color-scheme: light;
+}
+
+/* Settings › Appearance › Accent (Phase 5j): steel blue by default, five
+   predefined alternatives. Every pair is AA (docs/DESIGN.md): white text on
+   the accent ≥ 4.7:1, accent text ≥ 6.8:1, focus ring ≥ 5.7:1. */
+.pbo-ui[data-style="classic"]:not([data-theme="light"])[data-accent="teal"] {
+  --pbo-accent: 42 122 122;
+  --pbo-accent-text: 124 196 194;
+  --pbo-focus: 79 163 161;
+}
+.pbo-ui[data-style="classic"][data-theme="light"][data-accent="teal"] {
+  --pbo-accent: 31 107 107;
+  --pbo-accent-text: 28 99 99;
+  --pbo-focus: 31 107 107;
+}
+.pbo-ui[data-style="classic"]:not([data-theme="light"])[data-accent="green"] {
+  --pbo-accent: 58 122 82;
+  --pbo-accent-text: 134 196 155;
+  --pbo-focus: 90 166 118;
+}
+.pbo-ui[data-style="classic"][data-theme="light"][data-accent="green"] {
+  --pbo-accent: 47 107 69;
+  --pbo-accent-text: 42 99 64;
+  --pbo-focus: 47 107 69;
+}
+.pbo-ui[data-style="classic"]:not([data-theme="light"])[data-accent="amber"] {
+  --pbo-accent: 154 106 30;
+  --pbo-accent-text: 224 179 106;
+  --pbo-focus: 201 154 74;
+}
+.pbo-ui[data-style="classic"][data-theme="light"][data-accent="amber"] {
+  --pbo-accent: 138 90 18;
+  --pbo-accent-text: 125 82 16;
+  --pbo-focus: 138 90 18;
+}
+.pbo-ui[data-style="classic"]:not([data-theme="light"])[data-accent="rose"] {
+  --pbo-accent: 168 72 98;
+  --pbo-accent-text: 235 154 176;
+  --pbo-focus: 210 120 145;
+}
+.pbo-ui[data-style="classic"][data-theme="light"][data-accent="rose"] {
+  --pbo-accent: 161 58 85;
+  --pbo-accent-text: 150 53 80;
+  --pbo-focus: 161 58 85;
+}
+.pbo-ui[data-style="classic"]:not([data-theme="light"])[data-accent="violet"] {
+  --pbo-accent: 107 87 170;
+  --pbo-accent-text: 181 166 234;
+  --pbo-focus: 149 133 214;
+}
+.pbo-ui[data-style="classic"][data-theme="light"][data-accent="violet"] {
+  --pbo-accent: 94 74 158;
+  --pbo-accent-text: 87 67 148;
+  --pbo-focus: 94 74 158;
+}

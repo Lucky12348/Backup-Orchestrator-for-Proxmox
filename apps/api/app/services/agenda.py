@@ -153,7 +153,7 @@ def planned_items(db: Session, start: datetime, end: datetime, now: datetime, di
                 ends_at = scheduled_for + timedelta(minutes=PLANNED_DISPLAY_MINUTES)
             if event.id in blocked_events and status in {"planned", "waiting_disk", "to_confirm", "waiting"}:
                 status = "blocked"  # its source datastore no longer exists (Phase 6c)
-            serial = (run.disk_serial if run and run.disk_serial else recurrence.disk_serial_for(event, scheduled_for))
+            serial = recurrence.expected_serial(event, scheduled_for, run)
             items.append(
                 {
                     "id": f"plan-{event.id}-{scheduled_for.isoformat()}",

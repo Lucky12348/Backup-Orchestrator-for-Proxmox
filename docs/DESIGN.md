@@ -1,16 +1,128 @@
 # PBO design system
 
-PBO's interface is sober and dense: neutral greys, one accent, little
-decoration. This page is the reference for anyone changing the web UI
-(`apps/web`, the `.pbo-ui` layer). The tokens live in
-`apps/web/src/ui/ui.css`; Tailwind maps them in `apps/web/tailwind.config.js`
-(`bg-surface`, `text-muted`, `bg-accent`…). Never write a raw colour in a
-component.
+This page is the reference for anyone changing the web UI (`apps/web`, the
+`.pbo-ui` layer). PBO has several **interface styles**, chosen in Settings ›
+Appearance, in the user menu or with Ctrl K:
 
-Validated references: `docs/design/mockups/*.html` (open
-`live-run-modal.html` directly in a browser; it has a light/dark switch).
+| Style | In a few words | References |
+| --- | --- | --- |
+| `bay` | the disks first, a piece of software (new installations) | `docs/design/mockups-v1/baie-*`, `reglages-styles` |
+| `classic` | the interface before version 1.0 (existing installations) | `docs/design/mockups/*.html` |
 
-## Colour
+The page has three parts: what is common, one part per style, and how to add one.
+
+## Common to all styles
+
+### What a style is
+
+- **Its tokens**: colours in light and dark, fonts, radii, in ONE css file under
+  `.pbo-ui[data-style="<name>"]`. Tailwind maps them
+  (`apps/web/tailwind.config.js`: `bg-surface`, `text-muted`, `bg-accent`…).
+- **Its shell**: menu, toolbar, areas.
+- **Its composition of three screens**: dashboard, resources, run in progress.
+
+Everything else exists once: data (`useDashboard`, `useResources`,
+`useDiskContents`, `RunMonitor`), models, menus, dialogs, routes, texts,
+permissions. A style arranges shared parts; it never copies a page and never
+decides what is allowed.
+
+### Rules
+
+- Never write a raw colour in a shared component: a token. Text on the accent is
+  `text-accent-fg`, never `text-white`.
+- Every text pair is WCAG AA (4.5:1), lines of controls and focus 3:1, in light
+  and dark. `apps/web/tests/styles.test.ts` reads the colours of `bay` in its CSS.
+- Everything works with the keyboard, the focus is visible, "reduce animations"
+  is respected (`.pbo-ui` does it for every style).
+- Show only what PBO knows. No estimated end time without a real basis.
+- The colour of a disk is its identity, chosen by the operator. It is not a theme
+  colour, and each style shows all of them.
+- Fonts come from npm packages and are served by PBO. Each has its licence in
+  `apps/web/public/fonts`.
+- Only the style in use is loaded: its code, its CSS and its font are one chunk.
+
+### Hooks for a style
+
+A shared page says what a part IS; the style decides how it looks:
+
+| Hook | Meaning |
+| --- | --- |
+| `PageBar` (`src/shell/areas.tsx`) | title and actions of the page: in place, or in the toolbar of the shell |
+| `DetailsPanel` | details of the selected item: beside the content, or in the panel of the shell |
+| `.pbo-card` | a block of a page |
+| `.pbo-dot` | the dot of a state |
+| `data-tone` | the tone of a state (`ok`, `run`, `warn`, `err`, `off`) |
+| `data-disk-color`, `data-disk-swatch` | the mark of a disk |
+| `data-scroll-area` | the element that scrolls, when it is not the window |
+
+### The choice
+
+`UI_STYLE` is stored like the other appearance settings. A new installation gets
+`bay`; an existing one is stored as `classic` at the first start of this version
+(`settings_service.ensure_ui_style`). An unknown value means `classic`.
+`GET /setup/status` gives it before the login. `StyleProvider` shows nothing
+before the style is loaded, so no other style flashes; `pbo:style` in the browser
+only colours the loading screen.
+
+The accent colours only exist in `classic` (`accents` in
+`src/styles/registry.ts`). The setting is hidden elsewhere and its value kept.
+
+## Style "bay"
+
+Files: `apps/web/src/styles/bay`. Its own words: `text.ts`. Its rules (height of a
+disk, what is in the bay, columns): `bayModel.ts`, pure and tested.
+
+- **Software, not a website**: areas separated by lines. On a computer the window
+  never scrolls, each area does. The details panel can be closed and resized
+  (mouse or arrow keys; the browser remembers it).
+- **Lines rather than cards**, no icon in a tinted square, no decorative dot, no
+  capitals with letter spacing. A state is a word; its colour and weight say more.
+- **Neutral accent**: black on light, white on dark. The only strong colours are
+  those of the disks. A warning is a line on the left with its text.
+- **Font**: Archivo variable. Titles 25 px at 88 % width, body 14 px. The system's
+  monospace for journals, serials, paths and commands.
+- **A disk** is a block of its colour. The darker part is the room used. The height
+  follows the capacity: 230 px for 1 TB, 35 px more each time it doubles, between
+  200 and 330 px. A white band = a task writes on it. A sticker only for what is not
+  ordinary (new, ejected, full, damaged, to verify).
+- **Bay and shelf**: what is plugged in is in the bay, the running disk first, then
+  those ready for a backup. The others are on the shelf.
+- **Resources**: one row per machine, one column per disk. Beyond 4 disks the
+  columns scroll and the name stays. On a phone, state and size move to the details.
+- **Phone** (below 900 px): the page scrolls, the menu is a drawer, the details a
+  full page, the task in progress takes the whole width.
+
+| Token | Use | Light | Dark |
+| --- | --- | --- | --- |
+| `bg` | content | `#E3E8E9` | `#171D20` |
+| `surface` | details panel, dialogs | `#F1F4F4` | `#1F272A` |
+| `--bay-frame` | menu, status bar | `#C9D2D4` | `#0D1113` |
+| `--bay-control` | buttons, fields | `#F8FAFA` | `#11171A` |
+| `--bay-bay` | the bay | `#14191C` | `#07090A` |
+| `border` / `border-strong` | lines / controls | `#B3BFC1` / `#728184` | `#364246` / `#68797E` |
+| `fg` / `muted` | text | `#14191C` / `#4A5659` | `#EDF2F2` / `#A9B6B8` |
+| `accent` | primary button, selection | `#14191C` | `#EDF2F2` |
+| `success-text` | done | `#14603F` | `#7FD3AE` |
+| `warning-text` | attention | `#6E4600` | `#F0C36A` |
+| `danger-text` | failure | `#8A1F12` | `#F58F7C` |
+
+| Disk | Free | Used | Text |
+| --- | --- | --- | --- |
+| none | `#C4CCCE` | `#A9B4B6` | dark |
+| slate | `#5B6B73` | `#3E4A50` | white |
+| blue | `#2C70C2` | `#174C8F` | white |
+| green | `#1F7F58` | `#125A3C` | white |
+| amber | `#F0B429` | `#D99A0B` | dark |
+| red | `#C23B4A` | `#8A2230` | white |
+| violet | `#7553C4` | `#4E3394` | white |
+
+## Style "classic"
+
+Sober and dense: neutral greys, one accent, little decoration. Its look does not
+change. Files: `apps/web/src/styles/classic` (tokens and accents: `classic.css`). References: `docs/design/mockups/*.html` (open
+`live-run-modal.html` in a browser; it has a light/dark switch).
+
+### Colour
 
 Neutral greys plus ONE steel-blue accent. Status colours are desaturated.
 Each text pair below meets WCAG AA (≥ 4.5:1). Dots, rings and segments meet
@@ -45,10 +157,10 @@ Never use it for decoration: no tinted backgrounds, tiles or chips. The
 disk colours (`diskProfile.COLOR_CLASS`) are the disks' identity, chosen by
 the operator; they are not theme colours.
 
-### Accents (Settings › Appearance, Phase 5j)
+#### Accents (Settings › Appearance, Phase 5j)
 
 Steel blue is the default. Five predefined alternatives replace `accent`,
-`accent-text` and `focus` (`ui.css`, `[data-accent]`). Every pair is AA:
+`accent-text` and `focus` (`classic.css`, `[data-accent]`). Every pair is AA:
 white text on the accent ≥ 4.7:1, accent text ≥ 6.8:1, focus ≥ 5.7:1.
 
 | Accent | Light accent / text | Dark accent / text / focus |
@@ -69,7 +181,7 @@ Other appearance settings, applied as attributes on the `.pbo-ui` root by
 - **Reduce animations**: "system" follows the OS, "yes" (`data-motion=reduce`)
   always, "no" (`data-motion=full`) never.
 
-## Typography
+### Typography
 
 - **Font**: Geist for everything. Figures are tabular everywhere
   (`font-variant-numeric: tabular-nums` on `.pbo-ui`).
@@ -79,7 +191,7 @@ Other appearance settings, applied as attributes on the `.pbo-ui` root by
   paths, commands and technical ids (`vm/100`, job ids, URLs). Never for
   sizes, percentages, durations or counts.
 
-## Spacing and shape
+### Spacing and shape
 
 - **Grid**: 4 px. Use paddings and gaps from 4, 8, 12, 16 and 20 px; 2 px
   half steps only inside controls.
@@ -88,7 +200,7 @@ Other appearance settings, applied as attributes on the `.pbo-ui` root by
 - **Fewer cards inside cards**: inside a card, separate lists and sections
   with hairlines (`border-t border-border`), not nested tinted boxes.
 
-## States
+### States
 
 - **« ● text »** (`ui/StatusDot.tsx`): a 7 px dot and the text, no pill.
   Used for disk states, protection, agent update states, SMART, and the
@@ -107,7 +219,7 @@ Other appearance settings, applied as attributes on the `.pbo-ui` root by
   | `skipped` | dotted ring |
   | `pending` | empty ring |
 
-## Icons
+### Icons
 
 - **Style**: lucide icons at 16 px, stroke 1.5 (set globally on
   `svg.lucide`).
@@ -115,13 +227,13 @@ Other appearance settings, applied as attributes on the `.pbo-ui` root by
   the logo. The disk avatar is the exception: it is the disk's identity
   (colour or photo).
 
-## Page titles and help
+### Page titles and help
 
 - **No "i" button** next to a title. The page's help is a tooltip on the
   title itself (`ui/PageTitle.tsx`, hover and keyboard focus).
 - **Longer help**: use a "Learn more" link.
 
-## Tables
+### Tables
 
 - **Header**: normal case, `bg-subtle`, `text-muted`, 13 px, follows the
   theme.
@@ -130,7 +242,7 @@ Other appearance settings, applied as attributes on the `.pbo-ui` root by
   neutralises that inside `.pbo-ui`, so a new table never inherits the old
   dark uppercase header.
 
-## Logo
+### Logo
 
 - **Mark**: two arcs (disks in rotation) around a spindle. Monochrome
   (`currentColor`), next to the word "PBO" (`ui/Logo.tsx`).
@@ -139,7 +251,7 @@ Other appearance settings, applied as attributes on the `.pbo-ui` root by
   theme. The PNG/ICO versions and the manifest icons use the light mark on
   `#17181C`.
 
-## Run modal
+### Run modal
 
 - **Header**: `StatusIcon`, the title, then ONE secondary line:
   type · time · disk (with its colour).
@@ -161,3 +273,26 @@ Other appearance settings, applied as attributes on the `.pbo-ui` root by
   are the status tokens.
 - **Focus**: the dialog takes the focus itself on open and when the run
   ends; the shared `ui/CloseButton.tsx` shows a ring on keyboard focus only.
+
+## Add a style
+
+1. Create `apps/web/src/styles/<name>/`:
+   - `<name>.css`: the font (`@import` of its npm package) and the tokens under
+     `.pbo-ui[data-style="<name>"]`, then the light theme with
+     `[data-theme="light"]`. Every rule stays under this selector.
+   - `index.ts`: exports `{ Shell, Dashboard, Resources }` (`StyleModule` in
+     `styles/types.ts`) and imports the css.
+   - `Preview.tsx`: the drawing shown in Settings, in HTML, with no import from the
+     rest of the style.
+2. Add the name to `UiStyle` and `UI_STYLES` (`styles/styleModel.ts`), its entry in
+   `STYLES` (`styles/registry.ts`), and the same name to the choices of `UI_STYLE`
+   in `settings_service.py` (a test compares both lists).
+3. Add its name and one sentence, in English and French: `settingsV2.styles` in
+   `src/i18n.ts`.
+4. Put the licence of its font in `apps/web/public/fonts`.
+5. Add its contrast checks to `tests/styles.test.ts` and its part to this page.
+6. Look at every page in light and dark, at 1440, 1024 and 390 px. The captures go
+   to `apps/web/screenshots`, which git ignores.
+
+No other style has to change. If a shared page lacks a hook, add the hook to the
+page (table above): the other styles must stay as they are.

@@ -53,7 +53,7 @@ export function DiskTag({
     const swatch = diskColor(fallbackColor);
     return (
       <span className={cn("inline-flex min-w-0 items-center gap-1.5", className)}>
-        {swatch ? <span className={cn("h-2 w-2 flex-none rounded-full", COLOR_CLASS[swatch].swatch)} /> : null}
+        {swatch ? <span className={cn("h-2 w-2 flex-none rounded-full", COLOR_CLASS[swatch].swatch)} data-disk-color={swatch} data-disk-swatch="dot" /> : null}
         <span className={cn("min-w-0 truncate", nameClassName)}>{fallback ?? serial ?? (id != null ? `#${id}` : "")}</span>
       </span>
     );
@@ -75,7 +75,7 @@ export function DiskDot({ id, serial, className }: { id?: number | null; serial?
   const disk = useDisk({ id, serial });
   const color = diskColor(disk?.color);
   if (!color) return null;
-  return <span className={cn("inline-block h-2 w-2 flex-none rounded-full align-middle", COLOR_CLASS[color].swatch, className)} data-disk-dot={disk?.id} />;
+  return <span className={cn("inline-block h-2 w-2 flex-none rounded-full align-middle", COLOR_CLASS[color].swatch, className)} data-disk-dot={disk?.id} data-disk-color={color} data-disk-swatch="dot" />;
 }
 
 /** The avatar alone, found by id or serial (nothing for an unknown disk). */

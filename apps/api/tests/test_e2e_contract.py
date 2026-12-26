@@ -67,7 +67,7 @@ class WebApi:
     def __init__(self, client):
         self.client = client
 
-    def call(self, method, path, body=None, *, timeout=60):
+    def call(self, method, path, body=None, *, timeout=60, public=False):
         answer = self.client.request(method, "/api/v1" + path, json=body)
         value = answer.json() if answer.content else None
         if answer.status_code >= 300:
@@ -388,3 +388,29 @@ def test_the_archive_and_the_version_routes_exist(bench, tmp_path):
         assert about["version"] and "backup_mode" in about
         assert "agents" in json.load(archive.extractfile("agents.json"))
         assert "error" in json.load(archive.extractfile("runs/12345.json"))
+
+
+def test_a_new_installation(client, session_factory, secret_key, monkeypatch, tmp_path):  # noqa: F811
+    """Scenario 24, without its container: a PBO nobody has opened yet."""
+    from app.core.config import set_settings_overlay_loader
+    from app.services import settings_service
+
+    monkeypatch.setenv("PBO_BACKUP_MODE", "direct")
+    with session_factory() as db:
+        settings_service.ensure_backup_mode(db)
+        settings_service.ensure_pbs_mode(db)
+    settings_service.activate_settings_store(session_factory)
+    new = WebApi(client)
+    new.username, new.password = "e2e", "correct horse battery"
+    bench = e2e.Scenarios({}, new, e2e.State(tmp_path / "state.json"), e2e.Console(e2e.Redactor()), SimpleNamespace(), threading.Event(), lambda *args, **options: None)
+    destroyed = []
+    monkeypatch.setattr(bench, "install_pbo", lambda: (995, new))
+    monkeypatch.setattr(bench, "pairing_of_the_host", dict)
+    monkeypatch.setattr(bench, "started_at", lambda vmid: "once")
+    monkeypatch.setattr(bench, "destroy_guest", destroyed.append)
+    try:
+        result = e2e.play(bench, [24])[0]
+    finally:
+        set_settings_overlay_loader(None)
+    assert (result.status, result.expected, result.observed) == ("PASS", "", "")
+    assert destroyed == [995]

@@ -59,6 +59,7 @@ PART_TYPE_LUKS = "CA7D7CCB-63ED-4C53-861C-1742536059CC"
 IGNORED_DISK_PREFIXES = ("loop", "dm-", "zd", "sr", "md", "nbd", "rbd", "ram", "zram", "fd")
 STORAGE_MEMBER_TYPES = {"bcache", "ceph_bluestore", "drbd"}
 # Commands each operation needs, and the Debian package that provides them.
+# Checked by the wizard too (`missing_tools`).
 PACKAGES = {
     "cryptsetup": "cryptsetup",
     "sfdisk": "fdisk",
@@ -210,6 +211,12 @@ def is_own_mount(path: str | None, serial: str | None) -> bool:
         return bool(serial and path) and path == f"{MOUNT_ROOT}/{disk_key(serial or '')}"
     except DirectDiskError:
         return False
+
+
+def missing_tools(which: Callable[[str], str | None] = shutil.which) -> list[dict[str, str]]:
+    """What the operations above and the verification need and this host lacks."""
+    needed = {**PACKAGES, **verify_dump.PACKAGES}
+    return [{"tool": tool, "package": package} for tool, package in needed.items() if which(tool) is None]
 
 
 def _spin_down(path: str) -> dict[str, Any]:

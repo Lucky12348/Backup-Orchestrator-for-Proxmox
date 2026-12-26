@@ -1,24 +1,16 @@
 import { useState, type ReactNode } from "react";
-import { useBackupMode } from "../../backupMode";
-import { useDiskState } from "../disks/DirectPanel";
-import type { DiskUiStatus } from "../disks/diskModel";
-import { useNow } from "../../ui/useNow";
 import { CalendarDays, HardDrive, Loader2, Play } from "lucide-react";
 import { Link } from "react-router-dom";
 
-import { cancelScheduledBackupRun, confirmScheduledBackupRun, type DiskAlert } from "../../api";
-import { useErrorToast, useToast } from "../../ui/toast";
 import { ChooseDatastoreDialog } from "../datastores/ChooseDatastoreDialog";
-
 import { cn } from "../../components/ui/utils";
 import { StatusIcon } from "../../ui/StatusIcon";
 import type { Language, TranslationDictionary } from "../../i18n";
 import { openRunModal } from "../../runs/openRun";
 import { CancelRunButton } from "../../runs/CancelRun";
-import type { AgentStatus, ExternalBackupRun, ExternalDisk, Overview, ScheduledBackupEvent, ScheduledBackupRun } from "../../types";
+import { PageBar } from "../../shell/areas";
+import type { ExternalBackupRun } from "../../types";
 import { PageTitle } from "../../ui/PageTitle";
-import { runKind } from "../disks/diskModel";
-import { alertValues } from "../disks/diskProfile";
 import { RepairButton } from "../disks/DiskBits";
 import { DiskMark, DiskTag, useDisk, withDisk } from "../disks/DiskTag";
 import { useDiskMenu } from "../disks/diskMenu";
@@ -26,40 +18,9 @@ import { useRunMenu } from "../../runs/runMenu";
 import { ActionMenuArea, ActionMenuButton } from "../../ui/ActionMenu";
 import { usageParts } from "../../units";
 import { runPercent } from "../../runs/runModel";
-import { isCancelledRun, runTone } from "../../runs/runState";
-import { fill, formatDay, formatSize, formatTime, formatWhen } from "../format";
-import {
-  currentOrLastRun,
-  integrations,
-  lastSuccessAt,
-  nextRotation,
-  protectionSummary,
-  recentRuns,
-  rotationDisks,
-  todoItems,
-  dashboardState,
-} from "./dashboardModel";
-
-export interface DashboardViewProps {
-  overview: Overview;
-  disks: ExternalDisk[];
-  runs: ExternalBackupRun[];
-  events: ScheduledBackupEvent[];
-  scheduledRuns: ScheduledBackupRun[];
-  agentStatus: AgentStatus;
-  pveConnected: boolean;
-  pbsConnected: boolean;
-  agentConfigured: boolean;
-  language: Language;
-  t: TranslationDictionary;
-  now?: Date;
-  /** Reload the app data after confirming / cancelling a planned run. */
-  onChanged?: () => Promise<void> | void;
-  /** Source datastore deleted on PBS (Phase 6c): "Choose another datastore". */
-  missingDatastore?: string | null;
-  /** Phase 5f: disk guards (GET /disks/alerts). */
-  alerts?: DiskAlert[];
-}
+import { runTone } from "../../runs/runState";
+import { fill, formatDay, formatSize, formatTime } from "../format";
+import { useDashboard, usePlannedRun, type DashboardViewProps } from "./useDashboard";
 
 const RING = 2 * Math.PI * 56;
 
@@ -97,27 +58,12 @@ const rowLink = "flex items-center text-fg no-underline hover:bg-subtle";
 
 /** "To confirm: Weekly rotation" with Confirm / Cancel (planned run, manual confirmation). */
 function ConfirmRow({ label, runId, t, onChanged }: { label: string; runId: number; t: TranslationDictionary; onChanged?: () => Promise<void> | void }) {
-  const { toast } = useToast();
-  const toastError = useErrorToast(t);
-  const [busy, setBusy] = useState(false);
-  async function act(confirmIt: boolean) {
-    setBusy(true);
-    try {
-      if (confirmIt) await confirmScheduledBackupRun(runId);
-      else await cancelScheduledBackupRun(runId);
-      toast({ tone: confirmIt ? "success" : "info", title: confirmIt ? t.planningV2.confirmDone : t.planningV2.cancelDone });
-      await onChanged?.();
-    } catch (error) {
-      toastError(error, t.planningV2.errors);
-    } finally {
-      setBusy(false);
-    }
-  }
+  const { busy, act } = usePlannedRun(runId, t, onChanged);
   return (
     <div className="flex flex-wrap items-center gap-3 px-5 py-3" data-todo="to_confirm">
       <span className="h-2 w-2 flex-none rounded-full bg-warning" />
       <span className="min-w-0 flex-1 text-sm">{label}</span>
-      <button type="button" disabled={busy} onClick={() => void act(true)} className="rounded-[7px] border-0 bg-accent px-2.5 py-1 text-xs font-medium text-white hover:brightness-110 disabled:opacity-60">
+      <button type="button" disabled={busy} onClick={() => void act(true)} className="rounded-[7px] border-0 bg-accent px-2.5 py-1 text-xs font-medium text-accent-fg hover:brightness-110 disabled:opacity-60">
         {t.dashboardV2.todoConfirm}
       </button>
       <button type="button" disabled={busy} onClick={() => void act(false)} className="rounded-[7px] border border-solid border-border bg-subtle px-2.5 py-1 text-xs font-medium text-fg hover:brightness-110 disabled:opacity-60">
@@ -128,62 +74,24 @@ function ConfirmRow({ label, runId, t, onChanged }: { label: string; runId: numb
 }
 
 export function DashboardView(props: DashboardViewProps) {
-  const { overview, disks, runs, language, t } = props;
-  const text = t.dashboardV2;
-  const now = useNow(props.now);
-  const when = (iso: string | null) => formatWhen(iso, language, now, text);
-  const protection = protectionSummary(overview);
-  const current = currentOrLastRun(runs);
-  const lastSuccess = lastSuccessAt(runs);
-  const mode = useBackupMode();
-  const stateOf = useDiskState(t);
-  const links = integrations({ pve: props.pveConnected, pbs: mode === "direct" ? undefined : props.pbsConnected, agent: props.agentStatus.status === "connected" });
-  const rotation = nextRotation(props.events, disks, now);
-  const todo = todoItems({
-    disks,
-    runs,
-    scheduledRuns: props.scheduledRuns,
-    agentConnected: props.agentStatus.status === "connected",
-    agentConfigured: props.agentConfigured,
-    now,
-    missingDatastore: props.missingDatastore,
-    alerts: props.alerts,
-  });
+  const { runs, language, t } = props;
+  const { text, when, protection, current, lastSuccess, links, rotation, todo, state, headline, sentence, stateLabel, rotationList, lastRuns, infrastructure, runningText, lastRunText, runText } = useDashboard(props);
   const [choosing, setChoosing] = useState(false);
-  const stateLabel = (id: number, status: DiskUiStatus) => {
-    const disk = disks.find((item) => item.id === id);
-    return disk ? stateOf(disk, status).label : t.disksV2.status[status];
-  };
-  const rotationList = rotationDisks(disks, runs);
-  const lastRuns = recentRuns(runs);
-  const infrastructure = overview.infrastructure_ignored ?? 0;
-
-  // B42: "Attention required" (orange) as long as something waits in "To do".
-  const state = dashboardState(protection, todo.length);
-  const headline = state === "protected" ? text.protected : state === "attention" ? text.attention : state === "at_risk" ? text.atRisk : text.empty;
-  const sentence =
-    state === "protected"
-      ? fill(text.protectedText, { n: protection.total })
-      : state === "attention"
-        ? fill(todo.length === 1 ? text.attentionOne : text.attentionText, { n: todo.length, total: protection.total })
-        : state === "at_risk"
-          ? fill(text.atRiskText, { n: protection.atRisk, total: protection.total })
-          : text.emptyText;
 
   return (
     <div className="flex flex-col gap-6">
-      <div className="flex flex-wrap items-center gap-3">
+      <PageBar>
         <PageTitle tip={text.info}>{text.title}</PageTitle>
         <span className="flex-1" />
         <Link to="/planning" className="flex items-center gap-2 rounded-lg border border-solid border-border bg-subtle px-3.5 py-2 text-sm font-medium text-fg no-underline hover:brightness-110">
           <CalendarDays className="h-4 w-4" />
           {text.plan}
         </Link>
-        <Link to="/disks?tab=approved" className="flex items-center gap-2 rounded-lg bg-accent px-3.5 py-2 text-sm font-medium text-white no-underline hover:brightness-110">
+        <Link to="/disks?tab=approved" className="flex items-center gap-2 rounded-lg bg-accent px-3.5 py-2 text-sm font-medium text-accent-fg no-underline hover:brightness-110">
           <Play className="h-4 w-4" />
           {text.startBackup}
         </Link>
-      </div>
+      </PageBar>
 
       <div className="flex flex-wrap items-stretch gap-5">
         <section aria-label={text.protectionLabel} className={cn(card, "flex min-w-0 flex-[2_1_520px] flex-col")} data-protection={protection.state} data-state={state}>
@@ -220,7 +128,7 @@ export function DashboardView(props: DashboardViewProps) {
                   <Loader2 className="h-4 w-4 flex-none animate-spin text-accent-text" />
                   <span className="text-sm font-medium">
                     {withDisk(
-                      runKind(current.run) === "restore" ? text.restoring : runKind(current.run) === "eject" ? text.ejecting : runKind(current.run) === "verify" ? text.verifying : runKind(current.run) === "repair" ? text.repairing : text.running,
+                      runningText(current.run),
                       <DiskTag id={current.run.disk_id} fallback={current.run.disk_name ?? t.restorePbs.place} t={t} />,
                     )}
                   </span>
@@ -239,7 +147,7 @@ export function DashboardView(props: DashboardViewProps) {
                     )}
                   />
                   <span className="flex-1 text-sm">
-                    {withDisk(runTone(current.run) === "ok" ? text.lastRunOk : isCancelledRun(current.run) ? text.lastRunCancelled : text.lastRunFailed, <DiskTag id={current.run.disk_id} fallback={current.run.disk_name ?? t.restorePbs.place} t={t} />)}
+                    {withDisk(lastRunText(current.run), <DiskTag id={current.run.disk_id} fallback={current.run.disk_name ?? t.restorePbs.place} t={t} />)}
                   </span>
                   <span className="text-xs text-faint">{when(current.run.finished_at ?? current.run.started_at)}</span>
                   <span className="text-[13px] font-medium text-accent-text">{text.open}</span>
@@ -311,48 +219,32 @@ export function DashboardView(props: DashboardViewProps) {
             {todo.length === 0 ? (
               <span className="px-5 pb-4 pt-1 text-[13px] text-faint">{text.todoEmpty}</span>
             ) : (
-              todo.map((item, index) =>
-                item.kind === "datastore_missing" ? (
-                  <div key="datastore" className="flex flex-wrap items-center gap-3 px-5 py-3" data-todo="datastore_missing">
+              todo.map(({ key, name, act, item, label, action, diskId, lost }) =>
+                act === "datastore" ? (
+                  <div key={key} className="flex flex-wrap items-center gap-3 px-5 py-3" data-todo={name}>
                     <span className="h-2 w-2 flex-none rounded-full bg-warning" />
-                    <span className="min-w-0 flex-1 text-sm">{fill(text.todoItem.datastore_missing, { name: item.label })}</span>
-                    <button type="button" onClick={() => setChoosing(true)} className="rounded-[7px] border-0 bg-accent px-2.5 py-1 text-xs font-medium text-white hover:brightness-110">
-                      {t.datastoresV2.chooseAction}
+                    <span className="min-w-0 flex-1 text-sm">{label}</span>
+                    <button type="button" onClick={() => setChoosing(true)} className="rounded-[7px] border-0 bg-accent px-2.5 py-1 text-xs font-medium text-accent-fg hover:brightness-110">
+                      {action}
                     </button>
                   </div>
-                ) : item.kind === "disk_alert" && item.alert?.code === "damaged_versions" && mode === "pbs" ? (
-                  <div key={`alert-${item.alert.disk_id}-damaged`} className="flex flex-wrap items-center gap-3 px-5 py-3" data-todo="alert:damaged_versions">
+                ) : act === "repair" && diskId !== undefined ? (
+                  <div key={key} className="flex flex-wrap items-center gap-3 px-5 py-3" data-todo={name}>
                     <span className="h-2 w-2 flex-none rounded-full bg-danger" />
-                    <DiskMark id={item.alert.disk_id} t={t} />
+                    <DiskMark id={diskId} t={t} />
                     <Link to={item.href} className="min-w-0 flex-1 text-sm text-fg no-underline hover:underline">
-                      {fill((t.guards.alert as Record<string, string>).damaged_versions, alertValues(item.alert, (iso) => when(iso)))}
+                      {label}
                     </Link>
-                    <RepairButton
-                      diskId={item.alert.disk_id}
-                      lost={(disks.find((disk) => disk.id === item.alert?.disk_id)?.damaged_snapshots ?? [])
-                        .filter((damaged) => damaged.in_source === false)
-                        .map((damaged) => `${damaged.group} ${damaged.time}`)}
-                      t={t}
-                      onChanged={props.onChanged}
-                      className="px-2.5 py-1 text-xs"
-                    />
+                    <RepairButton diskId={diskId} lost={lost} t={t} onChanged={props.onChanged} className="px-2.5 py-1 text-xs" />
                   </div>
-                ) : item.kind === "disk_alert" && item.alert ? (
-                  <Link key={`alert-${item.alert.disk_id}-${item.alert.code}`} to={item.href} className={cn(rowLink, "gap-3 px-5 py-3")} data-todo={`alert:${item.alert.code}`}>
-                    <span className={cn("h-2 w-2 flex-none rounded-full", item.tone === "err" ? "bg-danger" : "bg-warning")} />
-                    <DiskMark id={item.alert.disk_id} t={t} />
-                    <span className="flex-1 text-sm">
-                      {fill((t.guards.alert as Record<string, string>)[item.alert.code] ?? item.alert.code, alertValues(item.alert, (iso) => when(iso)))}
-                    </span>
-                    <span className="text-[13px] text-accent-text">{(t.guards.action as Record<string, string>)[item.alert.code] ?? text.open}</span>
-                  </Link>
-                ) : item.kind === "to_confirm" && item.runId ? (
-                  <ConfirmRow key={`${item.kind}-${item.runId}`} label={fill(text.todoItem.to_confirm, { name: item.label })} runId={item.runId} t={t} onChanged={props.onChanged} />
+                ) : act === "confirm" && item.runId ? (
+                  <ConfirmRow key={key} label={label} runId={item.runId} t={t} onChanged={props.onChanged} />
                 ) : (
-                  <Link key={`${item.kind}-${index}`} to={item.href} className={cn(rowLink, "gap-3 px-5 py-3")} data-todo={item.kind}>
+                  <Link key={key} to={item.href} className={cn(rowLink, "gap-3 px-5 py-3")} data-todo={name}>
                     <span className={cn("h-2 w-2 flex-none rounded-full", item.tone === "err" ? "bg-danger" : "bg-warning")} />
-                    <span className="flex-1 text-sm">{fill((text.todoItem as Record<string, string>)[item.kind] ?? "", { name: item.label })}</span>
-                    <span className="text-[13px] text-accent-text">{(text.todoAction as Record<string, string>)[item.kind]}</span>
+                    {diskId !== undefined ? <DiskMark id={diskId} t={t} /> : null}
+                    <span className="flex-1 text-sm">{label}</span>
+                    <span className="text-[13px] text-accent-text">{action}</span>
                   </Link>
                 ),
               )
@@ -438,7 +330,7 @@ export function DashboardView(props: DashboardViewProps) {
                 <StatusIcon kind={tone === "ok" ? "success" : tone === "err" ? "failed" : tone === "off" ? "skipped" : "running"} progress={tone === "run" ? runPercent(run as never) : undefined} />
                 <span className="flex min-w-0 flex-1 items-center truncate text-sm">
                   {withDisk(
-                    runKind(run) === "restore" ? text.runRestore : runKind(run) === "eject" ? text.runEject : runKind(run) === "verify" ? text.runVerify : runKind(run) === "repair" ? text.runRepair : text.runBackup,
+                    runText(run),
                     <DiskTag id={run.disk_id} fallback={run.disk_name ?? t.restorePbs.place} t={t} className="mx-1" />,
                   )}
                 </span>

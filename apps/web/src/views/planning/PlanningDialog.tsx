@@ -311,7 +311,7 @@ export function PlanningDialog({
                       onClick={() => toggleDisk(disk.serial_number)}
                       className={cn(
                         "flex h-6 w-6 flex-none items-center justify-center rounded-md border border-solid text-xs font-bold",
-                        selected ? "border-accent bg-accent text-white" : "border-border-strong bg-transparent text-transparent",
+                        selected ? "border-accent bg-accent text-accent-fg" : "border-border-strong bg-transparent text-transparent",
                       )}
                     >
                       {ranked ? position + 1 : <Check className="h-3.5 w-3.5" />}
@@ -452,7 +452,7 @@ export function PlanningDialog({
             <button type="button" onClick={onClose} className="rounded-lg border border-solid border-border bg-subtle px-3.5 py-2 text-sm font-medium text-fg hover:brightness-110">
               {t.confirmDialogs.cancel}
             </button>
-            <button type="button" disabled={busy} onClick={() => void save()} className="rounded-lg border-0 bg-accent px-3.5 py-2 text-sm font-medium text-white hover:brightness-110 disabled:opacity-60">
+            <button type="button" disabled={busy} onClick={() => void save()} className="rounded-lg border-0 bg-accent px-3.5 py-2 text-sm font-medium text-accent-fg hover:brightness-110 disabled:opacity-60">
               {editing ? text.save : text.create}
             </button>
           </div>

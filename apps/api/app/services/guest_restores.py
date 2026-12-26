@@ -616,6 +616,8 @@ async def watch(session_factory: Callable[[], Session], interval_seconds: float 
     """PBS mode (the watch of the disks does it in direct mode): the restores that
     a stop of PBO left unfinished go on, then what is left is removed."""
 
+    from app.services.engine_watch import in_thread
+
     def once() -> None:
         with session_factory() as db:
             settle_leftovers(db)
@@ -624,9 +626,9 @@ async def watch(session_factory: Callable[[], Session], interval_seconds: float 
     while True:
         try:
             if to_resume:
-                await asyncio.to_thread(direct_backup.resume_runs, session_factory, frozenset({"restore"}))
+                await in_thread(direct_backup.resume_runs, session_factory, frozenset({"restore"}))
                 to_resume = False
-            await asyncio.to_thread(once)
+            await in_thread(once)
         except Exception as exc:  # noqa: BLE001
             logger.warning("Restore watch failed (%s)", type(exc).__name__)
         await asyncio.sleep(interval_seconds)

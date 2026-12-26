@@ -92,6 +92,7 @@ const SETUP_ERROR_CODES = [
   "pbs_error", "token_check_failed", "invalid_input", "secret_required",
   "invalid_url", "invalid_fingerprint", "token_rejected", "api_error", "probe_failed",
   "network", "validation", "password_required", "invalid_timezone",
+  "mode_missing", "mode_final", "mode_disk_prepared", "mode_busy", "checks_failed",
 ];
 
 test("every setup error code is translated in French and English", async () => {
@@ -106,15 +107,15 @@ test("every setup error code is translated in French and English", async () => {
 
 
 test("the optional notifications step sits between PBS and Done (Phase 5j)", () => {
-  assert.deepEqual([...ALL_WIZARD_STEPS], ["admin", "agent", "pve", "pbs", "notifications", "done"]);
-  assert.deepEqual([...WIZARD_STEPS], ["admin", "agent", "pve", "pbs", "notifications", "done"]);
+  assert.deepEqual([...ALL_WIZARD_STEPS], ["admin", "mode", "agent", "pve", "pbs", "notifications", "checks", "done"]);
+  assert.deepEqual([...WIZARD_STEPS], ["admin", "agent", "pve", "pbs", "notifications", "checks", "done"]);
   assert.equal(nextStep("pbs"), "notifications");
   // Still switchable: hidden, a stored "notifications" step resumes on PBS.
-  assert.equal(nextStep("pbs", false), "done");
+  assert.equal(nextStep("pbs", false), "checks");
   assert.equal(normalizeStep("notifications", false), "pbs");
-  assert.deepEqual(visibleSteps(true), ["admin", "agent", "pve", "pbs", "notifications", "done"]);
+  assert.deepEqual(visibleSteps(true), ["admin", "agent", "pve", "pbs", "notifications", "checks", "done"]);
   assert.equal(nextStep("pbs", true), "notifications");
-  assert.equal(nextStep("notifications", true), "done");
+  assert.equal(nextStep("notifications", true), "checks");
   assert.equal(previousStep("notifications", true), "pbs");
   assert.equal(normalizeStep("notifications", true), "notifications");
   assert.equal(nextStep("done"), null);

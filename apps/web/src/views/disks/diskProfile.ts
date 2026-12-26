@@ -285,15 +285,16 @@ export function historyPage<I extends { kind: string }>(items: readonly I[], kin
   return { items: matching.slice(0, shown), more: matching.length > shown };
 }
 
-/** Next planned occurrence that may use this disk (first disk or in the rotation). */
+/** The next planned date that expects THIS disk (the API follows the rotation). */
 export function nextRotationFor(
   disk: DiskRefLike,
-  events: readonly { enabled: boolean; disk_serial: string; rotation_disk_serials?: string[] | null; next_occurrence_at: string | null }[],
+  events: readonly { enabled: boolean; upcoming_disks: readonly { disk_serial: string; scheduled_for: string }[] }[],
 ): string | null {
-  const own = (serial: string) => findDisk([disk], { serial })?.id === disk.id;
   const dates = events
-    .filter((event) => event.enabled && event.next_occurrence_at && [event.disk_serial, ...(event.rotation_disk_serials ?? [])].some(own))
-    .map((event) => event.next_occurrence_at as string)
+    .filter((event) => event.enabled)
+    .flatMap((event) => event.upcoming_disks)
+    .filter((item) => findDisk([disk], { serial: item.disk_serial })?.id === disk.id)
+    .map((item) => item.scheduled_for)
     .sort();
   return dates[0] ?? null;
 }

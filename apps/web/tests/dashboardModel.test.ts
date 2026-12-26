@@ -63,9 +63,9 @@ test("current task first, else the last run", () => {
 
 test("next rotation: the earliest enabled occurrence, with its disk plugged or not", () => {
   const events = [
-    { id: 1, title: "Weekly", enabled: true, disk_serial: "z87-ctem3t", disk_label_or_model: null, next_occurrence_at: "2026-11-22T08:00:00Z" },
-    { id: 2, title: "Disabled", enabled: false, disk_serial: "WXD2DA1L1E7C", disk_label_or_model: null, next_occurrence_at: "2026-11-17T08:00:00Z" },
-    { id: 3, title: "Past", enabled: true, disk_serial: "WXD2DA1L1E7C", disk_label_or_model: null, next_occurrence_at: "2026-11-10T08:00:00Z" },
+    { id: 1, title: "Weekly", enabled: true, disk_serial: "z87-ctem3t", disk_label_or_model: null, next_occurrence_at: "2026-11-22T08:00:00Z", next_disk_serial: "z87-ctem3t" },
+    { id: 2, title: "Disabled", enabled: false, disk_serial: "WXD2DA1L1E7C", disk_label_or_model: null, next_occurrence_at: "2026-11-17T08:00:00Z", next_disk_serial: "WXD2DA1L1E7C" },
+    { id: 3, title: "Past", enabled: true, disk_serial: "WXD2DA1L1E7C", disk_label_or_model: null, next_occurrence_at: "2026-11-10T08:00:00Z", next_disk_serial: "WXD2DA1L1E7C" },
   ];
   assert.deepEqual(nextRotation(events, disks, NOW), {
     at: "2026-11-22T08:00:00Z",
@@ -75,6 +75,18 @@ test("next rotation: the earliest enabled occurrence, with its disk plugged or n
     diskPlugged: false,
   });
   assert.equal(nextRotation([], disks, NOW), null);
+});
+
+test("next rotation: the disk whose turn it is, not the first one of the rotation", () => {
+  const event = { id: 1, title: "Weekly", enabled: true, disk_serial: "WXD2DA1L1E7C", disk_label_or_model: "WD 4 To", next_occurrence_at: "2026-11-22T08:00:00Z" };
+  const shown = (next_disk_serial: string) => {
+    const next = nextRotation([{ ...event, next_disk_serial }], disks, NOW);
+    return [next?.diskLabel, next?.diskId, next?.diskPlugged];
+  };
+  assert.deepEqual(shown("WXD2DA1L1E7C"), ["WD 4 To", 1, true]);
+  assert.deepEqual(shown("Z87CTEM3T"), ["Toshiba 3 To", 2, false]);
+  assert.deepEqual(shown("SANDISK1"), ["SanDisk", 3, true]);
+  assert.deepEqual(shown("GONE"), ["GONE", null, false], "never the name of the first disk");
 });
 
 test("to do: only what needs an action", () => {

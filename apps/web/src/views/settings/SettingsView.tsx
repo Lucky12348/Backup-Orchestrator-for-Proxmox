@@ -11,8 +11,13 @@ import { ACCENT_SWATCH, ACCENTS, HOME_PAGES, prefsFromValues } from "../../ui/ap
 import { useReconnect } from "../../useConnection";
 import { useAppearance } from "../../ui/AppearanceProvider";
 import { PageTitle } from "../../ui/PageTitle";
+import { PageBar } from "../../shell/areas";
 import { StatusDot } from "../../ui/StatusDot";
 import { useErrorToast, useToast } from "../../ui/toast";
+import { useStyleChoice } from "../../ui/useStyleChoice";
+import { STYLES } from "../../styles/registry";
+import { useUiStyle } from "../../styles/StyleProvider";
+import { UI_STYLES } from "../../styles/styleModel";
 import { fill } from "../format";
 import {
   HISTORY_DAYS,
@@ -29,7 +34,7 @@ import {
   type Values,
 } from "./settingsModel";
 
-const card = "flex flex-col gap-4 rounded-lg border border-solid border-border bg-surface p-5 scroll-mt-6";
+const card = "flex flex-col gap-4 pbo-card rounded-lg border border-solid border-border bg-surface p-5 scroll-mt-6";
 // B57: the section nearest the top of the window (scroll-spy) is highlighted.
 const SPY_OFFSET = 120;
 
@@ -48,7 +53,10 @@ function useScrollSpy(ready: boolean): [SectionKey, (key: SectionKey) => void] {
       frame = 0;
       if (chosen.current) return;
       const tops = SECTIONS.map((key) => ({ key, top: document.getElementById(`settings-${key}`)?.getBoundingClientRect().top ?? Number.POSITIVE_INFINITY }));
-      const atBottom = window.scrollY > 0 && window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 4;
+      // The window scrolls, or the content area of the style's shell.
+      const area = document.getElementById(`settings-${SECTIONS[0]}`)?.closest<HTMLElement>("[data-scroll-area]");
+      const box = area && area.scrollHeight > area.clientHeight ? area : document.documentElement;
+      const atBottom = box.scrollTop > 0 && box.clientHeight + box.scrollTop >= box.scrollHeight - 4;
       setActive(activeSection(tops, SPY_OFFSET, atBottom));
     };
     const schedule = () => {
@@ -69,12 +77,12 @@ function useScrollSpy(ready: boolean): [SectionKey, (key: SectionKey) => void] {
     // Late content (About, retention preview) changes the page height.
     const resize = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(schedule);
     resize?.observe(document.body);
-    window.addEventListener("scroll", schedule, { passive: true });
+    window.addEventListener("scroll", schedule, { passive: true, capture: true });
     window.addEventListener("resize", schedule);
     for (const type of ["wheel", "touchmove", "keydown"]) window.addEventListener(type, release, { passive: true });
     return () => {
       resize?.disconnect();
-      window.removeEventListener("scroll", schedule);
+      window.removeEventListener("scroll", schedule, { capture: true });
       window.removeEventListener("resize", schedule);
       for (const type of ["wheel", "touchmove", "keydown"]) window.removeEventListener(type, release);
       if (frame) window.cancelAnimationFrame(frame);
@@ -129,6 +137,41 @@ function Choice<T extends string>({ value, options, labels, onChange, name }: { 
   );
 }
 
+/** Interface style: a drawing of each, applied and saved at once (no "Save"). */
+function StyleField({ t }: { t: TranslationDictionary }) {
+  const text = t.settingsV2;
+  const { style, choose } = useStyleChoice(t);
+  return (
+    <fieldset className="m-0 flex min-w-0 flex-col gap-3 border-0 p-0" data-style-choice={style}>
+      <legend className="p-0 text-[13px] text-muted">{text.style}</legend>
+      <span className="text-xs leading-[1.45] text-faint">{text.styleHelp}</span>
+      <div className="flex flex-wrap gap-4">
+        {UI_STYLES.map((value) => {
+          const { Preview } = STYLES[value];
+          return (
+            <label
+              key={value}
+              className={cn(
+                "flex min-w-0 max-w-[480px] flex-[1_1_260px] cursor-pointer flex-col overflow-hidden rounded border-2 border-solid bg-surface focus-within:outline focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-focus",
+                style === value ? "border-fg" : "border-border hover:border-border-strong",
+              )}
+            >
+              <Preview />
+              <span className="flex items-start gap-3 border-0 border-t border-solid border-border px-3.5 py-3">
+                <input type="radio" name="ui-style" value={value} checked={style === value} onChange={() => void choose(value)} className="m-0 mt-1 accent-accent" />
+                <span className="flex min-w-0 flex-col">
+                  <span className="text-[15px] font-semibold text-fg">{text.styles[value].name}</span>
+                  <span className="text-[13px] text-muted">{text.styles[value].text}</span>
+                </span>
+              </span>
+            </label>
+          );
+        })}
+      </div>
+    </fieldset>
+  );
+}
+
 /** Phase 5j: Settings, one section at a time (General, Appearance, Backups, Retention, Agents, About). */
 export function SettingsView({ language, t }: { language: Language; t: TranslationDictionary }) {
   const text = t.settingsV2;
@@ -136,6 +179,7 @@ export function SettingsView({ language, t }: { language: Language; t: Translati
   const toastError = useErrorToast(t);
   const auth = useAuth();
   const appearance = useAppearance();
+  const { style } = useUiStyle();
   const [saved, setSaved] = useState<Values | null>(null);
   const [draft, setDraft] = useState<Values>({});
   const [lang, setLang] = useState<UiLanguage>(auth.language);
@@ -212,7 +256,9 @@ export function SettingsView({ language, t }: { language: Language; t: Translati
   if (!saved) {
     return (
       <div className="mx-auto flex w-full max-w-[1120px] flex-col gap-6" data-settings-layout>
-        <PageTitle tip={text.info}>{text.title}</PageTitle>
+        <PageBar>
+          <PageTitle tip={text.info}>{text.title}</PageTitle>
+        </PageBar>
         <p className="m-0 flex items-center gap-2 text-[13px] text-faint">
           <Loader2 className="h-4 w-4 animate-spin" />
           {text.loading}
@@ -246,7 +292,9 @@ export function SettingsView({ language, t }: { language: Language; t: Translati
     // B57: centred, a readable width; sticky section menu on the left (lg+),
     // a list of sections on small screens.
     <div className="mx-auto flex w-full max-w-[1120px] flex-col gap-6" data-settings-layout>
-      <PageTitle tip={text.info}>{text.title}</PageTitle>
+      <PageBar>
+        <PageTitle tip={text.info}>{text.title}</PageTitle>
+      </PageBar>
       <div className="grid gap-6 lg:grid-cols-[220px_minmax(0,1fr)] lg:gap-8">
         <nav aria-label={text.sectionsNav} className="lg:sticky lg:top-6 lg:self-start" data-settings-nav>
           <ul className="m-0 flex list-none flex-col divide-y divide-border overflow-hidden rounded-lg border border-solid border-border bg-surface p-0 lg:divide-y-0 lg:border-0 lg:bg-transparent">
@@ -314,27 +362,30 @@ export function SettingsView({ language, t }: { language: Language; t: Translati
 
           <section id="settings-appearance" className={card} aria-labelledby="settings-appearance-title" data-section="appearance">
             <h2 id="settings-appearance-title" className="m-0 text-[15px] font-semibold">{text.sections.appearance}</h2>
+            <StyleField t={t} />
             <Field label={text.theme}>
               <Choice value={prefs.theme} options={["system", "light", "dark"] as const} labels={text.themes} onChange={(value) => set("UI_THEME", value)} name={text.theme} />
             </Field>
-            <Field label={text.accent} help={text.accentHelp}>
-              <div role="radiogroup" aria-label={text.accent} className="flex flex-wrap gap-2">
-                {ACCENTS.map((accent) => (
-                  <button
-                    key={accent}
-                    type="button"
-                    role="radio"
-                    aria-checked={prefs.accent === accent}
-                    aria-label={text.accents[accent]}
-                    title={text.accents[accent]}
-                    onClick={() => set("UI_ACCENT", accent)}
-                    className={cn("h-7 w-7 rounded-full border-2 border-solid", prefs.accent === accent ? "border-fg" : "border-transparent")}
-                    style={{ background: ACCENT_SWATCH[accent] }}
-                    data-accent-choice={accent}
-                  />
-                ))}
-              </div>
-            </Field>
+            {STYLES[style].accents ? (
+              <Field label={text.accent} help={text.accentHelp}>
+                <div role="radiogroup" aria-label={text.accent} className="flex flex-wrap gap-2">
+                  {ACCENTS.map((accent) => (
+                    <button
+                      key={accent}
+                      type="button"
+                      role="radio"
+                      aria-checked={prefs.accent === accent}
+                      aria-label={text.accents[accent]}
+                      title={text.accents[accent]}
+                      onClick={() => set("UI_ACCENT", accent)}
+                      className={cn("h-7 w-7 rounded-full border-2 border-solid", prefs.accent === accent ? "border-fg" : "border-transparent")}
+                      style={{ background: ACCENT_SWATCH[accent] }}
+                      data-accent-choice={accent}
+                    />
+                  ))}
+                </div>
+              </Field>
+            ) : null}
             <Field label={text.density}>
               <Choice value={prefs.density} options={["comfortable", "compact"] as const} labels={text.densities} onChange={(value) => set("UI_DENSITY", value)} name={text.density} />
             </Field>

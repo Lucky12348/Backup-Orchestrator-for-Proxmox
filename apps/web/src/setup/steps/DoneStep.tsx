@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { ArrowRight, CheckCircle2, Circle, Loader2, XCircle } from "lucide-react";
+import { ArrowRight } from "lucide-react";
 import { StatusIcon } from "../../ui/StatusIcon";
 
 import { Alert } from "../../components/ui/alert";
@@ -9,12 +9,10 @@ import { Progress } from "../../components/ui/progress";
 import { wizardApi, type SetupAgentStatus, type SetupProgress } from "../api";
 import { diskPageUrl } from "../../liveDisks";
 import type { WizardLanguage } from "../logic";
-import { SummaryList, useText } from "../shared";
+import { SummaryList, TaskLine, useText, type TaskState } from "../shared";
 import { LiveDisks } from "./LiveDisks";
 
-type TaskState = "pending" | "running" | "ok" | "failed";
-
-/** Step 5 — summary, first inventory sync with progress, then the dashboard. */
+/** Last step — summary, first inventory sync with progress, then the dashboard. */
 export function DoneStep({
   progress,
   language,
@@ -106,24 +104,5 @@ export function DoneStep({
         </Button>
       </CardFooter>
     </>
-  );
-}
-
-function TaskLine({ label, state }: { label: string; state: TaskState }) {
-  const icon =
-    state === "ok" ? (
-      <CheckCircle2 className="h-4 w-4 text-success" />
-    ) : state === "failed" ? (
-      <XCircle className="h-4 w-4 text-danger" />
-    ) : state === "running" ? (
-      <Loader2 className="h-4 w-4 animate-spin text-accent" />
-    ) : (
-      <Circle className="h-4 w-4 text-faint" />
-    );
-  return (
-    <li className="flex items-center gap-2.5">
-      {icon}
-      <span className={state === "pending" ? "text-faint" : "text-fg"}>{label}</span>
-    </li>
   );
 }

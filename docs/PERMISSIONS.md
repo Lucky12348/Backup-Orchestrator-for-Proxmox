@@ -14,6 +14,30 @@ Both runs are idempotent: the user and role are updated, and the token is
 token secret). The new secret is stored encrypted in the app database and is
 never logged.
 
+## What each mode uses
+
+The role `PBO` holds the same nine privileges in both modes: each mode uses all of
+them, not always for the same reason. So the choice of the mode, and a change of mind
+in the wizard, never touch the role nor the token.
+
+| Privilege | Without PBS | With PBS |
+|---|---|---|
+| `Sys.Audit` | status, Proxmox jobs, tasks of the other users, time zone of the host | status, Proxmox jobs |
+| `Sys.Modify` | create and change the Proxmox jobs; restore a privileged container | the same, and the list of the USB devices before the disk is passed to the PBS VM |
+| `VM.Audit` | list the machines, read their configuration | the same |
+| `Datastore.Allocate` | the storage of each USB disk (create, enable, disable), its list of backups; Proxmox jobs; remove what a failed restore left | Proxmox jobs; read a backup before a restore; remove what a failed restore left |
+| `VM.Backup` | every backup (`vzdump`), "Run now" on a Proxmox job | "Run now" on a Proxmox job |
+| `Datastore.AllocateSpace` | write the backups on the disk, delete the old ones; room of a restore | "Run now"; room of a restore |
+| `VM.Allocate` | restore a machine | the same |
+| `VM.Config.Disk` | restore a container with several storages or folders of the host | the same |
+| `SDN.Use` | restore a machine with a network card | the same |
+
+On PBS: **nothing** without PBS; the three ACLs [below](#pbs--built-in-roles-pbs-has-no-custom-roles)
+with PBS.
+
+The last step of the wizard reads the effective rights of both tokens. It names each
+missing privilege, with the command that adds it.
+
 ## Proxmox VE — custom role `PBO`, ACL `/` (user and token, propagate)
 
 Privileges were derived from every `ProxmoxClient` call

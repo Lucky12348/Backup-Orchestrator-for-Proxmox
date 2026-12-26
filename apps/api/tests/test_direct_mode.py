@@ -359,14 +359,13 @@ def _direct(web) -> dict:
 
 
 # --- activation ------------------------------------------------------------------------------
-ON = {"PBO_EXPERIMENTAL_DIRECT": "1"}
-
-
-def test_direct_mode_needs_the_variable_on_a_new_install(db):
-    assert settings_service.ensure_backup_mode(db, {}) == "pbs"  # first start of the installer
-    assert settings_service.ensure_backup_mode(db, {"PBO_EXPERIMENTAL_DIRECT": "yes"}) == "pbs"
-    assert settings_service.ensure_backup_mode(db, ON) == "direct"  # wizard not finished: still possible
-    assert settings_service.ensure_backup_mode(db, {}) == "direct"  # frozen from then on
+def test_an_install_made_with_the_former_variable_keeps_working(db, monkeypatch):
+    """PBO_EXPERIMENTAL_DIRECT chose the mode before Phase 8.6; it may still be in pbo.env."""
+    monkeypatch.setenv("PBO_EXPERIMENTAL_DIRECT", "1")
+    db.add(AppSetting(key="BACKUP_MODE", value="direct"))
+    db.commit()
+    assert settings_service.ensure_backup_mode(db) == "direct"
+    assert settings_service.effective_settings(db).backup_mode == "direct"
 
 
 @pytest.mark.parametrize("used", ["wizard", "connected", "imported", "run", "prepared"])
@@ -386,14 +385,16 @@ def test_an_install_in_use_stays_in_pbs_mode(db, secret_key, used):
     else:
         _disk(db, prepared_as_pbs_datastore=True)
     db.commit()
-    assert settings_service.ensure_backup_mode(db, ON) == "pbs"
-    assert settings_service.ensure_backup_mode(db, ON) == "pbs"
+    assert settings_service.ensure_backup_mode(db) == "pbs"
+    assert settings_service.ensure_backup_mode(db) == "pbs"
 
 
-def test_the_wizard_ends_without_pbs(client, session_factory, host):
-    client.post("/api/v1/setup/admin", json=ADMIN)
+def test_the_wizard_ends_without_pbs(client, session_factory, host, monkeypatch):
+    monkeypatch.setattr("app.services.setup_checks.run_all", lambda _settings: [])
     with session_factory() as db:
-        assert settings_service.ensure_backup_mode(db, ON) == "direct"
+        settings_service.ensure_backup_mode(db)
+    client.post("/api/v1/setup/admin", json=ADMIN)
+    assert client.post("/api/v1/setup/mode", json={"mode": "direct"}).status_code == 200
     assert client.get("/api/v1/setup/progress").json()["backup_mode"] == "direct"
     # Public: the first screen, before any account, already lists the steps.
     assert client.get("/api/v1/setup/status").json()["backup_mode"] == "direct"
@@ -907,5 +908,5 @@ def test_the_integrations_page_has_no_pbs_card(web, host):
 
 
 def test_the_mode_of_the_stored_setting_is_never_direct_by_accident(db):
-    settings_service.ensure_backup_mode(db)
-    assert db.get(AppSetting, "BACKUP_MODE").value == "pbs"
+    assert settings_service.ensure_backup_mode(db) == ""
+    assert db.get(AppSetting, "BACKUP_MODE") is None

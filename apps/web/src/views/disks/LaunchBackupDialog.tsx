@@ -212,7 +212,7 @@ export function LaunchBackupDialog({
             type="button"
             disabled={!state.canStart}
             onClick={() => onStart(disk, { autoEject, verifyAfterBackup: verify, smartOverride: state.smartFailed && smartOverride })}
-            className="flex items-center gap-2 rounded-lg border-0 bg-accent px-3.5 py-2 text-sm font-medium text-white hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-50"
+            className="flex items-center gap-2 rounded-lg border-0 bg-accent px-3.5 py-2 text-sm font-medium text-accent-fg hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-50"
           >
             <Play className="h-4 w-4" />
             {text.start}

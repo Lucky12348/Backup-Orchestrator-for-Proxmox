@@ -11,23 +11,46 @@ class SetupStatusRead(BaseModel):
     # False until the first-run wizard is finished: the UI redirects to /setup.
     setup_completed: bool = True
     current_step: str = "done"
-    # The first screen (no account yet) already lists the steps of this mode.
-    backup_mode: str = "pbs"
+    # The first screen (no account yet) already lists the steps of this mode; null =
+    # not chosen yet. `mode_step`: the wizard of this install asks for it.
+    backup_mode: str | None = "pbs"
+    mode_step: bool = False
+    # UI_STYLE: the login page and the wizard have it before any session.
+    ui_style: str = "classic"
 
 
 class SetupProgressRead(BaseModel):
     current_step: str
     completed: bool
-    # "direct": the wizard has no PBS step.
-    backup_mode: str = "pbs"
+    # "direct": the wizard has no PBS step. null: not chosen yet.
+    backup_mode: str | None = "pbs"
+    mode_step: bool = False
+    # Why it cannot change any more, although the wizard shows it (a code).
+    mode_locked: str | None = None
+    # PBO_BACKUP_MODE, while nothing is chosen.
+    preselected_mode: str | None = None
     data: dict[str, Any] = {}
     updated_at: datetime | None = None
 
 
 class SetupProgressUpdate(BaseModel):
-    step: Literal["agent", "pve", "pbs", "notifications", "done"] | None = None
+    step: Literal["mode", "agent", "pve", "pbs", "notifications", "checks", "done"] | None = None
     # Non-secret results only: keys that look like secrets are dropped server-side.
     data: dict[str, Any] | None = None
+
+
+class SetupModeChoice(BaseModel):
+    mode: Literal["pbs", "direct"]
+
+
+class SetupCheckRead(BaseModel):
+    """services/setup_checks.py"""
+
+    key: str
+    status: Literal["ok", "failed", "skipped"]
+    code: str | None = None
+    params: dict[str, Any] = {}
+    commands: list[dict[str, str]] = []
 
 
 class SetupAgentStatusRead(BaseModel):

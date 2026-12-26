@@ -25,6 +25,7 @@ import json
 import os
 import queue
 import re
+import secrets
 import shutil
 import signal
 import socket
@@ -47,6 +48,7 @@ from typing import Any
 ENV_FILE = Path("/root/.pbo-e2e.env")
 WORK = Path("/root/.pbo-e2e")
 MOUNTINFO = Path("/proc/1/mountinfo")
+MEMINFO = Path("/proc/meminfo")
 
 SERIAL_PREFIX = "PBOTEST-"
 NAME_PREFIX = "pbo-e2e-"
@@ -55,6 +57,8 @@ VM_BYTES = 2 * 1024**3  # incompressible, so that an interruption falls in the m
 STARTED_BYTES = 64 * 1024**2  # a copy that wrote this much is well under way
 MIB = 1024**2
 USB_SECONDS = 20  # for this host to show a disk that was just plugged in
+NEW_PBO_MIB = 2048  # memory of a new installation (docs/INSTALLATION.md)
+NEW_PBO_GIB = 8  # and its disk
 RECONNECT_SECONDS = 17  # PBO waits 15 s before it believes a disk that comes back after its eject
 
 REPORT_MARK = "===== PBO E2E REPORT ====="
@@ -368,7 +372,7 @@ class Api:
     def __init__(self, url: str, fingerprint: str, username: str, password: str) -> None:
         parts = urllib.parse.urlsplit(url)
         self._host, self._port = str(parts.hostname), parts.port or 443
-        self._fingerprint, self._username, self._password = fingerprint, username, password
+        self._fingerprint, self.username, self.password = fingerprint, username, password
         self._cookie: str | None = None
 
     def _send(self, method: str, path: str, body: bytes | None, kind: str, timeout: float) -> tuple[int, bytes, str | None]:
@@ -388,7 +392,7 @@ class Api:
             connection.close()
 
     def _login(self) -> None:
-        form = urllib.parse.urlencode({"username": self._username, "password": self._password}).encode()
+        form = urllib.parse.urlencode({"username": self.username, "password": self.password}).encode()
         self._cookie = None
         status, _, cookie = self._send("POST", "/auth/token", form, "application/x-www-form-urlencoded", 30)
         if status in (502, 503, 504):
@@ -397,12 +401,13 @@ class Api:
             raise Refused(f"PBO refused the account of the configuration (HTTP {status})")
         self._cookie = cookie.split(";", 1)[0]
 
-    def call(self, method: str, path: str, body: Any = None, *, timeout: float = 60) -> Any:
+    def call(self, method: str, path: str, body: Any = None, *, timeout: float = 60, public: bool = False) -> Any:
+        """`public`: a route that asks for no account."""
         data = None if body is None else json.dumps(body).encode()
-        if self._cookie is None:
+        if self._cookie is None and not public:
             self._login()
         status, answer, _ = self._send(method, path, data, "application/json", timeout)
-        if status == 401:  # refused before anything was done: safe to send again
+        if status == 401 and not public:  # refused before anything was done: safe to send again
             self._login()
             status, answer, _ = self._send(method, path, data, "application/json", timeout)
         if status in (502, 503, 504) and not answer.startswith(b"{"):
@@ -860,15 +865,18 @@ class Bench:
             raise RuntimeError("no network bridge on this host")
         return min(str(item["iface"]) for item in found)
 
-    def template(self) -> str:
-        if self.env.get("CT_TEMPLATE"):
-            return self.env["CT_TEMPLATE"]
+    def templates(self) -> list[tuple[int, str]]:
         found = []
         for row in self.sh("pvesm", "status", "--content", "vztmpl", "--enabled", "1").stdout.splitlines()[1:]:
             for line in self.sh("pvesm", "list", row.split()[0], "--content", "vztmpl").stdout.splitlines()[1:]:
                 words = line.split()
                 found.append((int(words[3]), words[0]))
-        if not found:
+        return found
+
+    def template(self) -> str:
+        if self.env.get("CT_TEMPLATE"):
+            return self.env["CT_TEMPLATE"]
+        if not (found := self.templates()):
             raise RuntimeError("no container template on this host: pveam update; pveam download local <template>")
         return min(found)[1]
 
@@ -1297,8 +1305,8 @@ class Scenarios(Bench):
 
     sha = ""
 
-    @scenario(1, "Update PBO and its agent to the commit")
-    def update(self) -> None:
+    def download(self) -> tuple[Path, Path]:
+        """The archive of the commit, and the sums of what an installation must hold."""
         if not SHA.fullmatch(self.sha):
             raise Skip("no commit given (--sha)")
         source = WORK / "source.tar.gz"
@@ -1316,6 +1324,11 @@ class Scenarios(Bench):
                 if member.isfile() and path.startswith(("apps/api/app/", "apps/agent/src/", "scripts/install/")):
                     lines.append(f"{hashlib.sha256(archive.extractfile(member).read()).hexdigest()}  {path}\n")  # type: ignore[union-attr]
         manifest.write_text("".join(lines), encoding="utf-8")
+        return source, manifest
+
+    @scenario(1, "Update PBO and its agent to the commit")
+    def update(self) -> None:
+        source, manifest = self.download()
         inside = "/root/pbo-e2e.tar.gz"
         try:
             self.sh("pct", "push", self.env["PBO_CTID"], str(source), inside)
@@ -1801,6 +1814,107 @@ class Scenarios(Bench):
         check_equal("machine that took the number", (self.config("ct", vmid), self.volumes(vmid)), (config, volumes))
         self.check_same(self.content(guest), content)
         self.destroy_guest(vmid)
+
+    @scenario(24, "New installation without PBS, stopped before the agent (one agent serves one PBO)")
+    def new_installation(self) -> None:
+        host = self.pairing_of_the_host()
+        vmid, new = self.install_pbo()
+        status = new.call("GET", "/setup/status", public=True)
+        known = {key: status[key] for key in ("needs_setup", "setup_completed", "mode_step", "backup_mode")}
+        check_equal("a new PBO", known, {"needs_setup": True, "setup_completed": False, "mode_step": True, "backup_mode": None})
+        new.call("POST", "/setup/admin", {"username": new.username, "password": new.password, "language": "en", "timezone": "Europe/Paris"}, public=True)
+
+        progress = new.get("/setup/progress")
+        check_equal("after the account", (progress["current_step"], progress["backup_mode"]), ("mode", None))
+        check_equal("PBO_BACKUP_MODE only preselects", progress["preselected_mode"], "direct")
+        check_equal("the end without a mode", self._setup_refusal(new), "mode_missing")
+        started = self.started_at(vmid)
+        for mode in ("pbs", "direct"):
+            check_equal("mode chosen", new.post("/setup/mode", {"mode": mode})["backup_mode"], mode)
+            check_equal("mode in use", new.get("/system/version")["backup_mode"], mode)
+        check_equal("start of pbo.service: the change needs no restart", self.started_at(vmid), started)
+
+        checks = {item["key"]: item["code"] for item in new.get("/setup/checks")}
+        check_equal("checks without PBS", sorted(checks), ["agent", "agent_version", "clock", "host_tools", "pve", "pve_rights"])
+        check_equal("check of the agent", checks["agent"], "agent_missing")
+        check_equal("the end before the agent and Proxmox", self._setup_refusal(new), "pve_missing")
+
+        self.restart_new_pbo(vmid)
+        progress = self.wait("the new PBO answers after its restart", lambda: new.get("/setup/progress"), 180)
+        check_equal("after a restart", (progress["backup_mode"], progress["completed"]), ("direct", False))
+        check_equal("pairing of the agent, users and roles of Proxmox", self.pairing_of_the_host(), host)
+        self.destroy_guest(vmid)
+
+    @staticmethod
+    def _setup_refusal(new: Api) -> str | None:
+        try:
+            new.post("/setup/complete", timeout=120)
+        except ApiError as exc:
+            return exc.code
+        return None
+
+    def pairing_of_the_host(self) -> dict[str, str]:
+        """What a second PBO would overwrite: only compared, never shown."""
+        return {path: hashlib.sha256(Path(path).read_bytes()).hexdigest() for path in ("/etc/pbo-agent/agent.env", "/etc/pve/user.cfg")}
+
+    def started_at(self, vmid: int) -> str:
+        return self.sh("pct", "exec", str(vmid), "--", "systemctl", "show", "pbo.service", "--property=InvocationID", "--value").stdout.strip()
+
+    def restart_new_pbo(self, vmid: int) -> None:
+        self.sh("pct", "exec", str(vmid), "--", "systemctl", "restart", "pbo.service")
+
+    def _need_room(self) -> str:
+        """The template to use; Skip when this host cannot take one more PBO."""
+        free = int(re.search(r"^MemAvailable:\s+(\d+) kB", MEMINFO.read_text(encoding="ascii"), re.MULTILINE)[1]) // 1024  # type: ignore[index]
+        if free < NEW_PBO_MIB + 256:
+            raise Skip(f"not enough memory: {free} MiB available, {NEW_PBO_MIB + 256} needed")
+        rows = [line.split() for line in self.sh("pvesm", "status", "--storage", self.place()).stdout.splitlines()[1:]]
+        room = int(rows[0][5]) // 1024**2
+        if room < NEW_PBO_GIB + 1:
+            raise Skip(f"not enough room on {self.place()}: {room} GiB free, {NEW_PBO_GIB + 1} needed")
+        templates = [name for _, name in self.templates() if "/debian-13-standard" in name]
+        if not templates:
+            raise Skip("no template of Debian 13: pveam update; pveam download local <debian-13-standard_...>")
+        return max(templates)
+
+    def install_pbo(self) -> tuple[int, Api]:
+        """Installs PBO from the commit, with its own script, in a new container."""
+        template = self._need_room()
+        source, manifest = self.download()
+        # Where the PBO under test is: an address of the same network is reachable from here.
+        net = self.config("ct", int(self.env["PBO_CTID"])) or {}
+        found = re.search(r"\bbridge=([\w.-]+)", net.get("net0", ""))
+        vmid = self.new_guest("install", "ct")
+        self.say(f"installing PBO in container {vmid}", quiet=True)
+        self.sh(
+            "pct", "create", str(vmid), template, "--hostname", NAME_PREFIX + "install", "--rootfs", f"{self.place()}:{NEW_PBO_GIB}",
+            "--memory", str(NEW_PBO_MIB), "--swap", "512", "--cores", "2", "--unprivileged", "1", "--features", "nesting=1", "--onboot", "0",
+            "--net0", f"name=eth0,bridge={found[1] if found else self.bridge_name()},ip=dhcp", timeout=300,
+        )  # fmt: skip
+        self.sh("pct", "start", str(vmid))
+
+        def inside(*args: str, timeout: float = 120, check: bool = True) -> Any:
+            return self.sh("pct", "exec", str(vmid), "--", *args, timeout=timeout, check=check)
+
+        try:
+            self.wait("network of the new container", lambda: inside("getent", "hosts", "deb.debian.org", check=False).returncode == 0, 120, every=3)
+        except CheckFailed:
+            raise Skip("the new container got no network (address by DHCP, then DNS)") from None
+        installer = WORK / "pbo-install.sh"
+        self.state.add("temporary", str(installer))
+        with tarfile.open(source) as archive:
+            member = next(item for item in archive if item.name.partition("/")[2] == "scripts/install/pbo-install.sh")
+            installer.write_bytes(archive.extractfile(member).read())  # type: ignore[union-attr]
+        for path, name in ((source, "pbo.tar.gz"), (manifest, "pbo.sums"), (installer, "pbo-install.sh")):
+            self.sh("pct", "push", str(vmid), str(path), f"/root/{name}")
+        done = inside("env", "HOME=/root", "PBO_BACKUP_MODE=direct", "bash", "/root/pbo-install.sh", "--tarball", "/root/pbo.tar.gz", timeout=1500, check=False)
+        self.say(done.stdout, quiet=True)
+        check(done.returncode == 0, "the installation ends well", one_line(" | ".join(done.stdout.splitlines()[-4:])))
+        sums = inside("sh", "-c", "cd /opt/pbo && sha256sum -c --quiet /root/pbo.sums", check=False)
+        check(sums.returncode == 0, "the installed files are the ones of the commit", one_line(sums.stdout))
+        address = inside("hostname", "-I").stdout.split()[0]
+        fingerprint = inside("openssl", "x509", "-in", "/etc/pbo/tls/cert.pem", "-noout", "-fingerprint", "-sha256").stdout.strip().partition("=")[2]
+        return vmid, Api(f"https://{address}", fingerprint, "e2e", secrets.token_urlsafe(24))
 
 
 # --- a whole session --------------------------------------------------------------------------------------

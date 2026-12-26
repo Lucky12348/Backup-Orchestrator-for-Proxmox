@@ -13,7 +13,7 @@ import { TechnicalDetail } from "./TechnicalDetail";
 import { DIRECT_TONE, directActions, directMessage, directView, issueOf, shownOperation, type DirectAction } from "./directModel";
 import { STATUS_TONE, type DiskUiStatus, type Tone } from "./diskModel";
 
-const primary = "flex items-center justify-center gap-2 rounded-lg border-0 bg-accent px-3.5 py-2.5 text-sm font-medium text-white hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-50";
+const primary = "flex items-center justify-center gap-2 rounded-lg border-0 bg-accent px-3.5 py-2.5 text-sm font-medium text-accent-fg hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-50";
 const secondary = "flex items-center justify-center gap-2 rounded-lg border border-solid border-border bg-subtle px-3 py-2 text-[13px] font-medium text-fg hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-50";
 
 /** The state of a disk as the pages show it: the common status, or in the

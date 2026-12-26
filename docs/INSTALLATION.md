@@ -5,8 +5,8 @@ The documented layout:
 ```text
 Proxmox VE host
 ├── LXC "pbo" (Debian 13, unprivileged)      ← web UI + API + PostgreSQL, https://<lxc-ip>
-├── host agent (/opt/pbo-agent, root)         ← USB passthrough, disk discovery, https://<vmbr0-ip>:8090
-└── PBS VM (PBS ≥ 3.3)                        ← driven through its REST API, no agent needed
+├── host agent (/opt/pbo-agent, root)         ← USB disks (kept here, or passed to PBS), https://<vmbr0-ip>:8090
+└── PBS VM (PBS ≥ 3.3), only "with PBS"       ← driven through its REST API, no agent needed
 ```
 
 - **App**: one native LXC, no Docker. Code in `/opt/pbo`, configuration in
@@ -16,19 +16,54 @@ Proxmox VE host
 - **Host agent**: installed on the Proxmox VE host with two commands shown by
   the setup wizard; it registers itself with a single-use pairing code, then
   creates the Proxmox VE API access for the app.
-- **PBS**: no agent with `PBS_MODE=api` (default for new installs, see
+- **PBS**: only if you choose to back up with it. No agent with `PBS_MODE=api` (default for new installs, see
   [PBS_API.md](PBS_API.md)).
 
 The previous Docker Compose layout is still supported for existing deployments:
 [INSTALLATION_DOCKER_LEGACY.md](INSTALLATION_DOCKER_LEGACY.md).
 
+## With or without PBS
+
+The wizard asks for it right after the account.
+
+| | Without PBS ("direct") | With PBS |
+| --- | --- | --- |
+| Needs | nothing else | PBS **3.3 or later**, already installed in a VM of the same host, with a main datastore |
+| What is copied | the machines themselves, one `vzdump` task each | the backups already in the main datastore of PBS |
+| Each backup | a complete copy: long for large machines | only what changed since the last one |
+| Room on the disk | about the compressed size of every machine, **for each version kept** | identical data is kept once: many versions fit |
+| The disk | stays on the Proxmox host; ext4, encrypted with LUKS2 unless you refuse, with a recovery key | is passed to the PBS VM; a removable datastore, not encrypted by PBO |
+| Reading it without PBO | any Proxmox host, with the recovery key if it is encrypted | a PBS server |
+| Verification | each file is read back completely | by PBS |
+| A damaged copy | is deleted, and the machine copied again | PBO copies it again from the main datastore |
+| Restoring from PBO | whole machines, from the USB disk | whole machines, from the main datastore; from a USB disk, by hand |
+| Single files | not in PBO | with the file restore of Proxmox, from the main datastore |
+| A second copy at home | no: only the USB disks | yes, the main datastore |
+| To maintain | PBO | PBO and a PBS server |
+
+How to choose:
+
+- no PBS, a few machines, a disk several times larger than them: **without PBS**;
+- PBS already runs, or you want many versions of large machines, or a copy that
+  stays at home as well: **with PBS**;
+- not sure: start without PBS. It asks for nothing more, and any Proxmox reads the
+  result.
+
+**The choice is final once the wizard is finished.** Until then you can go back and
+change it, as long as no disk was prepared. To change later, install PBO in a new
+container; the disks are prepared again, which erases them.
+
+Changing from "with PBS" to "without PBS" in the wizard makes PBO forget the address,
+the token and the datastore of PBS. The user it had created stays on PBS; to remove
+it, on PBS: `proxmox-backup-manager user remove pbo@pbs`.
+
 ## 1. Prerequisites
 
-- Proxmox VE 8 or 9, with a PBS **3.3 or newer** VM on the same node (removable
-  datastores). The external USB disk is plugged into the Proxmox host.
+- Proxmox VE 8 or 9. The external USB disk is plugged into this host.
+- With PBS only: a PBS **3.3 or newer** VM on the same node (removable datastores).
 - Internet access from the LXC (Debian packages, PyPI, GitHub) and from the
   Proxmox host (Debian packages, PyPI) during installation.
-- Network: LXC → PVE API `8006`, LXC → PBS API `8007`, LXC → host agent `8090`,
+- Network: LXC → PVE API `8006`, LXC → PBS API `8007` (with PBS), LXC → host agent `8090`,
   host agent → LXC `443` (heartbeat and disk reports).
 
 ## 2. Install the app (LXC)
@@ -66,6 +101,17 @@ of `--ref`), creates the Python environment, the PostgreSQL database and user
 
   Open https://192.168.1.60 to start the setup wizard.
 ```
+
+**Unattended installation.** `PBO_BACKUP_MODE=direct` (or `pbs`) in the environment of
+the installer preselects the choice in the wizard, nothing more:
+
+```bash
+PBO_BACKUP_MODE=direct bash pbo-install.sh
+```
+
+It is written to `/etc/pbo/pbo.env` and read only while nothing is chosen: an
+installation in use never changes. `PBO_EXPERIMENTAL_DIRECT`, used before, has no
+effect any more; an installation it already put in direct mode stays in it.
 
 ### Option C — test container from the Proxmox host (development)
 
@@ -105,7 +151,10 @@ yet.
    characters), and the **time zone** of the plannings, detected from the
    browser and editable. Existing plannings keep their own zone; the setting
    is `TIMEZONE` (`PATCH /api/v1/settings`) afterwards.
-2. **Host agent** — a single-use pairing code is generated automatically and
+2. **Mode** — with or without PBS ([how to choose](#with-or-without-pbs)). Nothing
+   is selected for you. PBO works in the chosen mode at once, without a restart. An
+   installation made before this step existed never sees it and keeps its mode.
+3. **Host agent** — a single-use pairing code is generated automatically and
    the screen shows two commands to run as root in the Proxmox VE host shell
    (*Datacenter › node › Shell*), plus the app certificate fingerprint:
 
@@ -118,13 +167,13 @@ yet.
    (about ten seconds after the script ends). An expired code (15 minutes) is
    regenerated with one click. Details of what the script does:
    [section 4](#4-host-agent-what-the-install-command-does).
-3. **Proxmox VE** — *Connect automatically*: the agent creates the
+4. **Proxmox VE** — *Connect automatically*: the agent creates the
    `pbo@pve` user, a `PBO` role with the minimum privileges, the ACL and the
    `pbo@pve!pbo` token, and returns the API URL (`https://<vmbr0-ip>:8006`)
    and the PVE certificate fingerprint read locally — no trust-on-first-use,
    the app ↔ agent channel is already pinned. The screen shows the node, the
    PVE version and the number of VMs/CTs.
-4. **Proxmox Backup Server** — pick the PBS VM in the list (the wizard
+5. **Proxmox Backup Server** (only with PBS) — pick the PBS VM in the list (the wizard
    proposes the VM whose guest-agent address answers on port 8007, or whose
    name contains "pbs"). The address is then looked up by the host agent
    **without needing the QEMU guest agent**: the MAC addresses of the VM's
@@ -141,15 +190,22 @@ yet.
    sets the ACLs (user and token), checks the version (≥ 3.3) and lists the
    datastores. The password is neither stored nor logged. Choose the source
    datastore.
-5. **Done** — summary, first inventory sync (Proxmox VE guests, then PBS
-   backups) with progress, then *Plug a USB disk to get started* and a link to
+6. **Notifications** — a first channel, or *Later*.
+7. **Checks** — everything PBO needs, read again now: Proxmox VE answers and its
+   version is supported, each privilege, the agent (reachable, paired, up to date),
+   the clocks of PBO and of the host; without PBS, the tools the host needs; with
+   PBS, its version and the privileges there. A red point says what to do, with the
+   command to run; *Check again* reads everything once more. The wizard ends only
+   when everything is green, and the server checks it again itself.
+8. **Done** — summary, first inventory sync (Proxmox VE guests, then PBS
+   backups if there is a PBS) with progress, then *Plug a USB disk to get started* and a link to
    the dashboard.
 
 Privileges and the reason for each one: [PERMISSIONS.md](PERMISSIONS.md).
 
 ### Manual configuration (advanced)
 
-Steps 3 and 4 have a **Manual configuration (advanced)** section: it prints
+The Proxmox VE and PBS steps have a **Manual configuration (advanced)** section: it prints
 the exact `pveum` / `proxmox-backup-manager` commands (names pre-filled) and
 takes the URL, token and certificate fingerprint. The same can be done with
 the API and the session cookie, e.g. from the LXC:
@@ -157,14 +213,17 @@ the API and the session cookie, e.g. from the LXC:
 ```bash
 B=https://127.0.0.1; C=/root/pbo.cookies
 curl -sk -c $C -X POST $B/api/v1/auth/token --data-urlencode username=admin --data-urlencode 'password=…'
+curl -sk -b $C -H 'Content-Type: application/json' -X POST $B/api/v1/setup/mode -d '{"mode":"direct"}'   # or "pbs"
 curl -sk -b $C $B/api/v1/setup/manual-commands          # the pveum / proxmox-backup-manager commands
 # Probe first: without a fingerprint the answer only contains the certificate fingerprint (trust on first use).
 curl -sk -b $C -H 'Content-Type: application/json' -X POST $B/api/v1/setup/proxmox/test \
   -d '{"api_url":"https://192.168.1.10:8006","token_id":"pbo@pve!pbo","token_secret":"…"}'
 curl -sk -b $C -H 'Content-Type: application/json' -X PUT $B/api/v1/setup/proxmox \
   -d '{"api_url":"https://192.168.1.10:8006","token_id":"pbo@pve!pbo","token_secret":"…","fingerprint":"AB:CD:…","node_name":"pve"}'
+# With PBS only:
 curl -sk -b $C -H 'Content-Type: application/json' -X PUT $B/api/v1/setup/pbs \
   -d '{"api_url":"https://192.168.1.20:8007","token_id":"pbo@pbs!pbo","token_secret":"…","fingerprint":"12:34:…","datastore":"main","mode":"api","pbs_vm_id":110}'
+curl -sk -b $C $B/api/v1/setup/checks                   # every "status" must be "ok"
 curl -sk -b $C -X POST $B/api/v1/setup/complete         # leaves the wizard
 ```
 
@@ -174,8 +233,8 @@ stored) is considered finished and never sent to `/setup`.
 ## 4. Host agent: what the install command does
 
 The agent runs on the **Proxmox VE host** (root: it drives `qm set` for USB
-passthrough, inspects disks and runs `pveum` for step 3). The two commands
-come from the wizard (step 2) or, later, from **Integrations → Agent
+passthrough, prepares and mounts the disks kept on the host, and runs `pveum` for
+the Proxmox VE step). The two commands come from the wizard or, later, from **Integrations → Agent
 installation**. The block is selected as a whole on click; there is
 deliberately no "Copy" button and no `bash -c "$(curl …)"` one-liner: content
 blockers such as uBlock Origin flag that pattern written to the clipboard as a
@@ -229,7 +288,7 @@ several disks) gives **one** report. The report also lists the USB disks added
 or removed since the previous one (serial, model) for the activity history.
 The app receives it within a few seconds and pushes it live to every open
 page (`GET /api/v1/events`, Server-Sent Events): toast "New disk detected",
-the Disks page updates without reload, step 5 of the setup wizard shows the
+the Disks page updates without reload, the last step of the wizard shows the
 disk card. `pbo-agent-report.timer` (every **5 minutes**) remains as a
 fallback for a missed event.
 
@@ -340,12 +399,12 @@ journalctl -u pbo-agent-report.service -n 50
   `ExecStartPre`) gives the dump / recreate / restore commands.
 - **Install script: "this is not a Proxmox VE host"**: it must run on the PVE
   host itself, not in a VM or CT.
-- **Wizard step 3: "The installed agent is too old"**: the agent predates
-  `/pve/provision-access`. Re-run its install command (step 2 generates a new
+- **Wizard, Proxmox VE step: "The installed agent is too old"**: the agent predates
+  `/pve/provision-access`. Re-run its install command (the agent step generates a new
   code) to update it.
-- **Wizard step 4: "PBS refused the password"**: five failures within 15
+- **Wizard, PBS step: "PBS refused the password"**: five failures within 15
   minutes block that step for 15 minutes (per client address).
-- **Wizard step 4: "This PBS version is too old"**: the API mode needs PBS ≥ 3.3
+- **Wizard, PBS step: "This PBS version is too old"**: the API mode needs PBS ≥ 3.3
   (removable datastores). Upgrade PBS first.
 - **"Invalid or expired pairing code"**: codes are single use and last 15
   minutes; generate a new one. Ten failures within 15 minutes from one address

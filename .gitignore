@@ -46,3 +46,6 @@ coverage/
 
 # Compiled components for apps/web/tests/components.test.ts
 apps/web/tests/.build/
+
+# Screenshots of the interface styles (docs/DESIGN.md)
+apps/web/screenshots/

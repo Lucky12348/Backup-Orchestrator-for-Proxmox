@@ -105,7 +105,7 @@ export function ChooseDatastoreDialog({
           <button type="button" onClick={onClose} className="rounded-lg border border-solid border-border bg-subtle px-3.5 py-2 text-sm font-medium text-fg hover:brightness-110">
             {t.confirmDialogs.cancel}
           </button>
-          <button type="button" disabled={busy || !choice} onClick={() => void save()} className="rounded-lg border-0 bg-accent px-3.5 py-2 text-sm font-medium text-white hover:brightness-110 disabled:opacity-60">
+          <button type="button" disabled={busy || !choice} onClick={() => void save()} className="rounded-lg border-0 bg-accent px-3.5 py-2 text-sm font-medium text-accent-fg hover:brightness-110 disabled:opacity-60">
             {text.chooseAction}
           </button>
         </div>

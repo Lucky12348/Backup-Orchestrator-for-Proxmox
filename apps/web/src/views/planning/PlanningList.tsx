@@ -1,10 +1,12 @@
+import { Fragment } from "react";
+
 import type { TranslationDictionary } from "../../i18n";
 import type { ScheduledBackupEvent } from "../../types";
 import { ActionMenuArea, ActionMenuButton, type MenuAction } from "../../ui/ActionMenu";
 import { StatusDot } from "../../ui/StatusDot";
 import { DiskTag } from "../disks/DiskTag";
 import { fill } from "../format";
-import { momentLabel, rotationOf, sortPlannings, type Lang } from "./calendarModel";
+import { momentLabel, rotationFromNext, sortPlannings, type Lang } from "./calendarModel";
 
 export interface PlanningListProps {
   events: readonly ScheduledBackupEvent[];
@@ -54,8 +56,11 @@ export function PlanningList({ events, tz, lang, t, menuFor, onEdit, onCreate }:
                     {event.enabled ? <span>{event.next_occurrence_at ? momentLabel(event.next_occurrence_at, tz, lang) : text.noDate}</span> : null}
                   </span>
                   <span className="flex w-full min-w-0 flex-wrap gap-x-2.5 gap-y-1 text-xs text-muted">
-                    {rotationOf(event).map((serial) => (
-                      <DiskTag key={serial} serial={serial} fallback={serial === event.disk_serial ? event.disk_label_or_model : null} t={t} className="max-w-full" />
+                    {rotationFromNext(event).map((serial, index) => (
+                      <Fragment key={serial}>
+                        {index === 1 ? <span>{text.then}</span> : null}
+                        <DiskTag serial={serial} fallback={serial === event.disk_serial ? event.disk_label_or_model : null} t={t} className="max-w-full" />
+                      </Fragment>
                     ))}
                   </span>
                 </button>

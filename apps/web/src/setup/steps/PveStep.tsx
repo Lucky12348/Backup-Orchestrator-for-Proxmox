@@ -14,7 +14,7 @@ interface PveStepProps {
   onNext: () => void;
 }
 
-/** Step 3 — "Connect automatically": the host agent creates pbo@pve!pbo. */
+/** "Connect automatically": the host agent creates pbo@pve!pbo. */
 export function PveStep({ saved, onSaved, onBack, onNext }: PveStepProps) {
   const text = useText();
   const [summary, setSummary] = useState<PveSummary | undefined>(saved);

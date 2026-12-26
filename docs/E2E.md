@@ -1,6 +1,6 @@
 # End-to-end bench of the direct mode
 
-One command plays 23 scenarios against a real Proxmox, a real PBO and a real
+One command plays 24 scenarios against a real Proxmox, a real PBO and a real
 (simulated USB) disk, then prints a report of 40 lines at most. It replaces the
 checks done by hand before each release of the [direct mode](DIRECT_MODE.md).
 
@@ -42,7 +42,11 @@ outer Proxmox host                            test Proxmox (a VM)
 - About 13 GiB free for the test machines (11 GiB of storage that keeps raw disks,
   such as LVM-thin or ZFS, 2 GiB in `/root`) and
   12 GiB free on the test disk.
-- A network bridge in the VM. The test machines have a card on it and never start.
+- A network bridge in the VM. The test machines have a card on it and never start,
+  except the container of scenario 24.
+- For scenario 24 only: 2.3 GiB of memory and 9 GiB of storage free, a Debian 13
+  template (`debian-13-standard`), and DHCP on the network of the PBO container.
+  Otherwise it is a `SKIP` with the reason.
 - The token of PBO with the [rights for the restores](PERMISSIONS.md). An installation
   older than Phase 8.5 needs the `pveum role modify` command once: without it,
   scenarios 15 to 23 fail with `pve_permission_missing`.
@@ -136,10 +140,10 @@ SSH_KEY=/root/.ssh/pbo-e2e
 SSH_KNOWN_HOSTS=/etc/pbo-e2e.known_hosts
 USB_SCRIPT=/root/pbo-usb.sh
 USB_DISKS=b
-TIMEOUT_MINUTES=90
+TIMEOUT_MINUTES=110
 ```
 
-With `TIMEOUT_MINUTES=60` from an earlier version, a slow disk may stop the run
+With `TIMEOUT_MINUTES=90` or less from an earlier version, a slow disk may stop the run
 before its end: raise it.
 
 `NOTIFY_COMMAND=/path/of/a/script` is optional. It receives three arguments: the
@@ -173,6 +177,21 @@ run at a time. The commit must be on GitHub.
 After scenario 1, Settings › About shows a version `local-...`: PBO is installed from
 the archive of the commit (`update` itself only takes a branch or a tag). The bench
 compares the installed files with those of the commit.
+
+### Scenario 24: a new installation
+
+A new container, PBO installed in it from the exact commit with its own installer, then
+its wizard through the API: account, `PBO_BACKUP_MODE`, choice of the mode, back and
+forth without a restart, checks, refusal to finish, restart. The container is removed
+at the end. It takes about ten minutes.
+
+**It stops before the pairing of the agent.** A host has one agent, and an agent serves
+one PBO: its address, its tokens and the certificate it trusts are in one file, and
+connecting Proxmox makes the token `pbo@pve!pbo` again. Going further would take the
+agent and the token away from the PBO under test. The scenario checks that this file and
+the users, roles and tokens of Proxmox did not change. The rest of the wizard (checks all
+green, end, mode that cannot be changed any more) is only proven by the unit tests:
+`apps/api/tests/test_backup_mode_choice.py`.
 
 ### A run for each new commit
 
@@ -229,7 +248,7 @@ nano /root/.ssh/authorized_keys      # the line that ends with pbo-e2e
 A method of `Scenarios` in `pbo_e2e.py`:
 
 ```python
-@scenario(24, "What it proves")
+@scenario(25, "What it proves")
 def my_scenario(self) -> None:
     guest = self.container("a")          # created if it is not there
     self.need_copies([guest])            # at least one verified copy
@@ -237,7 +256,7 @@ def my_scenario(self) -> None:
     check_equal("lock of the container", self.lock_of(guest), None)
 ```
 
-- It prepares what it needs, so that `--only 24` works.
+- It prepares what it needs, so that `--only 25` works.
 - `check` and `check_equal` give the expected and observed values of the report.
   `raise Skip("reason")` when nothing can be proven, `Blocking` when the next
   scenarios would prove nothing.
@@ -255,6 +274,7 @@ def my_scenario(self) -> None:
 - `scripts/ci/test-e2e-host.sh`: the script of the outer host with simulated
   commands, hostile lines included (`sudo bash scripts/ci/test-e2e-host.sh`);
 - `apps/api/tests/test_e2e_contract.py`: scenarios 3, 4, 5, 8, 12, 14 to
-  17 and 20 to 23 against the real API of PBO and a simulated host.
+  17 and 20 to 24 against the real API of PBO and a simulated host (24 without its
+  container).
 
 Scenarios 1, 2, 6, 7, 9, 10, 11, 13, 18 and 19 are only proven on the test machine.

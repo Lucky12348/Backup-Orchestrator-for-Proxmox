@@ -76,7 +76,7 @@ Notes:
 
 ### PBS token (created by the setup wizard)
 
-The wizard (step 4, `POST /api/v1/setup/pbs/provision`) creates `pbo@pbs` and
+The wizard (PBS step, `POST /api/v1/setup/pbs/provision`) creates `pbo@pbs` and
 the `pbo@pbs!pbo` token with the root@pam password typed once, and sets these
 ACLs for the user **and** the token (PBS has no custom roles; a token gets the
 intersection of its ACLs and its user's):

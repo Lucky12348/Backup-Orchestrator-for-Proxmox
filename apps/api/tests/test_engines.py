@@ -16,6 +16,7 @@ from test_disk_guards import _disk, _flow, _run, _source
 from test_disk_states import ADMIN
 
 from app.core.config import BACKUP_MODE_DIRECT, Settings
+from app.db.session import SessionLocal
 from app.models import BackupRunStatus, ExternalBackupRun, ExternalDisk
 from app.models.app_setting import AppSetting
 from app.services import engines, run_control, settings_service
@@ -116,10 +117,11 @@ def test_partial_sync_failure_keeps_its_readable_message(db):
 
 
 # --- the setting -------------------------------------------------------------------------------
-def test_every_install_is_stored_as_pbs_and_never_moved(db):
+def test_every_install_in_use_is_stored_as_pbs_and_never_moved(db):
+    settings_service.import_settings_from_env(db, {"TIMEZONE": "Europe/Paris"})
     assert settings_service.ensure_backup_mode(db) == "pbs"
     assert db.get(AppSetting, "BACKUP_MODE").value == "pbs"
-    db.get(AppSetting, "BACKUP_MODE").value = BACKUP_MODE_DIRECT  # what a later installer will write
+    db.get(AppSetting, "BACKUP_MODE").value = BACKUP_MODE_DIRECT  # what the wizard writes
     db.commit()
     assert settings_service.ensure_backup_mode(db) == BACKUP_MODE_DIRECT
     assert settings_service.effective_settings(db).backup_mode == BACKUP_MODE_DIRECT
@@ -134,7 +136,8 @@ def test_the_environment_cannot_choose_the_mode(db, secret_key):
 def test_the_api_refuses_to_change_the_mode(client, session_factory, value):
     client.post("/api/v1/setup/admin", json=ADMIN)
     with session_factory() as db:
-        settings_service.ensure_backup_mode(db)
+        db.add(AppSetting(key="BACKUP_MODE", value="pbs"))
+        db.commit()
     answer = client.patch("/api/v1/settings", json={"values": {"BACKUP_MODE": value, "ROTATION_STALE_DAYS": 12}})
     assert answer.status_code == 422 and "cannot be changed" in answer.json()["detail"]
     items = {item["key"]: item["value"] for item in client.get("/api/v1/settings").json()}
@@ -207,8 +210,18 @@ def test_direct_mode_ends_a_leftover_run_without_touching_the_disk(db, session_f
     assert disk.pbs_handoff_slot == "usb0" and direct == []
 
 
+def _start_watch():
+    from app.services import engine_watch
+
+    async def start():
+        await engine_watch.start(SessionLocal)
+        await asyncio.sleep(0.05)
+        engine_watch.cancel()
+
+    asyncio.run(start())
+
+
 def test_direct_mode_starts_no_pbs_watch(direct):
-    from app import main
     from app.services import sync_state
 
     seen: list = []
@@ -216,13 +229,10 @@ def test_direct_mode_starts_no_pbs_watch(direct):
     async def watch(session_factory):
         seen.append(session_factory)
 
-    async def start():
-        await main.start_engine_watch()
-
     # Phase 8.3: this mode watches its own disks, never the PBS passthrough.
     with patch("app.services.direct_disks.watch", watch), patch("app.services.passthrough_watch.watch", side_effect=AssertionError):
-        asyncio.run(start())
-    assert seen == [main.SessionLocal]
+        _start_watch()
+    assert seen == [SessionLocal]
     started: list = []
     with patch.object(sync_state, "_start_if_stale", lambda lock, state, interval, target: started.append(target) or True):
         result = sync_state.trigger_auto_sync_if_stale(replace(Settings(), backup_mode=BACKUP_MODE_DIRECT))
@@ -232,17 +242,12 @@ def test_direct_mode_starts_no_pbs_watch(direct):
 
 
 def test_pbs_mode_starts_the_passthrough_watch():
-    from app import main
-
     seen: list = []
 
     async def watch(session_factory):
         seen.append(session_factory)
 
-    async def start():
-        await main.start_engine_watch()
-
     # Phase 8.5.1: and the restores a stop of PBO interrupted.
     with patch("app.services.passthrough_watch.watch", watch), patch("app.services.guest_restores.watch", watch):
-        asyncio.run(start())
-    assert seen == [main.SessionLocal] * 2
+        _start_watch()
+    assert seen == [SessionLocal] * 2

@@ -24,6 +24,10 @@ A scheduled backup event defines:
 - start mode: `auto_on_disk_detected` or `manual_confirmation`
 - optional auto-eject after successful backup
 
+With a rotation, the event also returns `next_disk_serial`, the disk expected at
+`next_occurrence_at`, and `upcoming_disks`, the next date of each disk.
+`disk_serial` is always the first disk of the rotation.
+
 The scheduler creates one run per due occurrence. Runs are idempotent: the same event and scheduled time are not created twice.
 
 ## Run States

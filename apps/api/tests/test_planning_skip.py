@@ -187,3 +187,76 @@ def test_skip_through_the_api(client, session_factory):
     assert response.status_code == 200 and response.json()["skip_occurrence_at"] > first
     refused = client.post(f"{url}/skip", json={"scheduled_for": first})
     assert refused.status_code == 409 and refused.json()["detail"]["code"] == "planning_occurrence_changed"
+
+
+# --- the disk expected next -------------------------------------------------------------
+def _calendar(db, event):
+    """(date, disk) of the open occurrences, as the calendar shows them."""
+    start = datetime.utcnow()
+    items, _ = agenda.planned_items(db, start, start + timedelta(days=12), start, [])
+    return [(item["scheduled_for"], item["disk_serial"]) for item in items if item["event_id"] == event.id and item["status"] == "planned"]
+
+
+def _check_next(db, event, expected):
+    """The planning says the same as the calendar: its next disk, then the next date of each."""
+    read = get_event(event.id, db)
+    seen, dates = _calendar(db, event), {}
+    for at, serial in seen:
+        dates.setdefault(serial, at)
+    assert (agenda._iso(read.next_occurrence_at), read.next_disk_serial) == seen[0]
+    assert {item.disk_serial: agenda._iso(item.scheduled_for) for item in read.upcoming_disks} == dates
+    assert [item.disk_serial for item in read.upcoming_disks] == expected
+
+
+@pytest.mark.parametrize("serials", [["A", "B"], ["A", "B", "C"]])
+def test_the_next_disk_follows_the_rotation(db, serials):
+    size = len(serials)
+    for past in range(size + 1):
+        start = datetime.utcnow().replace(microsecond=0) + timedelta(hours=3) - past * DAY
+        event = _event(db, start=start, disk_serial="A", rotation_disk_serials=serials)
+        _check_next(db, event, [serials[(past + step) % size] for step in range(size)])
+
+
+@pytest.mark.parametrize("serials", [["A", "B"], ["A", "B", "C"]])
+def test_the_next_disk_after_a_skipped_date(db, serials):
+    event = _future(db, disk_serial="A", rotation_disk_serials=serials)
+    first = event.window_starts_at
+    _skip(db, event, first)
+    # The order does not move: the skipped disk waits for its next turn.
+    _check_next(db, event, [*serials[1:], "A"])
+    assert get_event(event.id, db).upcoming_disks[-1].scheduled_for == first + len(serials) * DAY
+
+
+@pytest.mark.parametrize("serials", [["A", "B"], ["A", "B", "C"]])
+def test_the_next_disk_after_the_planning_is_moved(db, serials):
+    event = _future(db, disk_serial="A", rotation_disk_serials=serials)
+    _tick(db)
+    moved = event.window_starts_at - DAY + timedelta(hours=2)
+    update_event(event.id, ScheduledBackupEventUpdate(window_starts_at=moved), db)
+    db.expire_all()
+    _check_next(db, event, [*serials[1:], "A"])
+    update_event(event.id, ScheduledBackupEventUpdate(rotation_disk_serials=serials[::-1]), db)
+    db.expire_all()
+    _check_next(db, event, [*serials[::-1][1:], serials[-1]])
+
+
+def test_the_disk_of_a_planned_run_wins_everywhere(db):
+    event = _future(db, disk_serial="A", rotation_disk_serials=["A", "B"])
+    _tick(db)
+    run = _runs(db, event)[0]
+    run.disk_serial = "B"
+    db.commit()
+    assert get_event(event.id, db).next_disk_serial == "B"
+    assert _calendar(db, event)[0][1] == "B"
+
+
+def test_the_reminder_names_the_next_disk(db, monkeypatch):
+    from app.services import planning_scheduler
+
+    named = []
+    monkeypatch.setattr(planning_scheduler.notifications, "disk_to_plug", lambda *args, disk_label, **kwargs: named.append(disk_label))
+    start = datetime.utcnow().replace(microsecond=0) + timedelta(minutes=5) - DAY
+    event = _event(db, start=start, disk_serial="A", rotation_disk_serials=["A", "B", "C"], notify_before_minutes=10, window_duration_minutes=30)
+    expected = get_event(event.id, db).next_disk_serial
+    _tick(db)
+    assert named[-1] == expected == "B"

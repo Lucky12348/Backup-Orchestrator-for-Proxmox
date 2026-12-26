@@ -13,6 +13,7 @@ import type { Language, TranslationDictionary } from "../../i18n";
 import { openRunModal } from "../../runs/openRun";
 import { useConfirm } from "../../ui/confirm";
 import { PageTitle } from "../../ui/PageTitle";
+import { PageBar } from "../../shell/areas";
 import { fill, formatWhen } from "../format";
 import { DiskTag } from "../disks/DiskTag";
 import { useRunMenu } from "../../runs/runMenu";
@@ -96,7 +97,7 @@ export function ActivityView({ language, t, refreshKey, onCleanup, cleaning, fet
 
   return (
     <div className="flex flex-col gap-4">
-      <div className="flex flex-wrap items-center gap-3">
+      <PageBar>
         <PageTitle tip={text.info}>{text.title}</PageTitle>
         <span className="flex-1" />
         <button
@@ -108,7 +109,7 @@ export function ActivityView({ language, t, refreshKey, onCleanup, cleaning, fet
           <Trash2 className="h-4 w-4" />
           {text.cleanup}
         </button>
-      </div>
+      </PageBar>
 
       <div role="group" aria-label={text.filters} className="flex flex-wrap items-center gap-2">
         <label className="flex h-8 min-w-[220px] flex-1 items-center gap-2 rounded-lg border border-solid border-border bg-subtle px-2.5 text-faint sm:max-w-[320px]">
@@ -160,7 +161,7 @@ export function ActivityView({ language, t, refreshKey, onCleanup, cleaning, fet
         </select>
       </div>
 
-      <section className="overflow-hidden rounded-lg border border-solid border-border bg-surface">
+      <section className="overflow-hidden pbo-card rounded-lg border border-solid border-border bg-surface">
         {failed ? <p className="m-0 px-5 py-4 text-[13px] text-danger-text">{text.loadFailed}</p> : null}
         {items === null && !failed ? <p className="m-0 px-5 py-4 text-[13px] text-faint">{text.loading}</p> : null}
         {items !== null && shown.length === 0 ? (

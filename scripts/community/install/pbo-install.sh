@@ -59,6 +59,14 @@ chmod 0640 /etc/pbo/tls/key.pem
 PG_CONF="$(find /etc/postgresql -name postgresql.conf -path '*/main/*' | sort -V | tail -n1)"
 sed -i -E "s/^#?\s*listen_addresses\s*=.*/listen_addresses = 'localhost'/" "$PG_CONF"
 systemctl restart postgresql
+# Unattended install: preselects the choice of the setup wizard.
+case "${PBO_BACKUP_MODE:-}" in
+"" | pbs | direct) ;;
+*)
+  msg_error "PBO_BACKUP_MODE must be pbs or direct."
+  exit 1
+  ;;
+esac
 cat <<EOF >/etc/pbo/pbo.env
 APP_ENV=production
 AUTH_SECRET_KEY=$(openssl rand -hex 32)
@@ -67,6 +75,7 @@ AUTH_COOKIE_SECURE=true
 WEB_DIST_DIR=/opt/pbo/apps/web/dist
 PBO_AGENT_SOURCE_DIR=/opt/pbo/apps/agent
 PBO_TLS_CERT_FILE=/etc/pbo/tls/cert.pem
+${PBO_BACKUP_MODE:+PBO_BACKUP_MODE=${PBO_BACKUP_MODE}}
 EOF
 chmod 0600 /etc/pbo/pbo.env
 msg_ok "Set up ${APPLICATION}"

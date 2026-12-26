@@ -26,6 +26,7 @@ export interface EventLike {
   disk_serial: string;
   disk_label_or_model: string | null;
   next_occurrence_at: string | null;
+  next_disk_serial: string | null;
 }
 
 export interface ScheduledRunLike {
@@ -101,11 +102,13 @@ export function nextRotation(events: readonly EventLike[], disks: readonly DiskL
     .filter((event) => event.enabled && event.next_occurrence_at && new Date(event.next_occurrence_at) >= now)
     .sort((a, b) => (a.next_occurrence_at ?? "").localeCompare(b.next_occurrence_at ?? ""))[0];
   if (!next?.next_occurrence_at) return null;
-  const disk = findDiskBySerial(disks, next.disk_serial);
+  // Not `disk_serial`, always the first disk of the rotation.
+  const serial = next.next_disk_serial ?? next.disk_serial;
+  const disk = findDiskBySerial(disks, serial);
   return {
     at: next.next_occurrence_at,
     title: next.title,
-    diskLabel: disk?.display_name ?? next.disk_label_or_model ?? next.disk_serial,
+    diskLabel: disk?.display_name ?? (serial === next.disk_serial ? next.disk_label_or_model : null) ?? serial,
     diskId: disk?.id ?? null,
     diskPlugged: Boolean(disk && disk.connected),
   };

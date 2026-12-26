@@ -793,6 +793,7 @@ async def watch(session_factory: Callable[[], Session], interval_seconds: float 
     """At the start of the app, then every 30 s. The first time, the backups that
     a stop of PBO left unfinished go on."""
     from app.services.direct_backup import resume_runs
+    from app.services.engine_watch import in_thread
     from app.services.guest_restores import settle_leftovers
 
     def once() -> None:
@@ -803,12 +804,12 @@ async def watch(session_factory: Callable[[], Session], interval_seconds: float 
     to_resume = True
     while True:
         try:
-            await asyncio.to_thread(once)
+            await in_thread(once)
         except Exception as exc:  # noqa: BLE001
             logger.warning("Direct disk watch failed (%s)", type(exc).__name__)
         try:
             if to_resume:
-                await asyncio.to_thread(resume_runs, session_factory)
+                await in_thread(resume_runs, session_factory)
                 to_resume = False
         except Exception as exc:  # noqa: BLE001
             logger.warning("Unfinished backups not resumed (%s)", type(exc).__name__)

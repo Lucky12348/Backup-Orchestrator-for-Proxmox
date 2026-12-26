@@ -37,6 +37,8 @@ export default {
     "./src/runs/**/*.{ts,tsx}",
     // Redesigned pages (Phase 5b: dashboard, disks).
     "./src/views/**/*.{ts,tsx}",
+    // The classic style is written with the utilities; "bay" has its own CSS.
+    "./src/styles/classic/**/*.{ts,tsx}",
     "./src/pages/LoginPage.tsx",
     // Shared legacy components restyled with the new tokens (listed one by one:
     // the legacy pages' own class names must never generate utilities).
@@ -50,7 +52,16 @@ export default {
     fontSize: remToPx(defaultTheme.fontSize),
     lineHeight: remToPx(defaultTheme.lineHeight),
     maxWidth: remToPx(defaultTheme.maxWidth({ theme: () => remToPx(defaultTheme.spacing), breakpoints: () => ({}) })),
-    borderRadius: { none: "0px", sm: "6px", DEFAULT: "8px", md: "10px", lg: "12px", xl: "16px", full: "9999px" },
+    // A style may set other radii (--pbo-radius-*).
+    borderRadius: {
+      none: "0px",
+      sm: "var(--pbo-radius-sm, 6px)",
+      DEFAULT: "var(--pbo-radius, 8px)",
+      md: "var(--pbo-radius-md, 10px)",
+      lg: "var(--pbo-radius-lg, 12px)",
+      xl: "var(--pbo-radius-xl, 16px)",
+      full: "9999px",
+    },
     extend: {
       colors: {
         bg: token("bg"),
@@ -69,8 +80,8 @@ export default {
         danger: { DEFAULT: token("danger"), text: token("danger-text") },
       },
       fontFamily: {
-        sans: ['"Geist Variable"', ...defaultTheme.fontFamily.sans],
-        mono: ['"Geist Mono Variable"', ...defaultTheme.fontFamily.mono],
+        sans: ["var(--pbo-font)", ...defaultTheme.fontFamily.sans],
+        mono: ["var(--pbo-font-mono)", ...defaultTheme.fontFamily.mono],
       },
       keyframes: {
         "pbo-fade-in": { from: { opacity: "0", transform: "translateY(4px)" }, to: { opacity: "1", transform: "none" } },

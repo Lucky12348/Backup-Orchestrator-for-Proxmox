@@ -222,9 +222,20 @@ def _open_occurrences(db: Session, event: ScheduledBackupEvent, after: datetime)
     return [item for item in expand_occurrences(event, after, after + timedelta(days=370)) if item not in closed]
 
 
-def upcoming_occurrence(db: Session, event: ScheduledBackupEvent, now: datetime) -> datetime | None:
-    """The next date a backup is planned for (a skipped one does not count)."""
-    return next(iter(_open_occurrences(db, event, now)), None)
+def upcoming_disks(db: Session, event: ScheduledBackupEvent, now: datetime) -> list[tuple[datetime, str]]:
+    """The next date of each disk of the rotation, the soonest first: the first
+    one is the next backup (a skipped date does not count) and its disk."""
+    runs = {
+        run.scheduled_for: run
+        for run in db.scalars(select(ScheduledBackupRun).where(ScheduledBackupRun.event_id == event.id, ScheduledBackupRun.scheduled_for >= now))
+    }
+    dates: dict[str, datetime] = {}
+    waited = set(recurrence.rotation_serials(event))
+    for occurrence in _open_occurrences(db, event, now):
+        dates.setdefault(recurrence.expected_serial(event, occurrence, runs.get(occurrence)), occurrence)
+        if waited <= dates.keys():
+            break
+    return [(at, serial) for serial, at in dates.items()]
 
 
 def skippable_occurrence(db: Session, event: ScheduledBackupEvent, now: datetime) -> datetime | None:
@@ -380,8 +391,8 @@ def _run_now_serial(db: Session, event: ScheduledBackupEvent, now: datetime) -> 
     for serial in recurrence.rotation_serials(event):
         if _get_present_disk(db, serial) is not None:
             return serial
-    upcoming = upcoming_occurrence(db, event, now)
-    return recurrence.disk_serial_for(event, upcoming) if upcoming else event.disk_serial
+    upcoming = upcoming_disks(db, event, now)
+    return upcoming[0][1] if upcoming else event.disk_serial
 
 
 def group_filter_for(vm_groups: list[str] | None) -> list[str] | None:
@@ -409,7 +420,7 @@ def expand_occurrences(event: ScheduledBackupEvent, range_start: datetime, range
 
 def run_disk_serial(event: ScheduledBackupEvent, run: ScheduledBackupRun) -> str:
     """The disk this planned run expects (rotation); older runs: the event's."""
-    return run.disk_serial or recurrence.disk_serial_for(event, run.scheduled_for)
+    return recurrence.expected_serial(event, run.scheduled_for, run)
 
 
 def _event_uses_disk(event: ScheduledBackupEvent, disk: ExternalDisk) -> bool:

@@ -46,7 +46,7 @@ from app.services.planning_scheduler import (
     run_event_now,
     skip_occurrence,
     skippable_occurrence,
-    upcoming_occurrence,
+    upcoming_disks,
     update_planning,
 )
 
@@ -309,10 +309,13 @@ def _event_read(db, event: ScheduledBackupEvent) -> ScheduledBackupEventRead:
         .order_by(ScheduledBackupRun.started_at.desc(), ScheduledBackupRun.id.desc())
         .limit(1)
     )
+    upcoming = upcoming_disks(db, event, now)
     return ScheduledBackupEventRead(
         **{
             **event.__dict__,
-            "next_occurrence_at": upcoming_occurrence(db, event, now),
+            "next_occurrence_at": upcoming[0][0] if upcoming else None,
+            "next_disk_serial": upcoming[0][1] if upcoming else None,
+            "upcoming_disks": [{"disk_serial": serial, "scheduled_for": at} for at, serial in upcoming],
             "skip_occurrence_at": skippable_occurrence(db, event, now),
             "last_backup_run_id": last_backup_run_id,
             "active_run": _run_read(db, active_run) if active_run is not None else None,

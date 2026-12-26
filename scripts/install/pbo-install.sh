@@ -5,6 +5,8 @@
 #   bash pbo-install.sh                  # latest GitHub release
 #   bash pbo-install.sh --ref main       # a branch or tag (web UI built locally)
 #   bash pbo-install.sh --tarball x.tgz  # a local source archive (dev)
+#   PBO_BACKUP_MODE=direct bash pbo-install.sh   # unattended: preselects the
+#                                        # choice of the wizard (pbs | direct)
 #
 # Result: code in /opt/pbo, config in /etc/pbo (pbo.env 0600, tls/), local
 # PostgreSQL (localhost only), service pbo.service = uvicorn HTTPS on :443 as
@@ -242,6 +244,14 @@ pbo_setup_postgres() {
   pbo_ok "database ${PBO_DB} ready"
 }
 
+# Preselects the backup mode in the setup wizard, nothing more.
+pbo_check_backup_mode() {
+  case "${PBO_BACKUP_MODE:-}" in
+  "" | pbs | direct) ;;
+  *) pbo_die "PBO_BACKUP_MODE must be pbs or direct (found '${PBO_BACKUP_MODE}')." ;;
+  esac
+}
+
 pbo_write_env() {
   install -d -m 0755 "${PBO_ETC}"
   if [[ -f "${PBO_ENV}" ]]; then
@@ -262,6 +272,7 @@ AUTH_COOKIE_SECURE=true
 WEB_DIST_DIR=${PBO_DIR}/apps/web/dist
 PBO_AGENT_SOURCE_DIR=${PBO_DIR}/apps/agent
 PBO_TLS_CERT_FILE=${PBO_TLS}/cert.pem
+${PBO_BACKUP_MODE:+PBO_BACKUP_MODE=${PBO_BACKUP_MODE}}
 EOF
   chmod 0600 "${PBO_ENV}"
   umask 022
@@ -375,7 +386,7 @@ pbo_parse_args() {
       --repo) PBO_REPO="${2:-}"; shift 2 ;;
       --port) PBO_PORT="${2:-}"; shift 2 ;;
       -h | --help)
-        sed -n '2,13p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+        sed -n '2,15p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
         exit 0
         ;;
       *) pbo_die "unknown option: $1 (see --help)" ;;
@@ -387,6 +398,7 @@ pbo_install_main() {
   pbo_parse_args "$@"
   pbo_require_root
   pbo_require_debian
+  pbo_check_backup_mode
   if [[ -f "${PBO_DIR}/VERSION" ]]; then
     if curl -fsk --max-time 3 "https://127.0.0.1:${PBO_PORT}/health" >/dev/null 2>&1; then
       pbo_die "already installed and running (${PBO_DIR}): use 'update'."

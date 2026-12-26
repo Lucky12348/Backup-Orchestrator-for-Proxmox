@@ -24,6 +24,8 @@ from datetime import datetime, timedelta, timezone
 from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+from app.models.scheduled_backup import WITHDRAWN_RUN
+
 MAX_INTERVAL = 52
 _MAX_STEPS = 5000
 
@@ -180,3 +182,12 @@ def disk_serial_for(event: Any, scheduled_for: datetime) -> str:
     serials = rotation_serials(event)
     index = occurrence_index(event, scheduled_for)
     return serials[(index or 0) % len(serials)]
+
+
+def expected_serial(event: Any, scheduled_for: datetime, run: Any = None) -> str:
+    """The one rule for "which disk at this date" (calendar, next disk, reminders):
+    the disk of its planned run once it exists, else the rotation. A run withdrawn
+    by a change of the planning no longer counts."""
+    if run is not None and run.disk_serial and run.error != WITHDRAWN_RUN:
+        return run.disk_serial
+    return disk_serial_for(event, scheduled_for)

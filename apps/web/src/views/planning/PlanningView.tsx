@@ -19,6 +19,7 @@ import { cn } from "../../components/ui/utils";
 import type { Language, TranslationDictionary } from "../../i18n";
 import { openRunModal } from "../../runs/openRun";
 import type { ExternalDisk, ScheduledBackupEvent, VirtualMachine } from "../../types";
+import { PageBar } from "../../shell/areas";
 import { useConfirm } from "../../ui/confirm";
 import { Popover } from "../../ui/Popover";
 import { useToast } from "../../ui/toast";
@@ -75,7 +76,7 @@ export const TONE_CLASS: Record<Tone, string> = {
   proxmox: "bg-subtle text-muted",
   success: "bg-success/15 text-success-text",
   failed: "bg-danger/15 text-danger-text",
-  running: "pbo-stripes text-white",
+  running: "pbo-stripes text-accent-fg",
   confirm: "bg-warning/20 text-warning-text outline-dashed outline-1 outline-warning",
   blocked: "bg-warning/10 text-warning-text line-through decoration-warning/60",
   muted: "bg-subtle text-faint line-through",
@@ -84,10 +85,10 @@ export const TONE_CLASS: Record<Tone, string> = {
 const TONE_MARK: Partial<Record<Tone, string>> = { success: "✓ ", failed: "✕ ", running: "● ", confirm: "? ", blocked: "⚠ " };
 
 export const KIND_COLOR: Record<ItemKind, string> = {
-  external: "rgb(var(--pbo-accent))",
-  monthly: "rgb(var(--pbo-warning))",
-  manual: "rgb(var(--pbo-accent-text))",
-  proxmox: "rgb(var(--pbo-faint))",
+  external: "var(--pbo-kind-external, rgb(var(--pbo-accent)))",
+  monthly: "var(--pbo-kind-monthly, rgb(var(--pbo-warning)))",
+  manual: "var(--pbo-kind-manual, rgb(var(--pbo-accent-text)))",
+  proxmox: "var(--pbo-kind-proxmox, rgb(var(--pbo-faint)))",
 };
 
 const HIDDEN_KEY = "pbo:planning-hidden";
@@ -280,12 +281,12 @@ export function PlanningView(props: PlanningViewProps) {
 
   return (
     <EventMenuContext.Provider value={eventMenu}>
-    <div className="-mx-4 -my-5 flex min-h-[calc(100vh-61px)] flex-wrap sm:-mx-7 sm:-my-7 2xl:-mx-10">
+    <div className="-mx-4 -my-5 flex min-h-[calc(100vh-61px)] flex-wrap sm:-mx-7 sm:-my-7 2xl:-mx-10" data-planning-page>
       <div className="order-2 flex flex-[1_1_250px] flex-col gap-5 border-solid border-border px-4 py-5 lg:order-1 lg:max-w-[290px] lg:border-r">
         <button
           type="button"
           onClick={() => openCreate(slotStart(anchor, 9, tz))}
-          className="flex items-center gap-2.5 self-start rounded-lg border-0 bg-accent py-3 pl-3.5 pr-4 text-sm font-medium text-white shadow-[0_4px_16px_rgb(var(--pbo-accent)/0.3)] hover:brightness-110"
+          className="flex items-center gap-2.5 self-start rounded-lg border-0 bg-accent py-3 pl-3.5 pr-4 text-sm font-medium text-accent-fg shadow-[0_4px_16px_rgb(var(--pbo-accent)/0.3)] hover:brightness-110"
         >
           <CalendarPlus className="h-[18px] w-[18px]" />
           {text.newPlanning}
@@ -326,7 +327,7 @@ export function PlanningView(props: PlanningViewProps) {
       </div>
 
       <div className="order-1 flex min-w-0 flex-[999_1_560px] flex-col lg:order-2">
-        <div className="flex min-h-16 flex-wrap items-center gap-2.5 border-b border-solid border-border px-5 py-3">
+        <PageBar className="flex min-h-16 flex-wrap items-center gap-2.5 border-b border-solid border-border px-5 py-3">
           <button
             type="button"
             onClick={() => setAnchor(todayDay)}
@@ -361,7 +362,7 @@ export function PlanningView(props: PlanningViewProps) {
             ))}
           </div>
           <ExportPopover t={t} />
-        </div>
+        </PageBar>
 
         {failed ? <div className="px-5 py-3 text-[13px] text-danger-text">{text.loadFailed}</div> : null}
         {!agenda && !failed ? <div className="px-5 py-3 text-[13px] text-faint">{text.loading}</div> : null}
@@ -575,14 +576,14 @@ function TimeGrid({
                 <span className={cn("text-[11px] font-medium uppercase", isToday ? "text-accent-text" : "text-faint")}>
                   {weekdayName(weekdayOf(day), lang, "short")}
                 </span>
-                <span className={cn("flex h-10 w-10 items-center justify-center rounded-full text-xl", isToday ? "bg-accent text-white" : "text-fg")}>
+                <span className={cn("flex h-10 w-10 items-center justify-center rounded-full text-xl", isToday ? "bg-accent text-accent-fg" : "text-fg")}>
                   {day.d}
                 </span>
               </button>
             );
           })}
         </div>
-        <div ref={scroller} className="max-h-[calc(100vh-240px)] min-h-[420px] overflow-y-auto">
+        <div ref={scroller} data-time-grid className="max-h-[calc(100vh-240px)] min-h-[420px] overflow-y-auto">
           <div className="grid" style={{ gridTemplateColumns: columns }}>
             <div className="flex flex-col">
               {Array.from({ length: 24 }, (_, hour) => (
@@ -878,7 +879,7 @@ function MonthGrid({
                 onPickDay(day);
               }}
               title={momentLabel(slotStart(day, 0, tz).toISOString(), tz, lang).split(" · ")[0]}
-              className={cn("h-[26px] w-[26px] self-center rounded-full border-0 text-xs font-medium", isToday ? "bg-accent text-white" : "bg-transparent text-fg hover:bg-hover")}
+              className={cn("h-[26px] w-[26px] self-center rounded-full border-0 text-xs font-medium", isToday ? "bg-accent text-accent-fg" : "bg-transparent text-fg hover:bg-hover")}
               data-day-number
             >
               {day.d}
@@ -958,7 +959,7 @@ function SmallMonth({
             className={cn(
               "relative h-[26px] rounded-full border-0 text-[11px]",
               !inMonth && "invisible",
-              isToday ? "bg-accent font-semibold text-white" : isSelected ? "bg-accent/15 font-semibold text-accent-text" : "bg-transparent text-muted hover:bg-hover",
+              isToday ? "bg-accent font-semibold text-accent-fg" : isSelected ? "bg-accent/15 font-semibold text-accent-text" : "bg-transparent text-muted hover:bg-hover",
             )}
           >
             {day.d}
@@ -1032,7 +1033,7 @@ export function DetailCard({
   const menu = useContext(EventMenuContext)(item);
   const noStart = menu.find((entry) => entry.key === "run_now" && entry.disabled)?.hint;
   return (
-    <section aria-label={text.detail} className="flex flex-col gap-2 rounded-xl border border-solid border-border bg-surface p-3.5" data-detail={item.id}>
+    <section aria-label={text.detail} className="pbo-card flex flex-col gap-2 rounded-xl border border-solid border-border bg-surface p-3.5" data-detail={item.id}>
       <span className="flex items-center gap-2">
         <span className={cn("self-start rounded-full px-2 py-0.5 text-[11px] font-medium", STATUS_CHIP[item.status] ?? "bg-subtle text-muted")}>{statusText}</span>
         <span className="flex-1" />
@@ -1061,7 +1062,7 @@ export function DetailCard({
               title={action === "run_now" ? noStart : undefined}
               className={cn(
                 "rounded-[7px] disabled:cursor-not-allowed disabled:opacity-45 px-2.5 py-1.5 text-xs font-medium hover:brightness-110",
-                index === 0 && action !== "edit" ? "border-0 bg-accent text-white" : "border border-solid border-border bg-subtle text-fg",
+                index === 0 && action !== "edit" ? "border-0 bg-accent text-accent-fg" : "border border-solid border-border bg-subtle text-fg",
               )}
             >
               {text.action[action]}
@@ -1144,7 +1145,7 @@ export function ExportPopover({ t, loadFeed = getCalendarFeed, regenerate = rege
                   input.current?.focus();
                   input.current?.select();
                 }}
-                className="whitespace-nowrap rounded-lg border-0 bg-accent px-3 py-2 text-[13px] font-medium text-white hover:brightness-110"
+                className="whitespace-nowrap rounded-lg border-0 bg-accent px-3 py-2 text-[13px] font-medium text-accent-fg hover:brightness-110"
               >
                 {text.selectLink}
               </button>
@@ -1153,7 +1154,7 @@ export function ExportPopover({ t, loadFeed = getCalendarFeed, regenerate = rege
             <span className="text-[11px] text-faint">{text.privateLink}</span>
           </>
         ) : feed ? (
-          <button type="button" onClick={() => void renew(false)} className="self-start rounded-lg border-0 bg-accent px-3 py-2 text-[13px] font-medium text-white hover:brightness-110">
+          <button type="button" onClick={() => void renew(false)} className="self-start rounded-lg border-0 bg-accent px-3 py-2 text-[13px] font-medium text-accent-fg hover:brightness-110">
             {text.enableFeed}
           </button>
         ) : null}

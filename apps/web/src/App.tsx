@@ -6,10 +6,10 @@ import { AuthProvider, useAuth } from "./AuthContext";
 import { BackupModeProvider } from "./backupMode";
 import { LoginPage } from "./pages/LoginPage";
 import { SETUP_PATH, reconfigureStep, setupRedirect } from "./setup/logic";
+import { StyleProvider, useUiStyle } from "./styles/StyleProvider";
 import { AppShellV2 } from "./shell/AppShellV2";
 import { ConnectionToast } from "./shell/ConnectionToast";
 import { NoticeToasts } from "./shell/NoticeToasts";
-import { DashboardView } from "./views/dashboard/DashboardView";
 import { DisksView } from "./views/disks/DisksView";
 import { DiskSheetView } from "./views/disks/DiskSheetView";
 import { DirectDialogs } from "./views/disks/DirectDialogs";
@@ -23,7 +23,6 @@ import { CommandsProvider } from "./views/commands";
 import { RestoreDialog } from "./views/restore/RestoreDialog";
 import type { RestoreTarget } from "./views/restore/restoreModel";
 import { CommandPalette } from "./shell/CommandPalette";
-import { ResourcesView } from "./views/resources/ResourcesView";
 import { ProxmoxJobsSection } from "./views/resources/ProxmoxJobsSection";
 import { expectRunModal, openRunModal } from "./runs/openRun";
 import { ConfirmModal } from "./components/ConfirmModal";
@@ -53,6 +52,7 @@ const DIRECT_SOURCE = "direct";
 function AuthenticatedApp() {
   // Language: English by default, per account + localStorage (AuthContext).
   const { language, setLanguage } = useAuth();
+  const { module: styleModule } = useUiStyle();
   const [confirmState, setConfirmState] = useState<ConfirmState | null>(null);
 
   const {
@@ -145,7 +145,7 @@ function AuthenticatedApp() {
     });
   }
 
-  if (loading) {
+  if (loading || !styleModule) {
     return (
       <div className="centered-shell">
         <LoadingBlock label={t.loading} />
@@ -167,11 +167,19 @@ function AuthenticatedApp() {
     );
   }
 
+  // The style in use arranges these two pages its own way.
+  const { Dashboard, Resources } = styleModule;
   return (
     <BackupModeProvider value={mode}>
       {/* Around the shell: the run window (in the shell) starts commands too. */}
       <CommandsProvider value={{ backup: handleExternalBackupRequest, eject: handleDiskEjectRequest, direct: (request, disk) => setDirectDialog({ request, diskId: disk.id }), restore: setRestoreTarget, refresh }}>
-      <AppShellV2 language={language} onLanguageChange={handleLanguageChange} t={t} disks={data.disks} vms={data.vms}>
+      <AppShellV2 language={language} onLanguageChange={handleLanguageChange} t={t} disks={data.disks} vms={data.vms} status={{
+        proxmoxConnected: data.proxmoxStatus.connected,
+        agentConnected: data.agentStatus.status === "connected",
+        pbsConnected: mode === "direct" ? undefined : data.pbsStatus.connected,
+        events: data.scheduledBackupEvents,
+        runs: data.externalBackupRuns,
+      }}>
         {/* B26: no global banner, every notice is a toast. */}
         <ConnectionToast t={t} />
         <NoticeToasts notices={notices} onShown={dismissNotice} t={t} />
@@ -181,9 +189,10 @@ function AuthenticatedApp() {
         <Routes>
           <Route
             element={
-              <DashboardView
+              <Dashboard
                 overview={data.overview}
                 disks={data.disks}
+                vms={data.vms}
                 runs={data.externalBackupRuns}
                 events={data.scheduledBackupEvents}
                 scheduledRuns={data.scheduledBackupRuns}
@@ -203,7 +212,7 @@ function AuthenticatedApp() {
           <Route
             element={
               <>
-                <ResourcesView
+                <Resources
                   vms={data.vms}
                   jobs={data.proxmoxBackupJobs}
                   language={language}
@@ -314,7 +323,9 @@ function AuthenticatedApp() {
 export default function App() {
   return (
     <AuthProvider>
-      <AppInner />
+      <StyleProvider>
+        <AppInner />
+      </StyleProvider>
     </AuthProvider>
   );
 }
@@ -330,6 +341,7 @@ function AppInner() {
   // We need t for LoginPage — use default language here
   const t = translations[language];
   const online = useOnline();
+  const { module: styleModule } = useUiStyle();
 
   const loading = (
     <div className="centered-shell">
@@ -347,7 +359,7 @@ function AppInner() {
     </Suspense>
   );
 
-  if (status === "loading") {
+  if (status === "loading" || !styleModule) {
     return loading;
   }
   if (status === "needs-setup") {

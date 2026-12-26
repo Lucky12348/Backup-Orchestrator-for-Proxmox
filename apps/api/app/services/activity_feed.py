@@ -21,6 +21,7 @@ from sqlalchemy.orm import Session
 
 from app.models import ExternalBackupRun, ExternalDisk, ScheduledBackupEvent, ScheduledBackupRun, ScheduledBackupRunStatus
 from app.models.activity_event import ActivityEvent
+from app.services import recurrence
 from app.services.disk_identity import disk_matches_serial
 from app.services.run_log import run_kind, transfer_summary
 
@@ -118,7 +119,7 @@ def build_activity(db: Session, *, days: int = 90, now: datetime | None = None) 
         shown = _PLANNING_SHOWN.get(run.status)
         if shown is None or run.backup_run_id is not None:
             continue
-        serial = run.disk_serial or event.disk_serial
+        serial = recurrence.expected_serial(event, run.scheduled_for, run)
         disk = _disk_for_serial(disks, serial)
         items.append(
             {

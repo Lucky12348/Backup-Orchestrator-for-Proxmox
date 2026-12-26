@@ -148,7 +148,8 @@ def test_upgraded_install_is_not_sent_to_the_wizard(client, db):
     assert status["setup_completed"] is True and status["current_step"] == "done"
 
 
-def test_complete_marks_setup_done(client, db, pve_mocks):
+def test_complete_marks_setup_done(client, db, pve_mocks, monkeypatch):
+    monkeypatch.setattr("app.services.setup_checks.run_all", lambda _settings: [])
     _login(client)
     assert client.post("/api/v1/setup/pve/provision").status_code == 200
     update_settings(
@@ -504,6 +505,7 @@ def test_every_setup_error_code_is_translated_by_the_ui():
         for name in (
             "api/routes/setup.py",
             "services/setup_wizard.py",
+            "services/backup_mode.py",
             "services/setup_probe.py",
             "services/pbs_provisioning.py",
         )
@@ -511,6 +513,7 @@ def test_every_setup_error_code_is_translated_by_the_ui():
     raised = set(re.findall(r'(?:SetupError|PbsProvisionError)\(\s*"([a-z_]+)"', sources))
     raised |= set(re.findall(r'code="([a-z_]+)"', sources))
     raised |= set(re.findall(r'"code": "([a-z_]+)"', sources))
+    raised |= set(re.findall(r'"(mode_[a-z_]+)": "', sources))
     web_test = Path(__file__).resolve().parents[2] / "web" / "tests" / "setupWizard.test.ts"
     block = re.search(r"SETUP_ERROR_CODES = \[(.*?)\];", web_test.read_text(encoding="utf-8"), re.DOTALL).group(1)
     translated = set(re.findall(r'"([a-z_]+)"', block))

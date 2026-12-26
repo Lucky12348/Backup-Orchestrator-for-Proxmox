@@ -323,10 +323,12 @@ def clean_stale_mounts(db: Session, settings: Any) -> list[str]:
 
 async def watch(session_factory, interval_seconds: float = WATCH_INTERVAL_SECONDS) -> None:
     """At app start (with the orphan cleanup), then every ~30 s."""
+    from app.services.engine_watch import in_thread
+
     first = True
     while True:
         try:
-            await asyncio.to_thread(_run_once, session_factory, first)
+            await in_thread(_run_once, session_factory, first)
         except Exception:  # noqa: BLE001
             logger.warning("Passthrough watch failed", exc_info=True)
         first = False

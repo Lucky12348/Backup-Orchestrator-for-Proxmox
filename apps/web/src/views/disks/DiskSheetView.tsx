@@ -29,6 +29,7 @@ import { Dialog, DialogContent, DialogDescription, DialogTitle } from "../../com
 import { useNow } from "../../ui/useNow";
 import { useCommands } from "../commands";
 import { CapacityCard, DiskHistoryList } from "./DiskSheetParts";
+import { PageBar } from "../../shell/areas";
 import { useConfirm } from "../../ui/confirm";
 import { useErrorToast, useToast } from "../../ui/toast";
 import { formatBytes, usageParts } from "../../units";
@@ -52,12 +53,13 @@ import {
   type RetentionForm,
 } from "./diskProfile";
 import { StatusPill } from "./DisksView";
+import { useDiskContents } from "./useDiskContents";
 
-const card = "flex flex-col gap-3 rounded-lg border border-solid border-border bg-surface p-4";
+const card = "flex flex-col gap-3 pbo-card rounded-lg border border-solid border-border bg-surface p-4";
 const input = "rounded-lg border border-solid border-border-strong bg-bg px-3 py-2 text-sm text-fg outline-none focus:border-accent";
 const secondary =
   "flex items-center justify-center gap-2 rounded-lg border border-solid border-border bg-subtle px-3 py-2 text-[13px] font-medium text-fg hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-50";
-const primary = "flex items-center justify-center gap-2 rounded-lg border-0 bg-accent px-3.5 py-2 text-[13px] font-medium text-white hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-50";
+const primary = "flex items-center justify-center gap-2 rounded-lg border-0 bg-accent px-3.5 py-2 text-[13px] font-medium text-accent-fg hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-50";
 const SMART_TONE: Record<string, DotTone> = { ok: "ok", warning: "warn", danger: "err", unknown: "off" };
 
 export interface DiskSheetViewProps {
@@ -237,38 +239,40 @@ function SheetHeader({
           </span>
           <AlertBadges alerts={alerts} t={t} />
         </div>
-        <div className="flex flex-wrap items-center gap-2" data-sheet-actions>
-          {mode === "pbs" || panel.includes("backup") ? (
-            <button type="button" className={primary} disabled={!ready || (mode === "direct" && state.busy)} onClick={() => commands.backup(disk)} data-sheet-backup>
-              <Play className="h-4 w-4" />
-              {t.menu.disk.backup}
-            </button>
-          ) : null}
-          {mode === "pbs" || panel.includes("backup") ? (
-            <button type="button" className={secondary} disabled={!verifiable} title={mode === "direct" ? t.direct.verify.help : undefined} onClick={() => void verify()}>
-              <ShieldCheck className="h-4 w-4" />
-              {t.menu.disk.verify}
-            </button>
-          ) : null}
-          {panel.includes("reactivate") ? (
-            <button type="button" className={secondary} onClick={() => void reactivate()}>
-              <RefreshCw className="h-4 w-4" />
-              {t.disksV2.action.reactivate}
-            </button>
-          ) : panel.includes("eject") ? (
-            <button
-              type="button"
-              className={secondary}
-              disabled={state.busy}
-              title={state.busy ? (mode === "direct" ? t.direct.summary.busy : t.menu.disk.ejectRunningHint) : undefined}
-              onClick={() => commands.eject(disk)}
-            >
-              <Unplug className="h-4 w-4" />
-              {t.menu.disk.eject}
-            </button>
-          ) : null}
-          <ActionMenuButton actions={actions} label={fill(t.menu.label, { name: disk.display_name })} />
-        </div>
+        <PageBar className="flex flex-wrap items-center gap-2">
+          <div className="contents" data-sheet-actions>
+            {mode === "pbs" || panel.includes("backup") ? (
+              <button type="button" className={primary} disabled={!ready || (mode === "direct" && state.busy)} onClick={() => commands.backup(disk)} data-sheet-backup>
+                <Play className="h-4 w-4" />
+                {t.menu.disk.backup}
+              </button>
+            ) : null}
+            {mode === "pbs" || panel.includes("backup") ? (
+              <button type="button" className={secondary} disabled={!verifiable} title={mode === "direct" ? t.direct.verify.help : undefined} onClick={() => void verify()}>
+                <ShieldCheck className="h-4 w-4" />
+                {t.menu.disk.verify}
+              </button>
+            ) : null}
+            {panel.includes("reactivate") ? (
+              <button type="button" className={secondary} onClick={() => void reactivate()}>
+                <RefreshCw className="h-4 w-4" />
+                {t.disksV2.action.reactivate}
+              </button>
+            ) : panel.includes("eject") ? (
+              <button
+                type="button"
+                className={secondary}
+                disabled={state.busy}
+                title={state.busy ? (mode === "direct" ? t.direct.summary.busy : t.menu.disk.ejectRunningHint) : undefined}
+                onClick={() => commands.eject(disk)}
+              >
+                <Unplug className="h-4 w-4" />
+                {t.menu.disk.eject}
+              </button>
+            ) : null}
+            <ActionMenuButton actions={actions} label={fill(t.menu.label, { name: disk.display_name })} />
+          </div>
+        </PageBar>
       </div>
       <dl className="m-0 grid grid-cols-2 gap-3 border-0 border-t border-solid border-border pt-4 md:grid-cols-4" data-indicators>
         {indicators.map((item) => (
@@ -284,10 +288,12 @@ function SheetHeader({
 
 function BackLink({ t }: { t: TranslationDictionary }) {
   return (
-    <Link to="/disks" className="flex w-fit items-center gap-1.5 text-[13px] text-muted no-underline hover:text-fg">
-      <ArrowLeft className="h-4 w-4" />
-      {t.diskSheet.back}
-    </Link>
+    <PageBar className="flex">
+      <Link to="/disks" className="flex w-fit items-center gap-1.5 text-[13px] text-muted no-underline hover:text-fg">
+        <ArrowLeft className="h-4 w-4" />
+        {t.diskSheet.back}
+      </Link>
+    </PageBar>
   );
 }
 
@@ -354,32 +360,9 @@ function VerifyBanner({
 
 export function ContentsCard({ disk, t, language, initial }: { disk: ExternalDisk; t: TranslationDictionary; language: Language; initial?: DiskContents }) {
   const text = t.diskSheet;
-  const toastError = useErrorToast(t);
   const commands = useCommands();
   const direct = useBackupMode() === "direct";
-  const [contents, setContents] = useState<DiskContents | null>(initial ?? null);
-  const [busy, setBusy] = useState(false);
-  useEffect(() => {
-    if (initial) return;
-    let cancelled = false;
-    getDiskContents(disk.id).then(
-      (result) => !cancelled && setContents(result),
-      () => !cancelled && setContents(null),
-    );
-    return () => {
-      cancelled = true;
-    };
-  }, [disk.id, disk.contents_cached_at, initial]);
-  async function refresh() {
-    setBusy(true);
-    try {
-      setContents(await refreshDiskContents(disk.id));
-    } catch (error) {
-      toastError(error, t.diskSheet.errors, { tone: "warning" });
-    } finally {
-      setBusy(false);
-    }
-  }
+  const { contents, busy, refresh, refreshable } = useDiskContents(disk, t, initial);
   const items = contents?.items ?? [];
   const date = (iso: string) => new Intl.DateTimeFormat(language === "fr" ? "fr-FR" : "en-GB", { dateStyle: "medium" }).format(new Date(iso));
   return (
@@ -388,7 +371,7 @@ export function ContentsCard({ disk, t, language, initial }: { disk: ExternalDis
         <h2 id="contents-title" className="m-0 text-sm font-semibold">{text.contents}</h2>
         {contents?.cached_at ? <span className="text-xs text-faint" data-read-at>{formatReadAt(contents.cached_at, language, new Date(), text)}</span> : null}
         <span className="flex-1" />
-        {disk.pbs_datastore_name || (disk.connected && disk.direct_disk?.state === "mounted") ? (
+        {refreshable ? (
           <button type="button" className={secondary} disabled={busy} onClick={() => void refresh()}>
             <RefreshCw className={cn("h-3.5 w-3.5", busy && "animate-spin")} />
             {text.refresh}
@@ -566,6 +549,7 @@ function IdentityPanel({
                   type="button"
                   role="radio"
                   aria-checked={color === value}
+                  data-disk-color={value}
                   aria-label={text.colors[value]}
                   title={text.colors[value]}
                   onClick={() => setColor(color === value ? null : value)}

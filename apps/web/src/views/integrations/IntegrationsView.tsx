@@ -22,6 +22,7 @@ import { RECONFIGURE_PATH } from "../../setup/logic";
 import { useConfirm } from "../../ui/confirm";
 import { useReconnect } from "../../useConnection";
 import { PageTitle } from "../../ui/PageTitle";
+import { PageBar } from "../../shell/areas";
 import { useErrorToast, useToast } from "../../ui/toast";
 import { errorText } from "../../notices";
 import { ChooseDatastoreDialog } from "../datastores/ChooseDatastoreDialog";
@@ -141,9 +142,9 @@ export function IntegrationsView({
 
   return (
     <div className="flex flex-col gap-6">
-      <div className="flex flex-wrap items-center gap-3">
+      <PageBar>
         <PageTitle tip={text.info}>{text.title}</PageTitle>
-      </div>
+      </PageBar>
 
       <div className={cn("grid gap-5", keys.length === 3 ? "lg:grid-cols-3" : "lg:grid-cols-2")}>
         {keys.map((key) => (
@@ -162,7 +163,7 @@ export function IntegrationsView({
               key === "pbs" && missingDatastore ? (
                 <div className="mx-5 mb-3 flex flex-col gap-2 rounded-lg bg-warning/15 px-3 py-2 text-xs text-warning-text" data-datastore-missing={missingDatastore}>
                   <span>{fill(t.datastoresV2.missing, { name: missingDatastore })}</span>
-                  <button type="button" onClick={() => setChoosing(true)} className="self-start rounded-[7px] border-0 bg-accent px-2.5 py-1 text-xs font-medium text-white hover:brightness-110">
+                  <button type="button" onClick={() => setChoosing(true)} className="self-start rounded-[7px] border-0 bg-accent px-2.5 py-1 text-xs font-medium text-accent-fg hover:brightness-110">
                     {t.datastoresV2.chooseAction}
                   </button>
                 </div>
@@ -181,7 +182,7 @@ export function IntegrationsView({
         t={t}
       />
 
-      <section aria-label={text.agents} className="flex flex-col gap-4 rounded-lg border border-solid border-border bg-surface p-5">
+      <section aria-label={text.agents} className="flex flex-col gap-4 pbo-card rounded-lg border border-solid border-border bg-surface p-5">
         <div className="flex flex-wrap items-center gap-3">
           <h2 className="m-0 flex-1 text-sm font-semibold">{text.agents}</h2>
           <button type="button" className={button} onClick={() => setInstalling(!installing)}>
@@ -194,7 +195,7 @@ export function IntegrationsView({
         {active.map((agent) => (
           <div key={agent.id} className="flex flex-wrap items-center gap-x-6 gap-y-2 rounded-xl bg-subtle px-4 py-3 text-[13px]" data-agent={agent.id}>
             <span className="flex items-center gap-2 font-medium">
-              <span className="h-2 w-2 rounded-full bg-success" />
+              <span className="pbo-dot h-2 w-2 rounded-full bg-success" />
               {agent.hostname}
             </span>
             <span className="text-muted">{text.role[agent.role]}</span>
@@ -286,13 +287,13 @@ export function IntegrationCard({
     [text.field.lastSync, integration === "agent" ? null : formatWhen(health?.last_sync_at ?? null, language, now, t.dashboardV2)],
   ];
   return (
-    <section aria-label={text.name[integration]} className="flex flex-col rounded-lg border border-solid border-border bg-surface" data-integration={integration} data-state={state}>
+    <section aria-label={text.name[integration]} className="flex flex-col pbo-card rounded-lg border border-solid border-border bg-surface" data-integration={integration} data-state={state}>
       <div className="flex items-center gap-3 border-0 border-b border-solid border-border px-5 py-4">
         <Icon className="h-4 w-4 text-muted" />
         <span className="flex flex-1 flex-col">
           <span className="text-sm font-semibold">{text.name[integration]}</span>
           <span className="flex items-center gap-1.5 text-xs text-muted">
-            <span className={cn("h-1.5 w-1.5 rounded-full", DOT[state])} />
+            <span className={cn("pbo-dot h-1.5 w-1.5 rounded-full", DOT[state])} />
             {text.state[state]}
           </span>
         </span>

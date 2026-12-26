@@ -79,7 +79,7 @@ afterwards (`BACKUP_MODE`, shown in Settings › About):
 | Mode | Where the disk is | Who copies | State |
 | --- | --- | --- | --- |
 | `pbs` | handed to the PBS VM (USB passthrough) | PBS, onto a removable datastore | available, every installation |
-| `direct` | stays on the Proxmox host | vzdump, full backups | experimental: the disk is managed, no backup yet (DIRECT_MODE.md) |
+| `direct` | stays on the Proxmox host | vzdump, full backups | chosen in the setup wizard: backups, verification, retention, restore (DIRECT_MODE.md) |
 
 `PBS_MODE` (`api` or `agent`) is something else: how PBO drives PBS inside the
 `pbs` mode.

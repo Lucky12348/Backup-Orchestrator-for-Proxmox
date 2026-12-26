@@ -62,6 +62,8 @@ export function DiskAvatar({
       className={cn("flex flex-none items-center justify-center", box, color ? COLOR_CLASS[color].soft : toneClass ?? "bg-subtle text-muted")}
       title={t.diskSheet.kind[kind]}
       data-kind={kind}
+      data-disk-color={color ?? "none"}
+      data-disk-swatch={size}
     >
       <Icon className={AVATAR_ICON[size]} />
     </div>
@@ -174,7 +176,7 @@ export function VerifyNowButton({
       disabled={busy || !disk.connected}
       onClick={() => void verify()}
       className={cn(
-        "flex items-center justify-center gap-2 rounded-lg border-0 bg-accent px-3.5 py-2 text-[13px] font-medium text-white hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-50",
+        "flex items-center justify-center gap-2 rounded-lg border-0 bg-accent px-3.5 py-2 text-[13px] font-medium text-accent-fg hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-50",
         className,
       )}
       data-verify-now={disk.id}
@@ -243,7 +245,7 @@ export function RepairButton({
       disabled={busy}
       onClick={() => void repair()}
       className={cn(
-        "flex items-center justify-center gap-2 rounded-lg border-0 bg-accent px-3.5 py-2 text-[13px] font-medium text-white hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-50",
+        "flex items-center justify-center gap-2 rounded-lg border-0 bg-accent px-3.5 py-2 text-[13px] font-medium text-accent-fg hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-50",
         className,
       )}
       data-repair={diskId}

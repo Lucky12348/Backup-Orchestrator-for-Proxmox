@@ -36,6 +36,12 @@
 body { margin: 0; min-width: 320px; min-height: 100vh; background: var(--bg0); }
 button, input, select { font: inherit; }
 #root { min-height: 100vh; }
+/* Before the interface style is there (src/styles/StyleProvider.tsx). */
+html, body { background: var(--splash-background, var(--bg0)); }
+.centered-shell .pbo-ui { font-family: var(--splash-font); color: var(--splash-color); }
+.centered-shell .pbo-ui [role="status"] { color: var(--splash-color); }
+.centered-shell .pbo-ui [role="status"] svg { color: var(--splash-accent); }
+html[data-splash="unknown"] .centered-shell { visibility: hidden; }
 
 /* â”€â”€ Shell â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
 .shell {
