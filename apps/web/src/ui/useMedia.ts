@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 
-/** Below it: the menu is a drawer, the details panel a full page (same value in bay.css). */
+/** Below it: the menu is a drawer, the details panel a full page (same value in the css of the styles). */
 export const PHONE = "(max-width: 899px)";
 
 export function useMedia(query: string): boolean {

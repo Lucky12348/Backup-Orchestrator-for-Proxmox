@@ -50,7 +50,7 @@ def test_the_style_is_known_before_any_account(client, session_factory):
     assert client.get("/api/v1/setup/status").json()["ui_style"] == "bay"
 
 
-@pytest.mark.parametrize(("value", "status"), [("bay", 200), ("matrix", 422), ("", 422)])
+@pytest.mark.parametrize(("value", "status"), [("bay", 200), ("matrix", 200), ("phrase", 200), ("hologram", 422), ("", 422)])
 def test_only_the_styles_that_exist_are_accepted(client, value, status):
     assert client.post("/api/v1/setup/admin", json=ADMIN).status_code == 201
     accent = client.patch("/api/v1/settings", json={"values": {"UI_ACCENT": "teal"}})
@@ -58,4 +58,4 @@ def test_only_the_styles_that_exist_are_accepted(client, value, status):
     assert client.patch("/api/v1/settings", json={"values": {"UI_STYLE": value}}).status_code == status
     items = {item["key"]: item["value"] for item in client.get("/api/v1/settings").json()}
     # The accent only shows in "classic": another style does not forget it.
-    assert items["UI_ACCENT"] == "teal" and items["UI_STYLE"] == ("bay" if status == 200 else "classic")
+    assert items["UI_ACCENT"] == "teal" and items["UI_STYLE"] == (value if status == 200 else "classic")

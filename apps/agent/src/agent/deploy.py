@@ -101,7 +101,9 @@ EnvironmentFile={layout.env_file.as_posix()}
 Environment=PYTHONPATH={layout.current.as_posix()}/src
 # Started by the timer and by {layout.udev_rule_file.as_posix()} (USB disk add/remove).
 # --settle 2: wait for the partitions, then udevadm settle. Start requests
-# arriving meanwhile are merged into this run by systemd (debounce).
+# arriving meanwhile are merged into this run by systemd (debounce). Those that
+# arrive later are merged too: sync-state looks at the USB devices again after
+# sending, and reports again when they changed.
 ExecStart={layout.python.as_posix()} -m agent.main sync-state --settle 2
 StateDirectory=pbo-agent
 # sync-state tries again for about two minutes while PBO cannot be reached.

@@ -6,9 +6,9 @@ import type { DiskAlert } from "../../api";
 import { useBackupMode } from "../../backupMode";
 import { cn } from "../../components/ui/utils";
 import type { Language, TranslationDictionary } from "../../i18n";
-import { rowFacts } from "../../runs/LiveRunModal";
 import { useRunMonitor } from "../../runs/RunMonitor";
-import type { ResourceRow } from "../../runs/runModel";
+import { liveFacts, shortFacts } from "../../runs/runFacts";
+import type { ActiveRun } from "../../runs/useActiveRun";
 import type { ExternalBackupRun, ExternalDisk } from "../../types";
 import { ActionMenuButton } from "../../ui/ActionMenu";
 import { useNow } from "../../ui/useNow";
@@ -20,17 +20,7 @@ import type { DiskRow } from "../../views/disks/diskModel";
 import { alertsFor, diskColor } from "../../views/disks/diskProfile";
 import { useDiskContents } from "../../views/disks/useDiskContents";
 import { fill, formatWhen } from "../../views/format";
-import { liveFacts } from "./BayDisk";
 import { bayText, counted } from "./text";
-import type { ActiveRun } from "./useActiveRun";
-
-/** A machine of the task: verified, its size, its percentage, or waiting. */
-export function shortFacts(row: ResourceRow, t: TranslationDictionary, language: Language): string {
-  if (row.state === "running" && row.machine?.percent != null) return formatPercent(row.machine.percent, language);
-  if (row.state === "running") return t.runModal.inProgress;
-  if (row.state === "done" && row.machine) return row.machine.verify_result ? t.direct.verify.result[row.machine.verify_result] : formatBytes(row.machine.size_bytes, language);
-  return rowFacts(row, t, language, 0);
-}
 
 export function RunMachines({ active, language, t }: { active: ActiveRun; language: Language; t: TranslationDictionary }) {
   return (

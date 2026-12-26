@@ -866,19 +866,30 @@ class Bench:
         return min(str(item["iface"]) for item in found)
 
     def templates(self) -> list[tuple[int, str]]:
-        found = []
+        """The templates made for this host: Proxmox also offers arm64 ones, and
+        creates a container it cannot start. Skip when there is none."""
+        found, arch = [], self.architecture()
         for row in self.sh("pvesm", "status", "--content", "vztmpl", "--enabled", "1").stdout.splitlines()[1:]:
             for line in self.sh("pvesm", "list", row.split()[0], "--content", "vztmpl").stdout.splitlines()[1:]:
                 words = line.split()
-                found.append((int(words[3]), words[0]))
+                if re.search(rf"_{re.escape(arch)}\.tar(\.\w+)?$", words[0]):
+                    found.append((int(words[3]), words[0]))
+        if not found:
+            raise Skip(f"no container template for {arch}: {self.get_template()}")
         return found
+
+    def architecture(self) -> str:
+        return self.sh("dpkg", "--print-architecture").stdout.strip()
+
+    def get_template(self) -> str:
+        """The command that downloads the newest Debian 13 made for this host."""
+        name = f"debian-13-standard_.*_{self.architecture()}[.]"
+        return f"pveam update; pveam download local $(pveam available --section system | awk '/{name}/ {{print $2}}' | sort -V | tail -n1)"
 
     def template(self) -> str:
         if self.env.get("CT_TEMPLATE"):
             return self.env["CT_TEMPLATE"]
-        if not (found := self.templates()):
-            raise RuntimeError("no container template on this host: pveam update; pveam download local <template>")
-        return min(found)[1]
+        return min(self.templates())[1]
 
     def _find(self, name: str) -> str | None:
         for vmid, known in self.state["guests"].items():
@@ -1874,8 +1885,8 @@ class Scenarios(Bench):
             raise Skip(f"not enough room on {self.place()}: {room} GiB free, {NEW_PBO_GIB + 1} needed")
         templates = [name for _, name in self.templates() if "/debian-13-standard" in name]
         if not templates:
-            raise Skip("no template of Debian 13: pveam update; pveam download local <debian-13-standard_...>")
-        return max(templates)
+            raise Skip(f"no template of Debian 13 for {self.architecture()}: {self.get_template()}")
+        return max(templates, key=lambda name: [int(number) for number in re.findall(r"\d+", name.partition("debian-13-standard_")[2].rpartition("_")[0])])
 
     def install_pbo(self) -> tuple[int, Api]:
         """Installs PBO from the commit, with its own script, in a new container."""

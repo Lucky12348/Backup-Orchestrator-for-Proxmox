@@ -6,6 +6,7 @@ import { getAbout } from "../../api";
 import type { Language, TranslationDictionary } from "../../i18n";
 import { CancelRunButton } from "../../runs/CancelRun";
 import { useRunMonitor } from "../../runs/RunMonitor";
+import { useActiveRun } from "../../runs/useActiveRun";
 import { formatPercent } from "../../units";
 import { useNow } from "../../ui/useNow";
 import { nextRotation } from "../../views/dashboard/dashboardModel";
@@ -13,7 +14,6 @@ import { useDiskDirectory } from "../../views/disks/DiskTag";
 import { fill, formatDay, formatTime } from "../../views/format";
 import type { ShellStatus } from "../types";
 import { bayText } from "./text";
-import { useActiveRun } from "./useActiveRun";
 
 /** The line at the bottom: connections, next rotation or task in progress, version. */
 export function BayStatus({ status, language, t }: { status: ShellStatus; language: Language; t: TranslationDictionary }) {

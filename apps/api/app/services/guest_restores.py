@@ -18,7 +18,10 @@ Rules:
   Released versions of Proxmox leave it there: qemu-server PVE/API2/Qemu.pm
   `create_vm`, up to 9.2.15 and in 8.4, only removes the lock. In doubt nothing
   is touched. `--destroy-unreferenced-disks` is never used nor shown: it also
-  deletes older disks of this number, on every storage.
+  deletes older disks of this number, on every storage;
+* once the request may have reached Proxmox, every way out of `restore` closes the
+  row, then tidies up, once. The watch takes over a row still open although its
+  run is over (`settle_leftovers`).
 """
 
 from __future__ import annotations
@@ -54,6 +57,7 @@ _MAKERS = frozenset({"qmrestore", "vzrestore", "qmcreate", "vzcreate", "qmclone"
 _RESERVATIONS: tuple[dict[str, str], ...] = ({}, {"memory": "128"})
 # A volume may stay busy for a moment. After that, the commands are enough.
 RETRY_FOR = timedelta(hours=1)
+_OPEN = frozenset({"waiting", "running"})
 
 # Journal lines, coded in run_log.PBO_MESSAGES.
 TO_NEW = "Restoring {guest} to the number {vmid}: {file}"
@@ -154,22 +158,19 @@ def restore(ctx: RunContext, source: RestoreSource) -> str:
             source.verify(ctx, row)
             _launch(ctx, row, source)
         exitstatus, errors = _follow(ctx, row, source)
-        if vzdump.is_success(exitstatus):
-            direct_backup.checkpoint(ctx)  # cancelled while the task was ending
+        direct_backup.checkpoint(ctx)  # cancelled, or pulled out, while the task was ending
+        if not vzdump.is_success(exitstatus):
+            _failed(ctx, row, source, errors, exitstatus)
     except (RunInterrupted, run_control.RunCancelled, CopyFailure) as exc:
         _stop(ctx, row, exc)
         raise
     except ProxmoxGone:
-        row.clean_pending = row.upid is not None
-        _close(ctx, row, "failed", "unreachable", UNREACHABLE)
+        _give_up(ctx, row, "unreachable", UNREACHABLE)
         raise CopyFailure("restore_proxmox_unreachable", UNREACHABLE) from None
-    except (RuntimeError, httpx.HTTPError) as exc:
-        row.clean_pending = row.upid is not None
+    except Exception as exc:  # noqa: BLE001 - whatever it is, the watch looks at what is left
         reason = " ".join(str(exc).split())[: vzdump.MAX_LINE]
-        _close(ctx, row, "failed", "restore_failed", reason)
+        _give_up(ctx, row, "restore_failed", reason)
         raise CopyFailure("restore_failed", FAILED.format(guest=row.guest, reason=reason)) from None
-    if not vzdump.is_success(exitstatus):
-        _failed(ctx, row, source, errors, exitstatus)
     return _succeeded(ctx, row)
 
 
@@ -343,7 +344,7 @@ def _done_message(row: GuestRestore) -> str:
 
 
 def _succeeded(ctx: RunContext, row: GuestRestore) -> str:
-    row.volumes = _new_names(ctx, row)
+    row.volumes = _new_names(row)
     row.percent = 100.0 if row.is_vm else None
     _close(ctx, row, "done", None, None)
     from app.services.proxmox_sync import sync_proxmox_inventory
@@ -356,7 +357,7 @@ def _succeeded(ctx: RunContext, row: GuestRestore) -> str:
     return _done_message(row)
 
 
-def _new_names(ctx: RunContext, row: GuestRestore) -> dict[str, list[str]] | None:
+def _new_names(row: GuestRestore) -> dict[str, list[str]] | None:
     """What each volume of the backup became (restore_plan._former_volumes)."""
     client, node = direct_backup._client(), direct_backup._node()
     try:
@@ -376,15 +377,28 @@ def _close(ctx: RunContext, row: GuestRestore, status: str, code: str | None, re
     _progress(ctx, row)
 
 
+def _give_up(ctx: RunContext, row: GuestRestore, code: str, reason: str) -> None:
+    """PBO cannot follow the task any more: the watch stops it, then tidies up."""
+    if row.status in _OPEN:
+        row.clean_pending = row.launching_at is not None
+        _close(ctx, row, "failed", code, reason)
+
+
+def _conclude(ctx: RunContext, row: GuestRestore, status: str, code: str | None, reason: str | None, *, finished_well: bool = False) -> None:
+    """The task is over. Whatever stops PBO in between, the watch goes on."""
+    row.clean_pending = True
+    _close(ctx, row, status, code, reason)
+    _tidy_up(ctx, row, finished_well=finished_well)
+
+
 def _failed(ctx: RunContext, row: GuestRestore, source: RestoreSource, errors: list[str], exitstatus: str) -> None:
     reason = "; ".join(errors[:2]) or exitstatus or "unknown reason"
     restarted = direct_backup._host_restarted(row)
-    if not restarted and (lost := source.lost(ctx, unknown=True)):  # pulled out, or unmounted by someone: said first
-        _close(ctx, row, "failed", "disk_unavailable", reason)
-        _tidy_up(ctx, row, finished_well=False)
+    # Unmounted by someone: said first. Pulled out: RunInterrupted, see `_stop`.
+    if not restarted and (lost := source.lost(ctx, unknown=True)):
+        _conclude(ctx, row, "failed", "disk_unavailable", reason)
         raise lost
-    _close(ctx, row, "failed", vzdump.cause(reason).replace("copy_failed", "restore_failed"), reason)
-    _tidy_up(ctx, row, finished_well=False)
+    _conclude(ctx, row, "failed", vzdump.cause(reason).replace("copy_failed", "restore_failed"), reason)
     if row.outcome == "lost":
         raise CopyFailure("restore_machine_lost", OUTCOMES["lost"].format(target=row.target))
     if restarted:
@@ -393,9 +407,9 @@ def _failed(ctx: RunContext, row: GuestRestore, source: RestoreSource, errors: l
 
 
 def _stop(ctx: RunContext, row: GuestRestore, why: Exception) -> None:
-    """The run ends while the task runs, or before it started."""
+    """The run ends while the task runs or has just ended, or before it started."""
     status = "failed" if isinstance(why, CopyFailure) else "cancelled" if isinstance(why, run_control.RunCancelled) else "interrupted"
-    if row.status not in {"waiting", "running"}:
+    if row.status not in _OPEN:
         return  # `_failed` said it all
     if row.upid is None:
         _close(ctx, row, status, None, None)
@@ -409,12 +423,11 @@ def _stop(ctx: RunContext, row: GuestRestore, why: Exception) -> None:
     finished_well = vzdump.is_success(exitstatus)
     if finished_well and row.replace:
         # It ended by itself just before: the machine is the one of the backup.
-        row.volumes = _new_names(ctx, row)
+        row.volumes = _new_names(row)
         _close(ctx, row, "done", None, None)
         _say(ctx, _done_message(row))
         return
-    _close(ctx, row, status, None, None)
-    _tidy_up(ctx, row, finished_well=finished_well)
+    _conclude(ctx, row, status, None, None, finished_well=finished_well)
 
 
 # --- what is left -----------------------------------------------------------------------------------------
@@ -434,6 +447,7 @@ def _photograph(client: Any, node: str, row: GuestRestore, targets: list[str]) -
 
 def _say(ctx: RunContext, message: str) -> None:
     # An interrupted run only takes the lines of its interruption.
+    ctx.db.refresh(ctx.run, attribute_names=["interrupted"])
     ctx.log(step="disk_pulled" if ctx.run.interrupted else "restore", message=message, stream="stderr")
 
 
@@ -522,7 +536,7 @@ def _is_ours(db: Session, client: Any, node: str, row: GuestRestore, config: dic
     what Proxmox reserves a number with, or the machine our task finished."""
     if not (row.before or {}).get("free") or not _only_ours(db, client, node, row):
         return False
-    if direct_backup._ask(lambda: client.task_status(node, str(row.upid))).get("status") != "stopped":
+    if row.upid is None or _task(client, node, row.upid).get("status") != "stopped":
         return False
     if direct_backup._ask(lambda: client.guest_status(node, _kind(row), row.vmid)).get("status") != "stopped":
         return False
@@ -530,6 +544,16 @@ def _is_ours(db: Session, client: Any, node: str, row: GuestRestore, config: dic
         return False
     keys = {key: str(value) for key, value in config.items() if key != "digest" and value not in (None, "", {}, [])}
     return finished_well or config.get("lock") == "create" or keys in _RESERVATIONS
+
+
+def _task(client: Any, node: str, upid: str) -> dict[str, Any]:
+    """Empty when Proxmox no longer knows this task: it then proves nothing."""
+    try:
+        return direct_backup._ask(lambda: client.task_status(node, upid))
+    except RuntimeError as exc:
+        if "no such task" not in str(exc):  # PVE/API2/Tasks.pm `read_task_status`
+            raise
+        return {}
 
 
 def _remove(db: Session, client: Any, node: str, row: GuestRestore, finished_well: bool) -> bool:
@@ -594,22 +618,43 @@ def _only_ours(db: Session, client: Any, node: str, row: GuestRestore) -> bool:
 
 def settle_leftovers(db: Session) -> None:
     """What a run could not tidy up: Proxmox did not answer, a volume was busy, PBO
-    stopped. Asked by the watch, whether a disk is plugged in or not."""
+    stopped. Also a restore still open although its run is over or deleted. Asked
+    by the watch, whether a disk is plugged in or not."""
     active = select(ExternalBackupRun.id).where(ExternalBackupRun.status.in_(direct_backup.ACTIVE_RUN))
-    rows = list(db.scalars(select(GuestRestore).where(GuestRestore.clean_pending.is_(True), or_(GuestRestore.run_id.is_(None), GuestRestore.run_id.not_in(active)))))
-    if not rows:
-        return
-    client, node = direct_backup._client(), direct_backup._node()
+    unsettled = or_(GuestRestore.clean_pending.is_(True), GuestRestore.status == "running")
+    rows = list(db.scalars(select(GuestRestore).where(unsettled, or_(GuestRestore.run_id.is_(None), GuestRestore.run_id.not_in(active)))))
     for row in rows:
+        if run_control.is_executing(row.run_id):
+            continue  # over, but its thread is still tidying up
         try:
-            task = client.task_status(node, str(row.upid))
-            if task.get("status") != "stopped":
-                client.stop_task(node, str(row.upid))
-                continue
-            settle(db, row, finished_well=vzdump.is_success(str(task.get("exitstatus") or "")))
+            db.refresh(row)  # that thread may have ended since the list was read
+            if row.clean_pending or row.status == "running":
+                _settle_later(db, row)
         except (ProxmoxGone, RuntimeError, httpx.HTTPError) as exc:
             db.rollback()
             logger.info("Restore %s not tidied up yet (%s)", row.id, type(exc).__name__)
+
+
+def _settle_later(db: Session, row: GuestRestore) -> None:
+    client, node = direct_backup._client(), direct_backup._node()
+    if row.upid is None and row.launching_at is not None:
+        row.upid = _find_task(db, row)
+        db.commit()
+    task = _task(client, node, row.upid) if row.upid is not None else {}
+    if row.upid is not None and task and task.get("status") != "stopped":
+        client.stop_task(node, row.upid)
+        return
+    finished_well = vzdump.is_success(str(task.get("exitstatus") or ""))
+    if row.status == "running":
+        run = db.get(ExternalBackupRun, row.run_id) if row.run_id is not None else None
+        row.finished_at, row.speed = datetime.utcnow(), None
+        if finished_well:  # nobody asked to undo it: the machine is complete, and stays
+            row.status, row.clean_pending, row.volumes = "done", False, _new_names(row)
+            db.commit()
+            return
+        cancelled = run is not None and run.current_step == run_control.CANCELLED_STEP
+        row.status = "interrupted" if run is not None and run.interrupted else "cancelled" if cancelled else "failed"
+    settle(db, row, finished_well=finished_well)
 
 
 async def watch(session_factory: Callable[[], Session], interval_seconds: float = 30.0) -> None:

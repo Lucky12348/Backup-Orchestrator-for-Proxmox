@@ -9,7 +9,9 @@ import { build } from "esbuild";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 
-import { diskHeight, isUsable, matrixColumns, offsite, panelWidth, placeDisks, sharedPlace, daysSince, PANEL } from "../src/styles/bay/bayModel.ts";
+import { contrast, hex, styleTokens } from "./contrast.ts";
+import { diskHeight, panelWidth, sharedPlace, PANEL } from "../src/styles/bay/bayModel.ts";
+import { daysSince, isUsable, matrixColumns, offsite, placeDisks } from "../src/views/resources/matrixModel.ts";
 import { FALLBACK_STYLE, readStyle, UI_STYLES } from "../src/styles/styleModel.ts";
 import { DISK_COLORS } from "../src/views/disks/diskProfile.ts";
 
@@ -22,7 +24,7 @@ test("the styles are those the server accepts; an unknown one is the classic loo
   assert.ok(spec);
   assert.deepEqual([...spec[1].matchAll(/"(\w+)"/g)].map((match) => match[1]).sort(), [...UI_STYLES].sort());
   assert.equal(readStyle("bay"), "bay");
-  for (const value of ["matrix", "", null, undefined, 3]) assert.equal(readStyle(value), "classic");
+  for (const value of ["hologram", "", null, undefined, 3]) assert.equal(readStyle(value), "classic");
   assert.equal(FALLBACK_STYLE, "classic");
 });
 
@@ -39,40 +41,19 @@ test("a style never imports another one, and nothing shared imports a style's co
 });
 
 test("each font is shipped with its licence", () => {
-  const fonts = ["src/styles/bay/bay.css", "src/styles/classic/classic.css"].flatMap((file) => [...read(file).matchAll(/@fontsource-variable\/([a-z]+)/g)].map((match) => match[1]));
-  assert.ok(fonts.includes("archivo") && fonts.includes("geist"));
+  const fonts = UI_STYLES.flatMap((style) => [...read("src", "styles", style, `${style}.css`).matchAll(/@fontsource-variable\/([a-z-]+)/g)].map((match) => match[1].replace("geist-mono", "geist"))); // one licence for both
+  assert.deepEqual([...new Set(fonts)].sort(), ["archivo", "geist", "hanken-grotesk", "schibsted-grotesk"]);
   for (const font of new Set(fonts)) {
-    const file = join(WEB, "public", "fonts", `${font[0].toUpperCase()}${font.slice(1)}-LICENSE.txt`);
+    const file = join(WEB, "public", "fonts", `${font.replace(/(^|-)[a-z]/g, (letter) => letter.toUpperCase())}-LICENSE.txt`);
     assert.ok(existsSync(file) && readFileSync(file, "utf8").includes("SIL Open Font License"), font);
   }
 });
 
 // --- Contrast (WCAG): read in the CSS, so that a changed colour is checked ----------
 
-type Rgb = [number, number, number];
-const hex = (value: string): Rgb => [1, 3, 5].map((index) => parseInt(value.slice(index, index + 2), 16)) as Rgb;
-function contrast(a: Rgb, b: Rgb): number {
-  const light = (color: Rgb) => {
-    const [r, g, blue] = color.map((part) => (part / 255 <= 0.04045 ? part / 255 / 12.92 : ((part / 255 + 0.055) / 1.055) ** 2.4));
-    return 0.2126 * r + 0.7152 * g + 0.0722 * blue;
-  };
-  const [high, low] = [light(a), light(b)].sort((x, y) => y - x);
-  return (high + 0.05) / (low + 0.05);
-}
-function tokens(theme: "dark" | "light"): Record<string, Rgb> {
-  const start = theme === "dark" ? '.pbo-ui[data-style="bay"] {' : '.pbo-ui[data-style="bay"][data-theme="light"] {';
-  const block = css.slice(css.indexOf(start), css.indexOf("}", css.indexOf(start)));
-  const found: Record<string, Rgb> = {};
-  for (const [, name, r, g, b, comment] of block.matchAll(/--(?:pbo|bay)-([\w-]+): (\d+) (\d+) (\d+);(?: \/\* (#[0-9A-F]{6}))?/g)) {
-    found[name] = [Number(r), Number(g), Number(b)];
-    if (comment) assert.deepEqual(hex(comment), found[name], `${theme} ${name}: the comment is another colour`);
-  }
-  return found;
-}
-
 for (const theme of ["dark", "light"] as const) {
   test(`bay, ${theme}: every text pair is AA`, () => {
-    const t = tokens(theme);
+    const t = styleTokens(css, "bay", theme);
     const pairs: [string, string][] = [];
     for (const surface of ["bg", "surface", "subtle", "hover", "control", "frame"]) for (const text of ["fg", "muted", "success-text", "warning-text", "danger-text"]) pairs.push([text, surface]);
     for (const surface of ["bg", "surface", "subtle", "control", "frame"]) pairs.push(["faint", surface]);

@@ -32,6 +32,7 @@ class RunCancelled(Exception):
 
 _lock = threading.Lock()
 _requested: set[int] = set()
+_executing: set[int] = set()
 _local = threading.local()
 
 
@@ -60,14 +61,25 @@ def current_run_id() -> int | None:
     return getattr(_local, "run_id", None)
 
 
+def is_executing(run_id: int | None) -> bool:
+    """A thread still works on this run. Its status is not enough: a removal of the
+    disk ends the run at once, while its thread stops the task and tidies up."""
+    with _lock:
+        return run_id in _executing
+
+
 @contextmanager
 def bound(run_id: int) -> Iterator[None]:
     """The calling thread executes `run_id` (its PBS waits become cancellable)."""
     previous = current_run_id()
     _local.run_id = run_id
+    with _lock:
+        _executing.add(run_id)
     try:
         yield
     finally:
+        with _lock:
+            _executing.discard(run_id)
         _local.run_id = previous
 
 

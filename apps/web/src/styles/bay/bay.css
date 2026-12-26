@@ -38,10 +38,11 @@
   --bay-shelf: 74 88 92; /* #4A585C */
   --bay-nav-on: 237 242 242; /* #EDF2F2 */
   --bay-nav-on-fg: 20 25 28; /* #14191C */
-  --pbo-kind-external: #2c70c2;
-  --pbo-kind-monthly: #d99a0b;
-  --pbo-kind-manual: #7553c4;
-  --pbo-kind-proxmox: #7c8b8e;
+  /* The colours belong to the disks: kinds of events are told by their words. */
+  --pbo-kind-external: rgb(var(--pbo-accent));
+  --pbo-kind-monthly: rgb(var(--pbo-accent));
+  --pbo-kind-manual: rgb(var(--pbo-accent));
+  --pbo-kind-proxmox: rgb(var(--pbo-accent));
   color-scheme: dark;
 }
 
@@ -393,12 +394,9 @@
 
   [data-planning-page] [data-time-grid] { max-height: calc(100dvh - 167px); }
   [data-planning-page] button[data-item] { text-decoration: none; line-height: 1.15; padding-block: 1px; }
-  [data-item][data-tone] { --kind: var(--pbo-kind-external); background: rgb(var(--bay-control)); color: rgb(var(--pbo-fg)); box-shadow: inset 4px 0 0 var(--kind); padding-left: 10px; border-radius: 3px; }
-  [data-item][data-tone="plannedMonthly"] { --kind: var(--pbo-kind-monthly); }
-  [data-item][data-tone="plannedManual"] { --kind: var(--pbo-kind-manual); }
-  [data-item]:is([data-tone="proxmox"], [data-tone="muted"]) { --kind: var(--pbo-kind-proxmox); }
-  [data-item]:is([data-tone="confirm"], [data-tone="blocked"]) { --kind: rgb(var(--pbo-warning)); }
-  [data-item][data-tone="success"] { --kind: rgb(var(--pbo-success)); }
+  [data-kind-swatch] { display: none; }
+  /* The edge is the disk (grey without one); the state is the sign and the words, a failure stays red. */
+  [data-item][data-tone] { --kind: var(--disk, #7c8b8e); background: rgb(var(--bay-control)); color: rgb(var(--pbo-fg)); box-shadow: inset 4px 0 0 var(--kind); padding-left: 10px; border-radius: 3px; }
   [data-item][data-tone="failed"] { --kind: rgb(var(--pbo-danger)); color: rgb(var(--pbo-danger-text)); }
 
   /* A boxed row inside a section: a line too. */

@@ -169,6 +169,7 @@ function AuthenticatedApp() {
 
   // The style in use arranges these two pages its own way.
   const { Dashboard, Resources } = styleModule;
+  const machineActions = { jobs: data.proxmoxBackupJobs, onIgnore: mutateAssetIgnore, onJobSelection: mutateBackupJobSelection };
   return (
     <BackupModeProvider value={mode}>
       {/* Around the shell: the run window (in the shell) starts commands too. */}
@@ -205,6 +206,7 @@ function AuthenticatedApp() {
                 onChanged={refresh}
                 missingDatastore={missingDatastore}
                 alerts={data.diskAlerts}
+                machineActions={machineActions}
               />
             }
             path="/"
@@ -214,11 +216,9 @@ function AuthenticatedApp() {
               <>
                 <Resources
                   vms={data.vms}
-                  jobs={data.proxmoxBackupJobs}
                   language={language}
                   t={t}
-                  onIgnore={(vm, ignored) => mutateAssetIgnore(vm, ignored)}
-                  onJobSelection={(jobId, vmids) => mutateBackupJobSelection(jobId, vmids)}
+                  {...machineActions}
                 />
                 <div className="mt-8">
                   <ProxmoxJobsSection jobs={data.proxmoxBackupJobs} vms={data.vms} language={language} t={t} onChanged={refresh} />

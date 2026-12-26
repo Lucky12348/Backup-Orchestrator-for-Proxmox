@@ -645,6 +645,179 @@ def test_the_disk_is_pulled_out(web, host, pve, session_factory):  # noqa: F811
     assert "disk_pulled_during_restore" in codes and "restore_nothing_left" in codes
 
 
+# --- it all happens at once: the task fails while the disk leaves, PBO is cancelled, Proxmox is silent ------------------
+def _pull(host):  # noqa: F811
+    host.present, host.mounted, host.dead = False, False, True
+
+
+@RELEASES
+@pytest.mark.parametrize(("vmid", "body"), [(102, {}), (103, {}), (102, REPLACE_VM), (103, REPLACE_CT)])
+@pytest.mark.parametrize(("plan", "frame"), [("early", 0), ("fail", 1)])
+def test_the_task_fails_as_the_disk_is_pulled_out(web, host, pve, session_factory, release, vmid, body, plan, frame):  # noqa: F811
+    """Bench 18: `qmrestore` ends by itself before PBO sees that the disk left."""
+    before, volumes = {name: dict(config) for name, config in pve.pve.guests.items()}, set(pve.volumes)
+    pve.release, pve.plan, pve.at = release, plan, {frame: lambda: _pull(host)}
+    run = _restore(web, host, vmid, **body)
+    left = run["restoration"]
+    assert (run["status"], run["interrupted"], left["status"], left["clean_pending"]) == ("failed", "during_restore", "interrupted", False)
+    expected = ("removed", "restore_nothing_left") if not body else ("intact", "restore_intact") if plan == "early" else ("lost", "restore_machine_lost")
+    codes = _codes(session_factory)
+    assert left["outcome"] == expected[0] and "disk_pulled_during_restore" in codes and codes.count(expected[1]) == 1
+    if left["outcome"] != "lost":
+        assert pve.pve.guests == before and pve.volumes == volumes
+    assert len(pve.deleted) <= 1
+
+
+@pytest.mark.parametrize(("vmid", "body"), [(102, {}), (103, {}), (102, REPLACE_VM), (103, REPLACE_CT)])
+def test_the_task_fails_as_the_run_is_cancelled(web, host, pve, session_factory, vmid, body):  # noqa: F811
+    pve.plan, pve.at = "early", {0: lambda: run_control.request(2)}
+    run = _restore(web, host, vmid, **body)
+    left = run["restoration"]
+    assert (run["current_step"], left["status"], left["outcome"]) == ("cancelled", "cancelled", "intact" if body else "removed")
+    assert _codes(session_factory).count("restore_intact" if body else "restore_nothing_left") == 1
+
+
+@pytest.mark.parametrize("pulled", [False, True])
+@pytest.mark.parametrize("body", [{}, REPLACE_VM])
+def test_proxmox_is_silent_while_the_restore_is_concluded(web, host, pve, session_factory, monkeypatch, body, pulled):  # noqa: F811
+    before = {name: dict(config) for name, config in pve.pve.guests.items()}
+    pve.plan = "early"
+    restarted = direct_backup._host_restarted
+
+    def silent(row):
+        host.pve.down = True
+        return restarted(row)
+
+    monkeypatch.setattr(direct_backup, "_host_restarted", silent)
+    if pulled:
+        pve.at = {0: lambda: _pull(host)}
+    left = _restore(web, host, 102, **body)["restoration"]
+    assert (left["status"], left["clean_pending"], left["outcome"]) == ("interrupted" if pulled else "failed", True, None)
+    assert _codes(session_factory).count("restore_outcome_unknown") == 1
+    host.pve.down = False
+    _settle(session_factory)
+    left = _get(web, 2)["restoration"]
+    assert (left["clean_pending"], left["outcome"]) == (False, "intact" if body else "removed") and pve.pve.guests == before
+
+
+def test_an_unexpected_error_never_leaves_a_restore_running(web, host, pve, session_factory, monkeypatch):  # noqa: F811
+    before = dict(pve.pve.guests)
+    monkeypatch.setattr(guest_restores, "_read_line", lambda *args, **kwargs: (_ for _ in ()).throw(ValueError("unexpected")))
+    left = _restore(web, host, 102)["restoration"]
+    assert (left["status"], left["clean_pending"]) == ("failed", True)
+    for _ in range(2):  # stops the task, then says what is left
+        _settle(session_factory)
+    left = _get(web, 2)["restoration"]
+    assert (left["outcome"], left["clean_pending"]) == ("removed", False) and pve.pve.guests == before
+
+
+def _orphan(web, host, pve, session_factory, *, machine=102, plan="killed", upid=True, run="over", **body):  # noqa: F811
+    """What the former defect left in the database: the run is over, not its restore."""
+
+    class Stopped(BaseException):
+        pass
+
+    pve.plan, ends = plan, guest_restores._stop
+    guest_restores._stop, pve.at = (lambda *args: (_ for _ in ()).throw(Stopped())), {1: lambda: run_control.request(2)}
+    try:
+        with pytest.raises(Stopped):
+            _start(web, host, machine, **body)
+    finally:
+        guest_restores._stop = ends
+    with session_factory() as db:
+        row = db.query(GuestRestore).one()
+        assert row.status == "running" and not row.clean_pending
+        if not upid:
+            row.upid = None
+        if run == "deleted":
+            row.run_id = None
+        if run != "active":
+            found = db.get(ExternalBackupRun, 2)
+            found.status, found.interrupted, found.finished_at = "FAILED", "during_restore", datetime.utcnow()
+        db.commit()
+
+
+def _row(session_factory):  # noqa: F811
+    with session_factory() as db:
+        return db.query(GuestRestore).one()
+
+
+@pytest.mark.parametrize("run", ["over", "deleted"])
+@pytest.mark.parametrize("upid", [True, False])
+@pytest.mark.parametrize(("machine", "body"), [(102, {}), (103, {}), (102, REPLACE_VM)])
+def test_a_forgotten_restore_is_taken_over_by_the_watch(web, host, pve, session_factory, run, upid, machine, body):  # noqa: F811
+    before, volumes = dict(pve.pve.guests), set(pve.volumes)
+    _orphan(web, host, pve, session_factory, machine=machine, plan="fail", upid=upid, run=run, **body)
+    _settle(session_factory)
+    row = _row(session_factory)
+    assert row.status == ("failed" if run == "deleted" else "interrupted") and row.finished_at and row.upid and not row.clean_pending
+    assert row.outcome == ("lost" if body else "removed")
+    if not body:
+        assert pve.pve.guests == before and pve.volumes == volumes
+
+
+def test_a_forgotten_restore_never_touches_what_is_not_ours(web, host, pve, session_factory):  # noqa: F811
+    _orphan(web, host, pve, session_factory, vmid="800")
+    pve.pve.guests["qemu/800"] = {"name": "mine", "memory": "2048"}
+    _settle(session_factory)
+    assert _row(session_factory).outcome == "unsure" and not pve.deleted and not pve.freed and "qemu/800" in pve.pve.guests
+
+
+@pytest.mark.parametrize("upid", [True, False])
+def test_a_task_proxmox_forgot_proves_nothing(web, host, pve, session_factory, upid):  # noqa: F811
+    _orphan(web, host, pve, session_factory, vmid="800", upid=upid)
+    pve.pve.tasks.clear()
+    pve.pve.guests["qemu/800"] = {"memory": "128"}
+    read, answers = pve.pve._read, ["HTTP 500: temporary failure", "HTTP 400: Parameter verification failed. upid: no such task"]
+
+    def forgot(path):
+        if "/tasks/" in path:
+            raise RuntimeError(answers[0])
+        return read(path)
+
+    pve.pve._read = forgot
+    if upid:  # another error says nothing: asked again later
+        _settle(session_factory)
+        assert _row(session_factory).status == "running"
+    answers.pop(0)
+    _settle(session_factory)
+    row = _row(session_factory)
+    assert (row.status, row.outcome, row.clean_pending) == ("interrupted", "unsure", False) and not pve.deleted and not pve.freed
+
+
+def test_a_forgotten_restore_that_ended_well_is_kept(web, host, pve, session_factory):  # noqa: F811
+    _orphan(web, host, pve, session_factory, plan=None)
+    task = next(task for task in pve.pve.tasks.values() if task["kind"] == "qmrestore")
+    while task["status"] == "running":
+        pve.advance(task)
+    _settle(session_factory)
+    row = _row(session_factory)
+    assert (row.status, row.outcome) == ("done", None) and row.volumes and not pve.deleted and "scsi0" in pve.pve.guests["qemu/104"]
+
+
+def test_a_restore_whose_run_is_active_is_left_alone(web, host, pve, session_factory):  # noqa: F811
+    _orphan(web, host, pve, session_factory, run="active")
+    guests, calls = dict(pve.pve.guests), len(pve.pve.calls)
+    _settle(session_factory)
+    assert _row(session_factory).status == "running" and pve.pve.guests == guests and len(pve.pve.calls) == calls
+
+
+def test_the_watch_leaves_a_run_that_is_still_tidying_up(web, host, pve, session_factory, monkeypatch):  # noqa: F811
+    """The removal of the disk ends the run at once, its thread goes on for a while."""
+    settled, stop, seen = guest_restores.settle, direct_backup._stop_task, []
+
+    def meanwhile(row):
+        with session_factory() as db:
+            assert db.get(ExternalBackupRun, 2).status.name == "FAILED" and db.query(GuestRestore).one().status == "running"
+        _settle(session_factory)
+        return stop(row)
+
+    monkeypatch.setattr(direct_backup, "_stop_task", meanwhile)
+    monkeypatch.setattr(guest_restores, "settle", lambda db, row, **kwargs: (seen.append(row.id), settled(db, row, **kwargs)))
+    pve.plan, pve.at = "fail", {1: lambda: _pull(host)}
+    assert _restore(web, host, 102)["restoration"]["outcome"] == "removed" and len(seen) == 1
+
+
 def test_the_answer_of_proxmox_was_lost(web, host, pve):  # noqa: F811
     pve.lose_answer = True
     assert _restore(web, host, 102)["status"] == "success" and len(pve.asked) == 1

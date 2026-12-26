@@ -6,25 +6,27 @@ import { openRunModal } from "../../runs/openRun";
 import { formatDuration } from "../../runs/runModel";
 import { useRunMonitor } from "../../runs/RunMonitor";
 import { useRunMenu } from "../../runs/runMenu";
+import { liveFacts } from "../../runs/runFacts";
+import { useActiveRun, type ActiveRun } from "../../runs/useActiveRun";
 import { DetailsPanel, PageBar, useShellAreas } from "../../shell/areas";
 import type { Language, TranslationDictionary } from "../../i18n";
 import type { ExternalBackupRun } from "../../types";
 import { ActionMenuArea, ActionMenuButton } from "../../ui/ActionMenu";
+import { PHONE, useMedia } from "../../ui/useMedia";
 import { formatPercent } from "../../units";
 import { ChooseDatastoreDialog } from "../../views/datastores/ChooseDatastoreDialog";
-import { useDashboard, usePlannedRun, type DashboardViewProps, type TodoLine } from "../../views/dashboard/useDashboard";
-import { RepairButton } from "../../views/disks/DiskBits";
+import { TodoAction } from "../../views/dashboard/TodoAction";
+import { useDashboard, type DashboardViewProps, type TodoLine } from "../../views/dashboard/useDashboard";
 import { useDisk } from "../../views/disks/DiskTag";
 import { diskRows, runKind } from "../../views/disks/diskModel";
 import { diskColor } from "../../views/disks/diskProfile";
 import { fill, formatWhen, serverDate } from "../../views/format";
+import { daysSince, offsite, placeDisks } from "../../views/resources/matrixModel";
 import { DashboardActions } from "./BayActions";
-import { BayDisk, DiskBlock, liveFacts } from "./BayDisk";
+import { BayDisk, DiskBlock } from "./BayDisk";
 import { BayDiskPanel, BayRunPanel, RunMachines } from "./BayDiskPanel";
-import { daysSince, offsite, placeDisks, sharedPlace } from "./bayModel";
+import { sharedPlace } from "./bayModel";
 import { bayText, counted } from "./text";
-import { useActiveRun, type ActiveRun } from "./useActiveRun";
-import { PHONE, useMedia } from "./useMedia";
 
 /** Dashboard of "bay": the plugged-in disks in their bay, the others on the shelf. */
 export function BayDashboard(props: DashboardViewProps) {
@@ -209,38 +211,10 @@ function TodoRow({ line, t, onChanged, onChoose }: { line: TodoLine; t: Translat
   const disk = useDisk({ id: line.diskId });
   const days = line.item.alert?.code === "rotation_stale" ? Number(line.item.alert.params.days) : NaN;
   const first = Number.isFinite(days) ? fill(text.days, { n: Math.round(days) }) : disk ? <span data-disk-color={diskColor(disk.color) ?? "none"} data-disk-swatch="sm" /> : "";
-  const action =
-    line.act === "datastore" ? (
-      <button type="button" className="bay-link" onClick={onChoose}>
-        {line.action}
-      </button>
-    ) : line.act === "repair" && line.diskId !== undefined ? (
-      <RepairButton diskId={line.diskId} lost={line.lost} t={t} onChanged={onChanged} className="bay-button-small" />
-    ) : line.act === "confirm" && line.item.runId ? (
-      <ConfirmActions runId={line.item.runId} t={t} onChanged={onChanged} />
-    ) : (
-      <Link to={line.item.href} className="bay-link">
-        {line.action}
-      </Link>
-    );
   return (
-    <Row first={first} action={action} name={line.name} tone={line.item.tone === "err" ? "err" : undefined}>
+    <Row first={first} action={<TodoAction line={line} t={t} onChanged={onChanged} onChoose={onChoose} linkClass="bay-link" repairClass="bay-button-small" />} name={line.name} tone={line.item.tone === "err" ? "err" : undefined}>
       {line.label}
     </Row>
-  );
-}
-
-function ConfirmActions({ runId, t, onChanged }: { runId: number; t: TranslationDictionary; onChanged?: () => Promise<void> | void }) {
-  const { busy, act } = usePlannedRun(runId, t, onChanged);
-  return (
-    <>
-      <button type="button" className="bay-link" disabled={busy} onClick={() => void act(true)}>
-        {t.dashboardV2.todoConfirm}
-      </button>
-      <button type="button" className="bay-link" disabled={busy} onClick={() => void act(false)}>
-        {t.dashboardV2.todoCancel}
-      </button>
-    </>
   );
 }
 

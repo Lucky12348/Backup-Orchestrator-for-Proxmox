@@ -7,6 +7,8 @@ Appearance, in the user menu or with Ctrl K:
 | Style | In a few words | References |
 | --- | --- | --- |
 | `bay` | the disks first, a piece of software (new installations) | `docs/design/mockups-v1/baie-*`, `reglages-styles` |
+| `matrix` | a table: which machine is on which disk, and since when | `matrice-*`, `reglages-styles` |
+| `phrase` | one sentence and one colour say the state | `phrase-*`, `reglages-styles` |
 | `classic` | the interface before version 1.0 (existing installations) | `docs/design/mockups/*.html` |
 
 The page has three parts: what is common, one part per style, and how to add one.
@@ -31,7 +33,8 @@ decides what is allowed.
 - Never write a raw colour in a shared component: a token. Text on the accent is
   `text-accent-fg`, never `text-white`.
 - Every text pair is WCAG AA (4.5:1), lines of controls and focus 3:1, in light
-  and dark. `apps/web/tests/styles.test.ts` reads the colours of `bay` in its CSS.
+  and dark. `apps/web/tests/styles.test.ts` and `newStyles.test.ts` read the colours
+  in the CSS of the styles.
 - Everything works with the keyboard, the focus is visible, "reduce animations"
   is respected (`.pbo-ui` does it for every style).
 - Show only what PBO knows. No estimated end time without a real basis.
@@ -53,6 +56,10 @@ A shared page says what a part IS; the style decides how it looks:
 | `.pbo-dot` | the dot of a state |
 | `data-tone` | the tone of a state (`ok`, `run`, `warn`, `err`, `off`) |
 | `data-disk-color`, `data-disk-swatch` | the mark of a disk |
+| `data-item`, `data-tone`, `data-disk-color` | an event of the calendar, its state, its disk |
+| `data-kind-swatch` | the dot of a calendar filter (hidden where colours belong to the disks) |
+| `UserMenu` `placement` | where the user menu opens (default `top-start`) |
+| `machineActions` | what the dashboard needs for the menu of a machine |
 | `data-scroll-area` | the element that scrolls, when it is not the window |
 
 ### The choice
@@ -65,12 +72,13 @@ before the style is loaded, so no other style flashes; `pbo:style` in the browse
 only colours the loading screen.
 
 The accent colours only exist in `classic` (`accents` in
-`src/styles/registry.ts`). The setting is hidden elsewhere and its value kept.
+`src/styles/registry.ts`). The setting is hidden elsewhere and its value kept. The
+"side menu" setting is hidden the same way in a style without one (`sideMenu`).
 
 ## Style "bay"
 
 Files: `apps/web/src/styles/bay`. Its own words: `text.ts`. Its rules (height of a
-disk, what is in the bay, columns): `bayModel.ts`, pure and tested.
+disk, what is in the bay, columns): `bayModel.ts` and `views/resources/matrixModel.ts`, pure and tested.
 
 - **Software, not a website**: areas separated by lines. On a computer the window
   never scrolls, each area does. The details panel can be closed and resized
@@ -115,6 +123,72 @@ disk, what is in the bay, columns): `bayModel.ts`, pure and tested.
 | amber | `#F0B429` | `#D99A0B` | dark |
 | red | `#C23B4A` | `#8A2230` | white |
 | violet | `#7553C4` | `#4E3394` | white |
+
+In the calendar the edge of an event is the colour of its disk. Its state is a sign
+and a word; only a failure is red. The filters have no colour.
+
+## Style "matrix"
+
+Files: `apps/web/src/styles/matrix`. Words: `text.ts`. Rules (freshness, sentence,
+timeline): `model.ts`, pure and tested.
+
+- **The table is the screen**: one row per machine, one column per disk, on the
+  dashboard and in Resources (filters, selection and actions there). It scrolls in
+  its frame; the header and the names stay. Arrow keys go from cell to cell.
+- **The colour of a cell is the age of the copy**, never the disk. PBO has one
+  threshold, the reminder of the disks (`ROTATION_STALE_DAYS`): old from there,
+  recent up to a quarter of it, in between otherwise. Dashes = no copy. The legend
+  says the days. A damaged copy is written in the cell.
+- **The disk** is a square of its colour above its column, with its state and how
+  full it is.
+- **The sentence** says what would be left if the server failed now, from the
+  usable copies PBO knows. It says "has no copy", not "is lost": PBO does not know
+  of copies made by something else.
+- **Timeline**: backups of the last 35 days and the next rotations. A failure is an
+  empty red mark, a rotation to come is dashed. Every mark is a button.
+- **Task in progress**: one block per machine, that fills.
+- Square corners, thin lines, no shadow. Hanken Grotesk; numbers and ids in the
+  system's monospace.
+
+| Token | Use | Light | Dark |
+| --- | --- | --- | --- |
+| `bg` / `surface` | content / menu, panels | `#F4F8F6` / `#E3EDE8` | `#0E1A1B` / `#152526` |
+| `fg` / `muted` | text | `#10211F` / `#405852` | `#E6EFEC` / `#9DB3AF` |
+| `accent` | primary button | `#0B5C49` | `#8FE3C0` |
+| `--mx-nav-on` | current page | `#62D1A5` | `#8FE3C0` |
+| `--mx-fresh` | recent copy | `#62D1A5` | `#8FE3C0` |
+| `--mx-middle` | in between | `#B2DBCA` | `#2E6F5E` |
+| `--mx-old` | old copy | `#E2C48E` | `#6A4C17` |
+
+## Style "phrase"
+
+Files: `apps/web/src/styles/phrase`. The sentence: `phraseModel.ts`, a pure and
+tested function, data → tone, title, detail, two actions at most. Resources is the
+shared page.
+
+- **The first rule that applies wins**: a task in progress (blue); PBO cannot know,
+  because Proxmox, PBS or the agent does not answer (neutral); the last backup
+  failed, or a copy is damaged (red); nothing set up or no copy at all (neutral, with
+  the next step); a machine without a copy, an old copy, a late disk or anything to
+  do (yellow); all well (green).
+- Never "all is safe" when PBO cannot know. "Read back without an error" only when
+  every machine of the last backup was.
+- A sentence is written whole in each language, never glued from words. One or two
+  machines are named, more are counted; a name over 24 characters goes to the detail.
+- **The flat colour** belongs to the dashboard, where a task in progress is also
+  followed. The other pages are calm, with the same menu of words at the top.
+- Schibsted Grotesk, large and tight. Its tabular figures spread the punctuation:
+  the style does not use them.
+
+| Token | Use | Light | Dark |
+| --- | --- | --- | --- |
+| `bg` | content | `#FFFFFF` | `#16141B` |
+| `fg` / `muted` | text | `#1A1720` / `#5A5563` | `#F4F2F7` / `#B4AFBE` |
+| `--ph-run` | task in progress | `#2B3FD6` | `#1E2C96` |
+| `--ph-ok` | all well | `#3FC97E` | `#115232` |
+| `--ph-warn` | attention | `#FFCB2E` | `#664C00` |
+| `--ph-fail` | failure | `#C8271A` | `#7A1B12` |
+| `--ph-idle` | not known, nothing yet | `#E6E3EB` | `#2B2735` |
 
 ## Style "classic"
 
@@ -290,7 +364,7 @@ Other appearance settings, applied as attributes on the `.pbo-ui` root by
 3. Add its name and one sentence, in English and French: `settingsV2.styles` in
    `src/i18n.ts`.
 4. Put the licence of its font in `apps/web/public/fonts`.
-5. Add its contrast checks to `tests/styles.test.ts` and its part to this page.
+5. Add its contrast checks to `tests/newStyles.test.ts` and its part to this page.
 6. Look at every page in light and dark, at 1440, 1024 and 390 px. The captures go
    to `apps/web/screenshots`, which git ignores.
 

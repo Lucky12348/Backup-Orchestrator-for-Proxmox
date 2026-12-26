@@ -361,6 +361,47 @@ def test_the_disk_is_pulled_out_during_a_copy(web, host, vzd, session_factory): 
         assert db.query(DirectCopy).filter_by(clean_pending=True).count() == 0
 
 
+@pytest.mark.parametrize("plan", ["fail", "full", "silent"])
+@pytest.mark.parametrize("guest", ["vm/100", "ct/101", "vm/102"])
+def test_the_copy_ends_as_the_disk_is_pulled_out(web, host, vzd, session_factory, guest, plan):  # noqa: F811
+    kind = "lxc" if guest.startswith("ct/") else "qemu"
+    vmid = guest.split("/")[1]
+
+    def pull():
+        host.files.clear()
+        host.present, host.mounted, host.dead = False, False, True
+        host.pve.guests[f"{kind}/{vmid}"]["lock"] = "backup"  # vzdump could not unlock it
+
+    vzd.plan, vzd.at = {guest: plan}, {(guest, 3 if plan == "silent" else 2): pull}
+    run = _last(web, auto_eject_after_success=True)
+    assert (run["status"], run["current_step"], run["interrupted"]) == ("failed", "disk_pulled", "during_copy")
+    states = dict(state.split() for state in _state(run))
+    assert states.pop(guest) == "interrupted" and set(states.values()) <= {"done", "skipped"}
+    line = next(entry for entry in _entries(session_factory) if entry["code"] == "copy_guest_locked")
+    assert line["params"] == {"guest": guest, "command": f"{'pct' if kind == 'lxc' else 'qm'} unlock {vmid}"}
+    with session_factory() as db:
+        copy = db.query(DirectCopy).filter_by(guest=guest).one()
+        assert copy.clean_pending and copy.finished_at
+    assert "clean-dump" not in host.kinds()
+
+
+def test_the_lock_is_said_when_the_disk_leaves_meanwhile(web, host, vzd, session_factory, monkeypatch):  # noqa: F811
+    """The watch sees the removal while the run waits for Proxmox to unlock."""
+    vzd.plan = {"vm/100": "locked"}
+    active = direct_backup.ProxmoxClient.list_tasks
+
+    def meanwhile(self, *args, **kwargs):
+        if kwargs.get("source") == "active" and kwargs.get("vmid") and host.present:
+            host.present, host.mounted, host.dead = False, False, True
+            with session_factory() as db:
+                direct_disks.pulled(db, db.get(ExternalDisk, 1))
+        return active(self, *args, **kwargs)
+
+    monkeypatch.setattr(direct_backup.ProxmoxClient, "list_tasks", meanwhile)
+    assert _last(web)["current_step"] == "disk_pulled"
+    assert "copy_guest_locked" in _codes(session_factory)
+
+
 def test_the_steps_of_this_mode_never_look_like_a_pbs_datastore(web, vzd):  # noqa: F811
     from app.models import ExternalBackupRun
     from app.services.disk_presence import run_reached_datastore

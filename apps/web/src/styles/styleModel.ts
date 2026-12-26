@@ -2,10 +2,10 @@
 // The value is UI_STYLE on the server (settings_service.py): keep both lists
 // the same (tests/styles.test.ts checks it).
 
-export type UiStyle = "bay" | "classic";
+export type UiStyle = "bay" | "matrix" | "phrase" | "classic";
 
 /** The order of the choice in Settings, the user menu and the search. */
-export const UI_STYLES: readonly UiStyle[] = ["bay", "classic"];
+export const UI_STYLES: readonly UiStyle[] = ["bay", "matrix", "phrase", "classic"];
 
 /** What an unknown value means, like on the server. */
 export const FALLBACK_STYLE: UiStyle = "classic";

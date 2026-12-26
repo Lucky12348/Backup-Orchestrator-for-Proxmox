@@ -98,7 +98,7 @@ SETTING_SPECS: tuple[SettingSpec, ...] = (
     _spec("UI_HOME_PAGE", str, "general", choices=("dashboard", "disks", "planning", "activity", "resources")),
     _spec("PUBLIC_URL", str, "general"),
     # Appearance
-    _spec("UI_STYLE", str, "appearance", choices=("classic", "bay")),
+    _spec("UI_STYLE", str, "appearance", choices=("bay", "matrix", "phrase", "classic")),
     _spec("UI_THEME", str, "appearance", choices=("system", "light", "dark")),
     _spec("UI_ACCENT", str, "appearance", choices=("steel", "teal", "green", "amber", "rose", "violet")),
     _spec("UI_DENSITY", str, "appearance", choices=("comfortable", "compact")),

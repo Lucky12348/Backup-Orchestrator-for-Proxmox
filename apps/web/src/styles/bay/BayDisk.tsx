@@ -3,10 +3,11 @@ import { Link } from "react-router-dom";
 
 import type { DiskAlert } from "../../api";
 import type { Language, TranslationDictionary } from "../../i18n";
-import { formatRate } from "../../runs/runModel";
+import { liveFacts } from "../../runs/runFacts";
+import type { ActiveRun } from "../../runs/useActiveRun";
 import type { ExternalBackupRun, ExternalDisk } from "../../types";
 import { ActionMenuArea, ActionMenuButton } from "../../ui/ActionMenu";
-import { formatBytes, formatGib, formatPercent } from "../../units";
+import { formatGib, formatPercent } from "../../units";
 import { useDiskState } from "../../views/disks/DirectPanel";
 import { cardLine } from "../../views/disks/DisksView";
 import { useDiskMenu } from "../../views/disks/diskMenu";
@@ -15,15 +16,6 @@ import { alertsFor, diskColor } from "../../views/disks/diskProfile";
 import { fill } from "../../views/format";
 import { diskHeight } from "./bayModel";
 import { bayText } from "./text";
-import type { ActiveRun } from "./useActiveRun";
-
-/** What the machine in progress has written and how fast: only what is measured. */
-export function liveFacts(active: ActiveRun, language: Language): string {
-  const machine = active.rows.find((row) => row.state === "running")?.machine;
-  const bytes = active.run.restoration?.written_bytes ?? machine?.written_bytes ?? active.run.downloaded_bytes;
-  const speed = active.run.restoration?.speed ?? machine?.speed ?? active.run.current_speed;
-  return [bytes ? formatBytes(bytes, language) : null, formatRate(speed, language)].filter(Boolean).join(", ");
-}
 
 /** The block itself: colour of the disk, darker part = room used, white band = a task writes on it. */
 export function DiskBlock({ disk, active, note, language, t, height }: { disk: ExternalDisk; active?: ActiveRun | null; note?: { text: string; danger: boolean } | null; language: Language; t: TranslationDictionary; height?: number }) {

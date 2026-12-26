@@ -52,6 +52,7 @@ export const DIRECT_TEXTS: Record<Language, Texts> = {
         "Not enough space on the disk: about {needed_gib} GiB to copy, from the size of the last copies, {free_gib} GiB free. PBO deletes nothing to make room: use a bigger disk, or delete old backups yourself in Proxmox.",
       verify_recommended: "The disk was unplugged without eject: verify it.",
     },
+    planningV2: { kind: { monthly: "Monthly backup" } },
     disksV2: {
       summary: { pulled: "Pulled out while it was mounted. Plug it back in, then verify it." },
       rejectReason: { too_small: "Too small: {size}, the minimum is {min} GiB." },
@@ -131,6 +132,7 @@ export const DIRECT_TEXTS: Record<Language, Texts> = {
         "Espace insuffisant sur le disque : environ {needed_gib} Gio à copier d’après la taille des dernières copies, {free_gib} Gio libres. PBO ne supprime rien pour faire de la place : utilisez un disque plus grand, ou supprimez vous-même d’anciennes sauvegardes dans Proxmox.",
       verify_recommended: "Le disque a été débranché sans éjection : vérifiez-le.",
     },
+    planningV2: { kind: { monthly: "Sauvegarde mensuelle" } },
     disksV2: {
       summary: { pulled: "Débranché alors qu’il était monté. Rebranchez-le, puis vérifiez-le." },
       rejectReason: { too_small: "Trop petit : {size}, le minimum est de {min} Gio." },

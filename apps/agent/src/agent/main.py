@@ -251,7 +251,7 @@ def post_real_disk_report(settings: AgentSettings, *, track_hotplug: bool = Fals
     }
     events: list[dict[str, Any]] = []
     if track_hotplug:
-        events = hotplug.diff_and_store(disks)
+        events = hotplug.pending_events(disks)
         payload["hotplug"] = events
         payload["trigger"] = "udev" if events else "timer"
     # Phase 5f: SMART read when a disk is plugged in (cached otherwise).
@@ -262,6 +262,8 @@ def post_real_disk_report(settings: AgentSettings, *, track_hotplug: bool = Fals
     for disk in disks:
         disk.pop("_device", None)
     post_json(settings, "/agent/disks/report", payload, token=settings.reporting_token, retry=retry)
+    if track_hotplug:
+        hotplug.store(disks)
     logger.info("Real disk report sent for host %s with %s disks", settings.hostname, len(disks))
 
 
@@ -314,7 +316,20 @@ def sync_state(settings: AgentSettings, *, settle_seconds: float = 0.0) -> None:
         hotplug.settle(settle_seconds)
     # B61: the host may boot faster than the PBO container.
     post_heartbeat(settings, retry=True)
-    post_real_disk_report(settings, track_hotplug=True, retry=True)
+    for extra in range(hotplug.MAX_EXTRA_REPORTS + 1):
+        before = hotplug.usb_fingerprint()
+        post_real_disk_report(settings, track_hotplug=True, retry=True)
+        after = hotplug.usb_fingerprint()
+        if before is None or after is None or before == after:
+            return
+        if extra == hotplug.MAX_EXTRA_REPORTS:
+            logger.warning("USB devices keep changing: the next report is left to the timer.")
+            return
+        # systemd merged the start requested by this change into this very run.
+        logger.info(
+            "USB devices changed during the report: sending it again (%s/%s).", extra + 1, hotplug.MAX_EXTRA_REPORTS
+        )
+        hotplug.settle(settle_seconds or hotplug.DEFAULT_SETTLE_SECONDS)
 
 
 def prepare_external_datastore_result(

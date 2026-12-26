@@ -286,6 +286,9 @@ ACTION=="remove", SUBSYSTEM=="block", ENV{DEVTYPE}=="disk", ENV{ID_BUS}=="usb" â
 meanwhile are merged by systemd, so a burst of events (disk + partitions,
 several disks) gives **one** report. The report also lists the USB disks added
 or removed since the previous one (serial, model) for the activity history.
+A disk plugged in or out while a report is being sent is not lost: the service
+compares the USB devices before and after, and sends another report (5 more at
+most, then the timer takes over).
 The app receives it within a few seconds and pushes it live to every open
 page (`GET /api/v1/events`, Server-Sent Events): toast "New disk detected",
 the Disks page updates without reload, the last step of the wizard shows the

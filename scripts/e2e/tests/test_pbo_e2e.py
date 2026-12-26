@@ -437,8 +437,10 @@ class Playing(Case):
 class NewInstallation(Case):
     """Scenario 24: what decides whether a new PBO can be installed here."""
 
-    def room(self, memory, free, templates):
+    def room(self, memory, free, templates, arch="amd64", use=lambda bench: bench._need_room()):
         def command(*args):
+            if args == ("dpkg", "--print-architecture"):
+                return subprocess.CompletedProcess(args, 0, f"{arch}\n")
             rows = {"--storage": f"head\nlocal-lvm lvmthin active 1 1 {free * 1024**2} 0%", "--content": "head\nlocal dir active 1 1 1 0%"}
             text = "head\n" + "\n".join(f"local:vztmpl/{name} tzst vztmpl 100" for name in templates) if args[1] == "list" else rows[args[2]]
             return subprocess.CompletedProcess(args, 0, text)
@@ -448,15 +450,34 @@ class NewInstallation(Case):
         bench = self.bench(command=command)
         bench.env["STORAGE"] = "local-lvm"
         with mock.patch.object(e2e, "MEMINFO", meminfo):
-            return bench._need_room()
+            return use(bench)
 
     def test_the_newest_debian_13_is_used(self):
         names = ["alpine-3.22.tar.xz", "debian-13-standard_13.1-1_amd64.tar.zst", "debian-13-standard_13.1-2_amd64.tar.zst"]
         self.assertEqual(self.room(4096, 20, names), f"local:vztmpl/{names[2]}")
 
+    def test_versions_are_compared_as_versions(self):
+        for older, newer in (("13.9-1", "13.10-1"), ("13.10-2", "13.10-10")):
+            names = [f"debian-13-standard_{version}_amd64.tar.zst" for version in (newer, older)]
+            with self.subTest(newer):
+                self.assertEqual(self.room(4096, 20, names), f"local:vztmpl/{names[0]}")
+
+    def test_only_the_architecture_of_the_host_counts(self):
+        """Bench 24: an arm64 container cannot start on an amd64 host."""
+        amd, arm = "debian-13-standard_13.1-2_amd64.tar.zst", "debian-13-standard_13.6-1_arm64.tar.zst"
+        for use in (lambda bench: bench._need_room(), lambda bench: bench.template()):
+            for names in ([amd, arm], [arm, amd]):
+                self.assertEqual(self.room(4096, 20, names, use=use), f"local:vztmpl/{amd}")
+                self.assertEqual(self.room(4096, 20, names, "arm64", use), f"local:vztmpl/{arm}")
+            with self.assertRaises(e2e.Skip) as skipped:
+                self.room(4096, 20, [arm], use=use)
+            command = "pveam update; pveam download local $(pveam available --section system | awk '/debian-13-standard_.*_amd64[.]/ {print $2}' | sort -V | tail -n1)"
+            self.assertIn(command, str(skipped.exception))
+            self.assertLess(len(str(skipped.exception)), e2e.REPORT_WIDTH - 20)  # whole in the report
+
     def test_a_host_too_small_is_a_skip_with_its_reason(self):
         debian = ["debian-13-standard_13.1-2_amd64.tar.zst"]
-        for reason, values in (("memory: 1000 MiB", (1000, 20, debian)), ("room on local-lvm: 4 GiB", (4096, 4, debian)), ("no template of Debian 13", (4096, 20, ["alpine.tar.xz"]))):
+        for reason, values in (("memory: 1000 MiB", (1000, 20, debian)), ("room on local-lvm: 4 GiB", (4096, 4, debian)), ("no template of Debian 13 for amd64", (4096, 20, ["alpine-3.22-default_20250617_amd64.tar.xz"]))):
             with self.subTest(reason), self.assertRaisesRegex(e2e.Skip, reason):
                 self.room(*values)
 

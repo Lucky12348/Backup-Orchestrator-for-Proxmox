@@ -145,18 +145,18 @@ function StyleField({ t }: { t: TranslationDictionary }) {
     <fieldset className="m-0 flex min-w-0 flex-col gap-3 border-0 p-0" data-style-choice={style}>
       <legend className="p-0 text-[13px] text-muted">{text.style}</legend>
       <span className="text-xs leading-[1.45] text-faint">{text.styleHelp}</span>
-      <div className="flex flex-wrap gap-4">
+      <div className="grid gap-4 sm:grid-cols-2">
         {UI_STYLES.map((value) => {
           const { Preview } = STYLES[value];
           return (
             <label
               key={value}
               className={cn(
-                "flex min-w-0 max-w-[480px] flex-[1_1_260px] cursor-pointer flex-col overflow-hidden rounded border-2 border-solid bg-surface focus-within:outline focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-focus",
+                "flex min-w-0 max-w-[480px] cursor-pointer flex-col overflow-hidden rounded border-2 border-solid bg-surface focus-within:outline focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-focus",
                 style === value ? "border-fg" : "border-border hover:border-border-strong",
               )}
             >
-              <Preview />
+              <Preview t={t} />
               <span className="flex items-start gap-3 border-0 border-t border-solid border-border px-3.5 py-3">
                 <input type="radio" name="ui-style" value={value} checked={style === value} onChange={() => void choose(value)} className="m-0 mt-1 accent-accent" />
                 <span className="flex min-w-0 flex-col">
@@ -389,12 +389,14 @@ export function SettingsView({ language, t }: { language: Language; t: Translati
             <Field label={text.density}>
               <Choice value={prefs.density} options={["comfortable", "compact"] as const} labels={text.densities} onChange={(value) => set("UI_DENSITY", value)} name={text.density} />
             </Field>
-            <Field label={text.sidebar}>
-              <label className="flex items-center gap-2 pt-1.5 text-[13px] text-fg">
-                <input type="checkbox" className="m-0 h-4 w-4 accent-accent" checked={prefs.sidebarCollapsed} onChange={(event) => set("UI_SIDEBAR_COLLAPSED", event.target.checked)} />
-                {text.sidebarCollapsed}
-              </label>
-            </Field>
+            {STYLES[style].sideMenu ? (
+              <Field label={text.sidebar}>
+                <label className="flex items-center gap-2 pt-1.5 text-[13px] text-fg">
+                  <input type="checkbox" className="m-0 h-4 w-4 accent-accent" checked={prefs.sidebarCollapsed} onChange={(event) => set("UI_SIDEBAR_COLLAPSED", event.target.checked)} />
+                  {text.sidebarCollapsed}
+                </label>
+              </Field>
+            ) : null}
             <Field label={text.motion}>
               <Choice value={prefs.reduceMotion} options={["system", "on", "off"] as const} labels={text.motions} onChange={(value) => set("UI_REDUCE_MOTION", value)} name={text.motion} />
             </Field>

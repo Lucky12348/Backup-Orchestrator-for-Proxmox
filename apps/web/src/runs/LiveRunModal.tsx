@@ -67,8 +67,11 @@ export function LiveRunModal({ t, language }: { t: TranslationDictionary; langua
   const running = isRunning(run);
   // When the run ends, the "Minimize" button that held the focus disappears:
   // the focus goes to the dialog itself, not to the X (5i: stray "|x" mark).
+  // Only then: on open, the dialog must first note what to give the focus back to.
+  const watched = useRef(false);
   useEffect(() => {
-    if (open && !running) content.current?.focus({ preventScroll: true });
+    if (open && watched.current && !running) content.current?.focus({ preventScroll: true });
+    watched.current = open && running;
   }, [open, running]);
   return (
     <Dialog open={open} onOpenChange={(next) => (!next ? (run && isRunning(run) ? monitor.minimize() : monitor.close()) : undefined)}>

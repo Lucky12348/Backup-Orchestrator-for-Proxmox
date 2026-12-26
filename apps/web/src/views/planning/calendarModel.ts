@@ -23,6 +23,12 @@ export type ItemStatus =
 export const VIEWS: readonly CalendarView[] = ["day", "week", "month", "year"];
 export const KINDS: readonly ItemKind[] = ["external", "monthly", "manual", "proxmox"];
 
+/** Filters of the calendar. Without PBS, "monthly" only means a planning repeated every month: no filter when there is none. */
+export function shownKinds(direct: boolean, events: readonly { recurrence_type?: string | null }[], items: readonly { kind: ItemKind }[]): readonly ItemKind[] {
+  const monthly = events.some((event) => event.recurrence_type === "monthly") || items.some((item) => item.kind === "monthly");
+  return direct && !monthly ? KINDS.filter((kind) => kind !== "monthly") : KINDS;
+}
+
 export interface AgendaItem {
   id: string;
   kind: ItemKind;

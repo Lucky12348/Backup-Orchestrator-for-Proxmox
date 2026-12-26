@@ -10,11 +10,11 @@ import { InboxButton } from "../../shell/Inbox";
 import { CONFIGURATION, navLabel, OVERVIEW, type NavEntry } from "../../shell/nav";
 import { UserMenu } from "../../shell/UserMenu";
 import { Logo, LogoMark } from "../../ui/Logo";
+import { PHONE, useMedia } from "../../ui/useMedia";
 import type { ShellProps } from "../types";
 import { BayStatus } from "./BayStatus";
 import { PANEL, panelWidth } from "./bayModel";
 import { bayText } from "./text";
-import { PHONE, useMedia } from "./useMedia";
 
 const WIDTH_KEY = "pbo:bay-panel";
 const CLOSED_KEY = "pbo:bay-panel-closed";

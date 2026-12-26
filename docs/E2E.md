@@ -38,7 +38,8 @@ outer Proxmox host                            test Proxmox (a VM)
 - In this VM: PBO in direct mode in a container, the host agent paired, and the test
   disk prepared in PBO. Its serial number starts with `PBOTEST-`.
 - A container template in the VM (`pveam update`, then
-  `pveam download local <template>`).
+  `pveam download local <template>`), made for its architecture (`_amd64` in the
+  name on a usual host): Proxmox also offers arm64 ones, which cannot start there.
 - About 13 GiB free for the test machines (11 GiB of storage that keeps raw disks,
   such as LVM-thin or ZFS, 2 GiB in `/root`) and
   12 GiB free on the test disk.

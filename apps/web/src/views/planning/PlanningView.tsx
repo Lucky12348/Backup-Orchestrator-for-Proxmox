@@ -15,6 +15,7 @@ import {
   type AgendaResponse,
   type CalendarFeed,
 } from "../../api";
+import { useBackupMode } from "../../backupMode";
 import { cn } from "../../components/ui/utils";
 import type { Language, TranslationDictionary } from "../../i18n";
 import { openRunModal } from "../../runs/openRun";
@@ -27,6 +28,7 @@ import { useReconnect } from "../../useConnection";
 import { fill } from "../format";
 import {
   DEFAULT_HOUR,
+  shownKinds,
   KINDS,
   VIEWS,
   dayKey,
@@ -62,7 +64,8 @@ import { PlanningList } from "./PlanningList";
 import { planningMenu, type PlanningCommands } from "./planningMenu";
 import { PlanningDialog, usePlanningErrorToast, type DialogState } from "./PlanningDialog";
 import { ActionMenuButton, useContextMenu, type MenuAction } from "../../ui/ActionMenu";
-import { DiskDot, DiskTag } from "../disks/DiskTag";
+import { DiskDot, DiskTag, useDisk } from "../disks/DiskTag";
+import { diskColor } from "../disks/diskProfile";
 
 /** The context menu of an agenda item (built by PlanningView, read by the chips and the detail card). */
 const EventMenuContext = createContext<(item: AgendaItem) => MenuAction[]>(() => []);
@@ -135,6 +138,7 @@ export function PlanningView(props: PlanningViewProps) {
   const text = t.planningV2;
   const lang = language;
   const fetchAgenda = props.fetchAgenda ?? getAgenda;
+  const direct = useBackupMode() === "direct";
   const { toast } = useToast();
   const toastError = usePlanningErrorToast(t);
   const navigate = useNavigate();
@@ -188,6 +192,7 @@ export function PlanningView(props: PlanningViewProps) {
   }
 
   const items = filterKinds(agenda?.items ?? [], hidden);
+  const kinds = shownKinds(direct, props.events, agenda?.items ?? []);
   const selected = (agenda?.items ?? []).find((item) => item.id === selectedId) ?? null;
   const todayDay = today(now, tz);
 
@@ -304,7 +309,7 @@ export function PlanningView(props: PlanningViewProps) {
         />
         <div className="flex flex-col gap-1">
           <span className="px-1 pb-1.5 text-[13px] font-semibold">{text.calendars}</span>
-          {KINDS.map((kind) => (
+          {kinds.map((kind) => (
             <label key={kind} className="flex cursor-pointer items-center gap-2.5 px-1 py-1.5 text-[13px] text-muted">
               <input
                 type="checkbox"
@@ -314,7 +319,7 @@ export function PlanningView(props: PlanningViewProps) {
                 className="m-0 h-4 w-4"
               />
               <span className="flex-1">{text.kind[kind]}</span>
-              <span className="h-2 w-2 rounded-[3px]" style={{ background: KIND_COLOR[kind] }} />
+              <span className="h-2 w-2 rounded-[3px]" style={{ background: KIND_COLOR[kind] }} data-kind-swatch />
             </label>
           ))}
           {showProxmox && agenda?.proxmox_error ? (
@@ -469,6 +474,7 @@ export function EventChip({
   style?: CSSProperties;
 }) {
   const tone = itemTone(item);
+  const disk = useDisk({ serial: item.disk_serial });
   const sub = item.status === "running" && item.progress_percent != null ? `${item.disk_label ?? ""} · ${Math.round(item.progress_percent)} %` : item.disk_label ?? "";
   const menu = useContextMenu(useContext(EventMenuContext)(item), fill(t.menu.label, { name: itemLabel(item, t) }));
   return (
@@ -482,6 +488,7 @@ export function EventChip({
       }}
       data-item={item.id}
       data-tone={tone}
+      data-disk-color={diskColor(disk?.color) ?? undefined}
       data-status={item.status}
       aria-pressed={selected}
       title={`${timeOf(item.starts_at, tz)} ${itemLabel(item, t)} · ${t.planningV2.status[item.status]}`}

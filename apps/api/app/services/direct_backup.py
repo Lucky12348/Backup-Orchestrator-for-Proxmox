@@ -317,15 +317,15 @@ def _copy_one(ctx: RunContext, copy: DirectCopy, total: int) -> None:
         elif not _launch(ctx, copy, total):
             return
         exitstatus, log = _follow(ctx, copy)
+        _conclude(ctx, copy, exitstatus, log)
     except (RunInterrupted, run_control.RunCancelled, CopyFailure) as exc:
-        if copy.upid is not None:
+        if copy.upid is not None and copy.status not in FINAL:  # else `_conclude` said it all
             _stop(ctx, copy, exc)
         raise
     except ProxmoxGone:
         copy.clean_pending = copy.upid is not None
         _fail(ctx, copy, "unreachable", PROXMOX_UNREACHABLE)
         raise CopyFailure("copy_proxmox_unreachable", PROXMOX_UNREACHABLE) from None
-    _conclude(ctx, copy, exitstatus, log)
 
 
 def _is_gone(copy: DirectCopy) -> bool:
@@ -573,12 +573,13 @@ def _conclude(ctx: RunContext, copy: DirectCopy, exitstatus: str, log: vzdump.Ta
         _skip_gone(ctx, copy)
         clean(ctx.db, ctx.disk, copy, ctx.log)
         return
-    _fail(ctx, copy, code, reason)
-    # Pulled out, or unmounted by someone? Then the run stops here.
+    # Unmounted by someone? Then the run stops here. Pulled out: RunInterrupted,
+    # while the copy is still open, so that `_stop` says all there is to say.
     try:
         state = disk_state(ctx)
     except DirectFailure:
         state = None
+    _fail(ctx, copy, code, reason)
     _show_lock(ctx, copy)
     if state is not None and not state["mounted"]:
         raise CopyFailure("copy_disk_unavailable", DISK_UNAVAILABLE)
@@ -682,6 +683,7 @@ def _show_lock(ctx: RunContext, copy: DirectCopy, *, patience: float | None = No
         time.sleep(POLL_SECONDS)
     command = f"{'qm' if copy.is_vm else 'pct'} unlock {copy.vmid}"
     # An interrupted run only takes the lines of its interruption.
+    ctx.db.refresh(ctx.run, attribute_names=["interrupted"])
     step = "disk_pulled" if ctx.run.interrupted else "copy"
     ctx.log(step=step, message=GUEST_LOCKED.format(guest=copy.guest, command=command), stream="stderr")
 
@@ -814,7 +816,8 @@ def _remove(disk: ExternalDisk, copy: DirectCopy, names: list[str]) -> list[str]
 
 def clean_leftovers(db: Session, disk: ExternalDisk) -> None:
     """What earlier runs could not clean, once the disk is mounted. Also the
-    copies a stop of PBO left "running" while their run was already over."""
+    copies a stop of PBO left "running" while their run was already over. A run
+    whose thread still tidies up is left alone (`run_control.is_executing`)."""
     active = select(ExternalBackupRun.id).where(ExternalBackupRun.status.in_(ACTIVE_RUN))
     leftovers = db.scalars(
         select(DirectCopy).where(
@@ -824,6 +827,9 @@ def clean_leftovers(db: Session, disk: ExternalDisk) -> None:
         )
     )
     for copy in list(leftovers):
+        if run_control.is_executing(copy.run_id):
+            continue
+        db.refresh(copy)
         if copy.status == "running":
             copy.status = "interrupted"
         clean(db, disk, copy)

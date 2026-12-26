@@ -1,27 +1,24 @@
-import { useEffect, useMemo, useState, type CSSProperties, type KeyboardEvent, type MouseEvent } from "react";
+import { useState, type CSSProperties, type KeyboardEvent, type MouseEvent } from "react";
 import { ArchiveRestore, Search } from "lucide-react";
 import { Link } from "react-router-dom";
 
-import { getRestoreCopies } from "../../api";
 import { cn } from "../../components/ui/utils";
 import type { Language, TranslationDictionary } from "../../i18n";
 import { DetailsPanel, PageBar, useShellAreas } from "../../shell/areas";
-import type { ExternalCopy, ProxmoxBackupJob, RestoreCopy, VirtualMachine } from "../../types";
+import type { ExternalCopy, ProxmoxBackupJob, VirtualMachine } from "../../types";
 import { ActionMenuArea, ActionMenuButton, type MenuAction } from "../../ui/ActionMenu";
 import { formatBytes, formatGib } from "../../units";
-import { useCommands } from "../../views/commands";
 import { useDiskDirectory } from "../../views/disks/DiskTag";
 import { diskRows } from "../../views/disks/diskModel";
 import { diskColor } from "../../views/disks/diskProfile";
 import { fill, formatWhen, serverDate } from "../../views/format";
+import { daysSince, isUsable, matrixColumns, type Column } from "../../views/resources/matrixModel";
 import { jobsFor, PROTECTIONS, protectionOf, type ResourceFilters } from "../../views/resources/resourcesModel";
 import { readableJob, useResources, type ResourcesViewProps } from "../../views/resources/useResources";
-import { copiesFor, copyKey, defaultCopy, isDamagedCopy, isSelectable } from "../../views/restore/restoreModel";
+import { copyKey, isDamagedCopy, isSelectable } from "../../views/restore/restoreModel";
+import { copyNote, useMachineCopies } from "../../views/restore/useMachineCopies";
 import { BackupButton, RestoreButton } from "./BayActions";
-import { daysSince, isUsable, matrixColumns, type Column } from "./bayModel";
 import { bayText, counted } from "./text";
-
-const guestOf = (vm: VirtualMachine) => `${vm.vm_type === "ct" ? "ct" : "vm"}/${vm.external_id}`;
 
 /** Resources of "bay": one row per machine, one column per disk. */
 export function BayResources(props: ResourcesViewProps) {
@@ -238,36 +235,15 @@ function CopyCell({ copy, color, now, language, t, none }: { copy?: ExternalCopy
 function MachinePanel({ vm, vms, jobs, actions, now, language, t }: { vm: VirtualMachine; vms: VirtualMachine[]; jobs: ProxmoxBackupJob[]; actions: MenuAction[]; now: Date; language: Language; t: TranslationDictionary }) {
   const common = t.resourcesV2;
   const text = bayText(t);
-  const commands = useCommands();
-  const [copies, setCopies] = useState<RestoreCopy[] | null>(null);
-  const [failed, setFailed] = useState(false);
-  const [chosen, setChosen] = useState<string | null>(null);
-  // `vms` changes when a backup ends: its new version is then there too.
-  useEffect(() => {
-    let cancelled = false;
-    getRestoreCopies().then(
-      (result) => {
-        if (cancelled) return;
-        setCopies(result);
-        setFailed(false);
-      },
-      () => !cancelled && setFailed(true),
-    );
-    return () => {
-      cancelled = true;
-    };
-  }, [vms]);
-  const own = useMemo(() => [...copiesFor(copies ?? [], guestOf(vm))].sort((a, b) => (b.at ?? "").localeCompare(a.at ?? "")), [copies, vm]);
-  const picked = own.find((copy) => copyKey(copy) === chosen && isSelectable(copy)) ?? defaultCopy(own);
+  const { loaded, failed, own, picked, choose, restore } = useMachineCopies(vm, vms);
   const size = own.find((copy) => copy.size_bytes)?.size_bytes;
   const kind = fill(vm.vm_type === "ct" ? text.kind.ct : text.kind.vm, { id: vm.external_id ?? "" });
   const protection = protectionOf(vm);
   const jobText = jobsFor(vm, jobs)
     .map((job) => readableJob(job, t, language))
     .join(", ");
-  const why = (copy: RestoreCopy) => (isDamagedCopy(copy) ? t.direct.verify.result[copy.verified as "damaged" | "read_error"] : !copy.restorable ? text.byHand : !copy.connected ? text.unplugged : copy.verified === "ok" ? t.restore.verified : t.restore.neverVerified);
   const onKey = (event: KeyboardEvent) => {
-    if (event.key === "Enter" && picked) commands.restore({ guest: guestOf(vm), diskId: picked.disk_id ?? undefined, copy: picked.copy });
+    if (event.key === "Enter") restore();
   };
 
   return (
@@ -303,7 +279,7 @@ function MachinePanel({ vm, vms, jobs, actions, now, language, t }: { vm: Virtua
         <h3 id="bay-versions">{text.chooseVersion}</h3>
         {failed ? (
           <p className="bay-note" data-tone="err">{text.versionsFailed}</p>
-        ) : copies === null ? (
+        ) : !loaded ? (
           <p className="bay-note">{t.restore.loading}</p>
         ) : own.length === 0 ? (
           <p className="bay-note">{text.noVersion}</p>
@@ -315,13 +291,13 @@ function MachinePanel({ vm, vms, jobs, actions, now, language, t }: { vm: Virtua
                 const usable = isSelectable(copy);
                 return (
                   <label key={key} data-usable={usable ? "" : undefined} data-copy={copy.copy}>
-                    <input type="radio" name="bay-version" checked={Boolean(picked) && copyKey(picked!) === key} disabled={!usable} onChange={() => setChosen(key)} />
+                    <input type="radio" name="bay-version" checked={Boolean(picked) && copyKey(picked!) === key} disabled={!usable} onChange={() => choose(copy)} />
                     <span data-disk-color={diskColor(vm.external_copies?.find((item) => item.disk_id === copy.disk_id)?.color) ?? "none"} data-disk-swatch="sm" title={copy.disk_name ?? t.restorePbs.place} />
                     <span className="bay-version-at">
                       {formatWhen(copy.at, language, now, t.dashboardV2)}
                       <span className="sr-only">{`, ${copy.disk_name ?? t.restorePbs.place}`}</span>
                     </span>
-                    <span data-tone={isDamagedCopy(copy) ? "err" : undefined}>{why(copy)}</span>
+                    <span data-tone={isDamagedCopy(copy) ? "err" : undefined}>{copyNote(copy, t, { byHand: text.byHand, unplugged: text.unplugged })}</span>
                   </label>
                 );
               })}
@@ -331,7 +307,7 @@ function MachinePanel({ vm, vms, jobs, actions, now, language, t }: { vm: Virtua
         )}
       </div>
       <footer className="bay-details-foot">
-        <button type="button" className="bay-button bay-primary" disabled={!picked} onClick={() => picked && commands.restore({ guest: guestOf(vm), diskId: picked.disk_id ?? undefined, copy: picked.copy })} data-restore-version>
+        <button type="button" className="bay-button bay-primary" disabled={!picked} onClick={restore} data-restore-version>
           <ArchiveRestore aria-hidden />
           {text.restoreVersion}
         </button>

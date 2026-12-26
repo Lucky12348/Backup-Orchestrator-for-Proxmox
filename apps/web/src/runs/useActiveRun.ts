@@ -1,7 +1,7 @@
-import type { TranslationDictionary } from "../../i18n";
-import { useRunMonitor } from "../../runs/RunMonitor";
-import { currentMachine, isRunning, resourceRows, runPercent, type JournalEntry, type ResourceRow, type RunLike } from "../../runs/runModel";
-import { runKind } from "../../views/disks/diskModel";
+import type { TranslationDictionary } from "../i18n";
+import { useRunMonitor } from "./RunMonitor";
+import { currentMachine, isRunning, resourceRows, runPercent, type JournalEntry, type ResourceRow, type RunLike } from "./runModel";
+import { runKind } from "../views/disks/diskModel";
 
 export interface ActiveRun {
   run: RunLike;
@@ -19,7 +19,7 @@ export interface ActiveRun {
   machineOf: (row: ResourceRow) => string;
 }
 
-/** The task in progress as every part of the style shows it (bay, panel, status bar). */
+/** The task in progress as every part of a style shows it. */
 export function useActiveRun(t: TranslationDictionary): ActiveRun | null {
   const monitor = useRunMonitor();
   const run = monitor.activeRun;

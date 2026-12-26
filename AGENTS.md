@@ -719,13 +719,15 @@ should reach them — and every call is additionally protected with an
 
 ## Interface styles (Phase 9.1, read before touching the web UI)
 
-- `UI_STYLE` = `bay` (new installs) | `classic` (existing ones, `ensure_ui_style` at
+- `UI_STYLE` = `bay` (new installs) | `matrix` | `phrase` | `classic` (existing ones, `ensure_ui_style` at
   startup; also what an unknown value means). `docs/DESIGN.md`: common part, one part
-  per style, how to add one. "matrix" and "phrase" are not there yet: never show them.
+  per style, how to add one.
 - `src/styles/<style>/` = css (tokens under `[data-style]`), `Shell`, `Dashboard`,
   `Resources`, `Preview`. Loaded only when in use (`StyleProvider`, `registry.ts`).
   Data and actions are shared: `useDashboard`, `useResources`, `useDiskContents`,
-  `RunMonitor`, the menus and dialogs. Never copy a page into a style, never import a
+  `RunMonitor`, `useActiveRun`, `runs/runFacts.ts`, `views/resources/matrixModel.ts`,
+  `useReadyDisk`, `useStaleDays`, `TodoAction`, `MachineCopiesDialog`, the menus and
+  dialogs. Never copy a page into a style, never import a
   style from another one.
 - Shared pages speak to the styles through hooks: `PageBar` and `DetailsPanel`
   (`src/shell/areas.tsx`: in place in classic, portals into the shell in bay),
@@ -737,8 +739,11 @@ should reach them — and every call is additionally protected with an
   rely on `window.scrollY`.
 - Words of bay: `styles/bay/text.ts` (EN + FR, never PBS words: both modes show them);
   numbers with `counted()`. The version shown comes from `getAbout()`.
-- `tests/styles.test.ts`: list of styles, contrasts read in `bay.css`, disk colours,
-  `bayModel`, rendered screens.
+- `matrix`: colour of a cell = age (`model.ts`, one threshold: `ROTATION_STALE_DAYS`).
+  `phrase`: `phraseModel.ts` decides sentence, colour and actions; keep its order, never
+  "all is safe" when PBO cannot know.
+- `tests/styles.test.ts` (list, `bay`) and `tests/newStyles.test.ts` (`matrix`, `phrase`):
+  contrasts read in the CSS, disk colours, pure models, rendered screens.
 
 ## Visual identity of "classic" (Phase 5i, UI only — read docs/DESIGN.md first)
 
@@ -1109,6 +1114,10 @@ Operator: `docs/RESTORE.md`. What Proxmox destroys, with file and function:
 - After a failure `settle()` reads what is left: `outcome` removed | left | unsure |
   intact | locked | lost, plus exact `commands`. `clean_pending` = tried again by the
   watch (`settle_leftovers`, one hour).
+- Once the request may have reached Proxmox, every way out of `restore` goes through
+  `_conclude` or `_give_up` (also a removal seen while concluding: `source.lost` raises
+  `RunInterrupted`). `settle_leftovers` also takes over a `running` row whose run is
+  over, unless `run_control.is_executing`: a removal ends a run before its thread.
 - **Leftovers of a new number**: released Proxmox versions leave an empty
   configuration (table in `docs/DIRECT_MODE.md`). PBO removes them only when
   `_is_ours` holds, read now: number free before (`before`), `_only_ours`, stopped, no
@@ -1223,7 +1232,8 @@ Operator: `docs/RESTORE.md`. What Proxmox destroys, with file and function:
 - Agent (host): `/etc/udev/rules.d/90-pbo-agent.rules` (written by
   `install.sh`, removed by `--uninstall`) starts `pbo-agent-report.service`
   on USB disk add/remove; `sync-state --settle 2` debounces (sleep +
-  `udevadm settle`, systemd merges starts while activating) and sends the
+  `udevadm settle`; systemd merges the starts that arrive while it runs, so the USB
+  fingerprint is compared again after the send: at most 5 more reports) and sends the
   report with `hotplug` (added/removed + serial, diff against
   `/var/lib/pbo-agent/usb-disks.json`, `apps/agent/src/agent/hotplug.py`).
   Timer = 5-minute fallback.

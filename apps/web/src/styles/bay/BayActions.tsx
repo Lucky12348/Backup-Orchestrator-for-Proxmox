@@ -1,25 +1,16 @@
 import { ArchiveRestore, CalendarPlus, Play, ScrollText, ShieldCheck } from "lucide-react";
 import { Link } from "react-router-dom";
 
-import { useBackupMode } from "../../backupMode";
 import type { TranslationDictionary } from "../../i18n";
 import { CancelRunButton } from "../../runs/CancelRun";
 import { useRunMonitor } from "../../runs/RunMonitor";
+import { useActiveRun } from "../../runs/useActiveRun";
 import type { ExternalBackupRun, ExternalDisk } from "../../types";
 import { useCommands } from "../../views/commands";
-import { useDiskDirectory } from "../../views/disks/DiskTag";
-import { diskMenuKeys, useDiskMenu } from "../../views/disks/diskMenu";
+import { useDiskMenu } from "../../views/disks/diskMenu";
+import { useReadyDisk } from "../../views/disks/useReadyDisk";
 import { fill } from "../../views/format";
 import { bayText } from "./text";
-import { useActiveRun } from "./useActiveRun";
-
-/** The disk the toolbar acts on: the selected one when it is ready, else the first that is. */
-function useReadyDisk(runs: readonly ExternalBackupRun[], preferred?: ExternalDisk): ExternalDisk | undefined {
-  const disks = useDiskDirectory();
-  const mode = useBackupMode();
-  const ready = (disk: ExternalDisk) => diskMenuKeys(disk, runs, mode).some(({ key, disabled }) => key === "backup" && !disabled);
-  return preferred && ready(preferred) ? preferred : disks.find(ready);
-}
 
 export function BackupButton({ runs, selected, t }: { runs: ExternalBackupRun[]; selected?: ExternalDisk; t: TranslationDictionary }) {
   const text = bayText(t);

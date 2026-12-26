@@ -17,8 +17,10 @@ const DialogDescription = DialogPrimitive.Description;
 const DialogContent = React.forwardRef<
   React.ElementRef<typeof DialogPrimitive.Content>,
   React.ComponentPropsWithoutRef<typeof DialogPrimitive.Content> & { overlayClassName?: string }
->(({ className, overlayClassName, children, ...props }, ref) => {
+>(({ className, overlayClassName, children, onOpenAutoFocus, onCloseAutoFocus, ...props }, ref) => {
   const container = usePortalContainer();
+  // Our dialogs have no DialogTrigger: without this the focus is lost on close.
+  const opener = React.useRef<Element | null>(null);
   return (
     <DialogPrimitive.Portal container={container}>
       <DialogPrimitive.Overlay
@@ -31,6 +33,16 @@ const DialogContent = React.forwardRef<
           "fixed left-1/2 top-12 z-50 flex max-h-[calc(100vh-96px)] w-[calc(100%-40px)] -translate-x-1/2 flex-col overflow-hidden rounded-lg border border-border bg-surface text-fg shadow-2xl animate-fade-in focus-visible:outline-none",
           className,
         )}
+        onOpenAutoFocus={(event) => {
+          opener.current = document.activeElement;
+          onOpenAutoFocus?.(event);
+        }}
+        onCloseAutoFocus={(event) => {
+          onCloseAutoFocus?.(event);
+          // Not when something else took the focus, such as the next dialog.
+          if (event.defaultPrevented || document.activeElement !== document.body) return;
+          if (opener.current instanceof HTMLElement && opener.current.isConnected) opener.current.focus();
+        }}
         {...props}
       >
         {children}

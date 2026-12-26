@@ -37,7 +37,7 @@ export default {
     "./src/runs/**/*.{ts,tsx}",
     // Redesigned pages (Phase 5b: dashboard, disks).
     "./src/views/**/*.{ts,tsx}",
-    // The classic style is written with the utilities; "bay" has its own CSS.
+    // The classic style is written with the utilities; the others have their own CSS.
     "./src/styles/classic/**/*.{ts,tsx}",
     "./src/pages/LoginPage.tsx",
     // Shared legacy components restyled with the new tokens (listed one by one:

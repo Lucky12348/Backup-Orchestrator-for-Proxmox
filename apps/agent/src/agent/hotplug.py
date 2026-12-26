@@ -5,14 +5,20 @@ start pbo-agent-report.service on every USB disk add/remove. Nothing slow
 runs inside udev. The service then:
 
 1. **settles** (debounce): waits ~2 s, then `udevadm settle`, so partitions
-   are ready. While it waits the unit is "activating", and systemd merges any
-   further start request into that same job: a burst of events (disk +
-   partitions, several disks) produces ONE report;
+   are ready: a burst of events (disk + partitions, several disks) produces ONE
+   report;
 2. sends the usual heartbeat + disk report, plus the USB disks that appeared
    or disappeared since the previous report (`hotplug`, kept for the app's
-   history), computed against a small state file.
+   history), computed against a small state file, written once PBO has the
+   report;
+3. looks at the USB devices again (`usb_fingerprint`). Until the service ends,
+   systemd merges every further start request into the running job. That is
+   wanted while it settles, but a disk plugged after the disks were read (SMART,
+   sending, retries) would be in no report. So when something moved, the service
+   settles and reports again, `MAX_EXTRA_REPORTS` times at most.
 
-The 5-minute timer keeps running as a fallback (missed event, agent restart).
+The 5-minute timer keeps running as a fallback (missed event, a change in the
+last instants of the service, agent restart).
 """
 
 from __future__ import annotations
@@ -27,11 +33,15 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+from agent.usb_location import SYS_ROOT, usb_fingerprint_entries
+
 logger = logging.getLogger("agent.hotplug")
 
 DEFAULT_SETTLE_SECONDS = 2.0
 UDEVADM_SETTLE_TIMEOUT_SECONDS = 10
 STATE_FILE_NAME = "usb-disks.json"
+# Reports sent again in one run because the USB devices moved meanwhile.
+MAX_EXTRA_REPORTS = 5
 
 
 def state_file() -> Path:
@@ -102,11 +112,24 @@ def hotplug_events(previous: dict[str, str | None] | None, current: dict[str, st
     return events
 
 
-def diff_and_store(disks: list[dict[str, Any]], path: Path | None = None) -> list[dict[str, Any]]:
-    target = path or state_file()
-    current = usb_disks(disks)
-    events = hotplug_events(load_previous(target), current)
-    save_current(target, current)
+def pending_events(disks: list[dict[str, Any]], path: Path | None = None) -> list[dict[str, Any]]:
+    """What changed since the last report PBO received. `store` closes it."""
+    events = hotplug_events(load_previous(path or state_file()), usb_disks(disks))
     for event in events:
         logger.info("USB disk %s: %s (%s)", event["action"], event["serial"], event.get("model") or "?")
     return events
+
+
+def store(disks: list[dict[str, Any]], path: Path | None = None) -> None:
+    """To call once the report is sent: a report that failed keeps its events."""
+    save_current(path or state_file(), usb_disks(disks))
+
+
+def usb_fingerprint(*, sys_root: Path = SYS_ROOT) -> frozenset[tuple[str | None, ...]] | None:
+    """What is plugged in, and since which plug. None: cannot be read, and the
+    report then goes on without it."""
+    try:
+        return frozenset(usb_fingerprint_entries(sys_root=sys_root))
+    except Exception as exc:  # noqa: BLE001 — never prevents a report
+        logger.debug("USB devices cannot be compared: %s", exc)
+        return None

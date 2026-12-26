@@ -19,6 +19,7 @@ export function UserMenu({
   onThemeChange,
   onLogout,
   mini = false,
+  placement = "top-start",
 }: {
   t: TranslationDictionary;
   username: string;
@@ -29,6 +30,8 @@ export function UserMenu({
   onLogout: () => void;
   /** Collapsed sidebar: the avatar only. */
   mini?: boolean;
+  /** Where the menu opens: above (foot of a side menu) or below (top bar). */
+  placement?: "top-start" | "bottom-end";
 }) {
   const option = (active: boolean) =>
     cn(
@@ -39,7 +42,7 @@ export function UserMenu({
     <Popover
       label={t.shell.userMenu}
       role="menu"
-      placement="top-start"
+      placement={placement}
       className="w-[232px] p-2"
       triggerClassName="flex w-full min-w-0 items-center gap-2.5 rounded-lg border-0 bg-transparent px-1.5 py-2 text-left text-fg hover:bg-hover"
       trigger={
@@ -122,7 +125,7 @@ function StyleChoice({ t, option }: { t: TranslationDictionary; option: (active:
   return (
     <div className="flex flex-col gap-1 px-1">
       <span className="text-[11px] font-medium uppercase tracking-[0.04em] text-faint">{t.settingsV2.style}</span>
-      <div role="group" aria-label={t.settingsV2.style} className="flex gap-1 rounded-lg bg-subtle p-[3px]">
+      <div role="group" aria-label={t.settingsV2.style} className="grid grid-cols-2 gap-1 rounded-lg bg-subtle p-[3px]">
         {UI_STYLES.map((value) => (
           <button key={value} type="button" role="menuitemradio" aria-checked={style === value} className={option(style === value)} onClick={() => void choose(value)}>
             {t.settingsV2.styles[value].name}

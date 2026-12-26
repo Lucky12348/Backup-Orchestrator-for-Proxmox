@@ -135,3 +135,19 @@ def list_usb_devices(*, sys_root: Path = SYS_ROOT) -> list[dict[str, Any]]:
             }
         )
     return devices
+
+
+def usb_fingerprint_entries(*, sys_root: Path = SYS_ROOT) -> list[tuple[str | None, ...]]:
+    """One entry per USB device and per block device behind USB, to compare two
+    moments. The kernel gives a new `devnum` to each plug (and a new `diskseq` to
+    each disk), so a disk pulled out and plugged back in between is seen too.
+    Raises OSError when sysfs cannot be read."""
+    entries: list[tuple[str | None, ...]] = []
+    for device in (sys_root / "bus" / "usb" / "devices").iterdir():
+        devnum = _read(device / "devnum")
+        if devnum:  # interfaces ("2-3:1.0") have none
+            entries.append(("usb", device.name, devnum, _read(device / "serial")))
+    for block in (sys_root / "block").iterdir():
+        if usb_location(block.name, sys_root=sys_root):
+            entries.append(("block", block.name, _read(block / "diskseq"), _read(block / "size")))
+    return entries

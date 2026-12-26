@@ -41,9 +41,11 @@ export interface StyleModule {
 export interface StyleDefinition {
   load: () => Promise<{ default: StyleModule }>;
   /** Drawing of the style in Settings: always loaded, so no image and no import of the style. */
-  Preview: ComponentType;
+  Preview: ComponentType<{ t: TranslationDictionary }>;
   /** Settings › Appearance › Accent colour applies to this style. */
   accents: boolean;
+  /** The menu is at the side: Settings › Appearance › Side menu applies. */
+  sideMenu: boolean;
   /** Colours of the loading screen, before the style is there. */
   splash: Record<"light" | "dark", Splash>;
 }

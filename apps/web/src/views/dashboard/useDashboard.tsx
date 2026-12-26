@@ -4,7 +4,7 @@ import { cancelScheduledBackupRun, confirmScheduledBackupRun, type DiskAlert } f
 import { useBackupMode } from "../../backupMode";
 import type { Language, TranslationDictionary } from "../../i18n";
 import { isCancelledRun, runTone } from "../../runs/runState";
-import type { AgentStatus, ExternalBackupRun, ExternalDisk, Overview, ScheduledBackupEvent, ScheduledBackupRun, VirtualMachine } from "../../types";
+import type { AgentStatus, ExternalBackupRun, ExternalDisk, Overview, ProxmoxBackupJob, ScheduledBackupEvent, ScheduledBackupRun, VirtualMachine } from "../../types";
 import { useErrorToast, useToast } from "../../ui/toast";
 import { useNow } from "../../ui/useNow";
 import { useDiskState } from "../disks/DirectPanel";
@@ -44,6 +44,8 @@ export interface DashboardViewProps {
   missingDatastore?: string | null;
   /** Phase 5f: disk guards (GET /disks/alerts). */
   alerts?: DiskAlert[];
+  /** For a style whose dashboard lists the machines: the same menu as in Resources. */
+  machineActions?: { jobs: ProxmoxBackupJob[]; onIgnore: (vm: VirtualMachine, ignored: boolean) => Promise<void> | void; onJobSelection: (jobId: string, vmids: number[]) => Promise<void> | void };
 }
 
 /** One line of "To do": what it says and what its action does. */
