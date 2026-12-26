@@ -1169,7 +1169,7 @@ Operator: `docs/RESTORE.md`. What Proxmox destroys, with file and function:
 - Both modes use the same nine Proxmox privileges (`docs/PERMISSIONS.md`): changing the
   mode never touches the role nor the token.
 
-## End-to-end bench of the direct mode (Phase 8.4.2, `scripts/e2e`, docs/E2E.md)
+## End-to-end bench (Phases 8.4.2 and 10.1, `scripts/e2e`, docs/E2E.md)
 
 - Two programs with a strict border: `pbo-e2e-host.sh` (outer host, installed by
   hand) obeys only `@@USB plug|unplug <allowed name>`; `pbo_e2e.py` (root in the test
@@ -1181,8 +1181,14 @@ Operator: `docs/RESTORE.md`. What Proxmox destroys, with file and function:
 - New scenario: `@scenario(number, "title")` on a method of `Scenarios`. A `SKIP` says
   why; it is never a success. The names, addresses and serials of a real environment
   stay in the configuration files.
+- PBS mode (26, 27): `PbsMode`, a second `Bench` driving a disposable PBO and PBS. It
+  never uses the PBO under test, its agent, its disk nor an existing storage. What is
+  added to Proxmox goes through `add_access` / `remove_access` (table `ACCESS`), and a
+  secret made on the way through `new_secret` or `console.redact.hide`.
+- A restart of PBO during a task: `across_a_restart`. Judge the recovery only if the task
+  outlived PBO, else try again, then `Skip`.
 - CI cannot run the bench. `apps/api/tests/test_e2e_contract.py` plays scenarios 3, 4,
-  5, 8, 12, 14 to 17 and 20 to 25 against the real API with the simulated host: a change of an API
+  5, 8, 12, 14 to 17 and 20 to 27 against the real API with the simulated host: a change of an API
   answer that breaks the bench fails there.
 
 ## Concurrent first load, agent re-pairing, wizard texts, 500 (Phase 8.3.2)
@@ -1312,6 +1318,9 @@ Operator: `docs/INSTALLATION.md` "Updates". The door to root: `docs/SECURITY.md`
   due meanwhile wait, they are not missed.
 - `core/versions.py` is the only comparison of versions, for PBO and for the script
   (standard library only: it is run alone).
+- First installation: `pbo-install.sh --channel beta` / `PBO_CHANNEL` (read once by
+  `ensure_update_channel`, new installs only). The script holds an exact copy of
+  `core/versions.py`: change both (`scripts/ci/test-install.sh` compares them).
 - Settings group `updates`; `release.yml` publishes a tag with a suffix as a preview.
 - **Web**: `src/views/updates/` (`updateModel.ts` pure, `UpdateProvider` = one state,
   `UpdateScreen`, `UpdateField`). Release notes are text only. Never invent a duration.
@@ -1338,7 +1347,7 @@ Operator: `docs/INSTALLATION.md` "Updates". The door to root: `docs/SECURITY.md`
   the installer. `scripts/community/` — community-scripts drafts (untested).
 - `apps/api/app/agent_install/install.sh` — one-line host agent installer,
   served by the app at `/agent/install.sh`.
-- `scripts/e2e` — end-to-end bench of the direct mode (test machine only).
+- `scripts/e2e` — end-to-end bench (test machine only).
 - `infra/docker` — Dockerfiles and `docker-compose.yml` for the legacy app VM.
 - `infra/scripts` — bootstrap helpers for local setup.
 - `docs` — production-oriented runbooks and architecture/operations docs.

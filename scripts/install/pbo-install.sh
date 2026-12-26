@@ -2,7 +2,9 @@
 # Proxmox Backup Orchestrator - native install in a fresh Debian 13 LXC.
 #
 # Run as root INSIDE the container:
-#   bash pbo-install.sh                  # latest GitHub release
+#   bash pbo-install.sh                  # latest stable GitHub release
+#   bash pbo-install.sh --channel beta   # the previews too; PBO then stays on
+#                                        # this channel (or PBO_CHANNEL=beta)
 #   bash pbo-install.sh --ref main       # a branch or tag (web UI built locally)
 #   bash pbo-install.sh --tarball x.tgz  # a local source archive (dev)
 #   PBO_BACKUP_MODE=direct bash pbo-install.sh   # unattended: preselects the
@@ -45,6 +47,10 @@ PBO_DATA_DIR="${PBO_DATA_DIR:-/var/lib/pbo}"
 
 PBO_REF=""
 PBO_TARBALL=""
+# stable | beta: which releases count, and the channel a new PBO starts on.
+PBO_CHANNEL="${PBO_CHANNEL:-}"
+# The options of this installation, to show the same command with another channel.
+PBO_ARGS=()
 PBO_SOURCE_VERSION=""
 # Where the releases are read instead of GitHub (RELEASES_URL of update.conf).
 PBO_RELEASES_URL="${PBO_RELEASES_URL:-}"
@@ -143,9 +149,125 @@ pbo_asset_url() {
   echo "${base}/$1/pbo-${1#v}.tar.gz"
 }
 
+# The newest release of a channel, in a list on stdin: the choice of `update` and of
+# PBO. This script is downloaded alone, before any code: it carries a copy of
+# apps/api/app/core/versions.py (scripts/ci/test-install.sh compares both).
+pbo_pick_release() {
+  python3 -I -c "$(pbo_versions_py)" pick "$1"
+}
+
+pbo_versions_py() {
+  cat <<'PBO_VERSIONS_PY'
+"""Release versions, compared the same way by PBO and by `update`.
+
+Standard library only: scripts/install/pbo-update.sh runs this file by itself
+(`python3 -I versions.py pick stable < releases.json`).
+scripts/install/pbo-install.sh carries an exact copy: change both.
+
+"v1.0.0-beta.2" < "v1.0.0-beta.10" < "v1.0.0" (semver order). Anything else
+("main@1a2b3c4", "local-…") is not a release: it has no order.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import sys
+from typing import Any
+
+CHANNELS = ("stable", "beta")
+_RELEASE = re.compile(r"v?(\d{1,9})\.(\d{1,9})\.(\d{1,9})(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?", re.ASCII)
+
+
+def parse(version: str | None) -> tuple | None:
+    """A key to sort releases with; None when it is not one."""
+    match = _RELEASE.fullmatch((version or "").strip())
+    if match is None:
+        return None
+    numbers = tuple(int(part) for part in match.groups()[:3])
+    suffix = match.group(4)
+    if suffix is None:
+        return (*numbers, 1, ())  # after all its own previews
+    parts = tuple((0, int(part), "") if part.isdecimal() else (1, 0, part) for part in suffix.split("."))
+    return (*numbers, 0, parts)
+
+
+def compare(left: str | None, right: str | None) -> int | None:
+    """-1, 0 or 1; None when one of them has no order."""
+    a, b = parse(left), parse(right)
+    if a is None or b is None:
+        return None
+    return (a > b) - (a < b)
+
+
+def is_preview(version: str | None) -> bool:
+    key = parse(version)
+    return key is not None and key[3] == 0
+
+
+def is_major(installed: str | None, target: str | None) -> bool:
+    """The first number changes. Unknown counts as major: never installed alone."""
+    a, b = parse(installed), parse(target)
+    return a is None or b is None or a[0] != b[0]
+
+
+def pick(releases: Any, channel: str) -> dict[str, Any] | None:
+    """The newest release of a channel, in a list as GitHub gives it. `beta` also
+    takes the previews; a final version still wins over its own previews."""
+    found = []
+    for release in releases if isinstance(releases, list) else []:
+        if not isinstance(release, dict) or release.get("draft"):
+            continue
+        tag = release.get("tag_name")
+        key = parse(tag) if isinstance(tag, str) else None
+        if key is None or (channel != "beta" and (release.get("prerelease") or key[3] == 0)):
+            continue
+        found.append((key, release))
+    return max(found, key=lambda item: item[0])[1] if found else None
+
+
+def main(argv: list[str]) -> int:
+    if len(argv) == 2 and argv[0] == "pick":
+        release = pick(json.load(sys.stdin), argv[1])
+        if release is None:
+            return 1
+        print(release["tag_name"])
+        return 0
+    if len(argv) == 3 and argv[0] == "compare":
+        order = compare(argv[1], argv[2])
+        print("unknown" if order is None else order)
+        return 0
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
+PBO_VERSIONS_PY
+}
+
 pbo_latest_release() {
-  curl -fsSL "https://api.github.com/repos/${PBO_REPO}/releases/latest" |
-    python3 -c 'import json, sys; print(json.load(sys.stdin)["tag_name"])'
+  local releases
+  releases="$(pbo_releases_json)" || return 2
+  pbo_pick_release "${PBO_CHANNEL:-stable}" <<<"${releases}"
+}
+
+# The command of this installation, with the channel of the previews.
+pbo_beta_command() {
+  local script="pbo-install.sh" mode=""
+  [[ ! -f "$0" ]] || script="$0"
+  [[ -z "${PBO_BACKUP_MODE:-}" ]] || mode="PBO_BACKUP_MODE=${PBO_BACKUP_MODE} "
+  printf '%sbash %q' "${mode}" "${script}"
+  ((${#PBO_ARGS[@]} == 0)) || printf ' %q' "${PBO_ARGS[@]}"
+  printf ' --channel beta'  # last: it wins
+}
+
+pbo_no_release() {
+  local preview
+  if [[ "${PBO_CHANNEL:-stable}" == "stable" ]] && preview="$(PBO_CHANNEL=beta pbo_latest_release 2>/dev/null)"; then
+    pbo_die "no stable release of ${PBO_REPO} yet, only a preview (${preview}). To install it:
+  $(pbo_beta_command)"
+  fi
+  pbo_die "no GitHub release found for ${PBO_REPO}; use --ref <branch|tag>."
 }
 
 # Resolve PBO_REF (empty = latest release) into PBO_REF + PBO_RELEASE (1/0).
@@ -155,9 +277,13 @@ pbo_resolve_ref() {
     return
   fi
   if [[ -z "${PBO_REF}" ]]; then
-    PBO_REF="$(pbo_latest_release 2>/dev/null)" ||
-      pbo_die "no GitHub release found for ${PBO_REPO}; use --ref <branch|tag>."
-    PBO_RELEASE=1
+    local status=0
+    PBO_REF="$(pbo_latest_release)" || status=$?
+    case "${status}" in
+      0) PBO_RELEASE=1 ;;
+      2) pbo_die "the list of the releases of ${PBO_REPO} cannot be read: try again later, or use --ref <branch|tag>." ;;
+      *) pbo_no_release ;;
+    esac
   fi
 }
 
@@ -332,10 +458,18 @@ pbo_check_backup_mode() {
   esac
 }
 
+pbo_check_channel() {
+  case "${PBO_CHANNEL}" in
+  "" | stable | beta) ;;
+  *) pbo_die "the channel must be stable or beta (found '${PBO_CHANNEL}')." ;;
+  esac
+}
+
 pbo_write_env() {
   install -d -m 0755 "${PBO_ETC}"
   if [[ -f "${PBO_ENV}" ]]; then
     pbo_ok "${PBO_ENV} kept (AUTH_SECRET_KEY must never change: it encrypts stored secrets)"
+    [[ -z "${PBO_CHANNEL}" ]] || pbo_warn "the channel of an installation already in use is not changed: Settings > Updates."
     return
   fi
   pbo_info "Writing ${PBO_ENV}"
@@ -353,6 +487,7 @@ WEB_DIST_DIR=${PBO_DIR}/apps/web/dist
 PBO_AGENT_SOURCE_DIR=${PBO_DIR}/apps/agent
 PBO_TLS_CERT_FILE=${PBO_TLS}/cert.pem
 ${PBO_BACKUP_MODE:+PBO_BACKUP_MODE=${PBO_BACKUP_MODE}}
+${PBO_CHANNEL:+PBO_CHANNEL=${PBO_CHANNEL}}
 EOF
   chmod 0600 "${PBO_ENV}"
   umask 022
@@ -524,12 +659,13 @@ pbo_wait_healthy() {
 pbo_parse_args() {
   while [[ $# -gt 0 ]]; do
     case "$1" in
+      --channel) PBO_CHANNEL="${2:-none}"; shift 2 || shift ;;
       --ref) PBO_REF="${2:-}"; shift 2 ;;
       --tarball) PBO_TARBALL="$(readlink -f "${2:-}")"; shift 2 ;;
       --repo) PBO_REPO="${2:-}"; shift 2 ;;
       --port) PBO_PORT="${2:-}"; shift 2 ;;
       -h | --help)
-        sed -n '2,15p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+        sed -n '2,17p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
         exit 0
         ;;
       *) pbo_die "unknown option: $1 (see --help)" ;;
@@ -538,10 +674,12 @@ pbo_parse_args() {
 }
 
 pbo_install_main() {
+  PBO_ARGS=("$@")
   pbo_parse_args "$@"
   pbo_require_root
   pbo_require_debian
   pbo_check_backup_mode
+  pbo_check_channel
   if [[ -f "${PBO_DIR}/VERSION" ]]; then
     if curl -fsk --max-time 3 "https://127.0.0.1:${PBO_PORT}/health" >/dev/null 2>&1; then
       pbo_die "already installed and running (${PBO_DIR}): use 'update'."

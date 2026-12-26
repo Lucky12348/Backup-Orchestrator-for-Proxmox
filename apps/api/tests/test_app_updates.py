@@ -580,3 +580,32 @@ def test_settings_of_the_updates_are_checked(client):
     for values in ({"UPDATE_CHANNEL": "nightly"}, {"AUTO_UPDATE_TIME": "25:00"}, {"AUTO_UPDATE_TIME": "4:00"}, {"AUTO_UPDATE_DAY": "monday"}):
         assert client.patch("/api/v1/settings", json={"values": values}).status_code == 422
     assert client.patch("/api/v1/settings", json={"values": {"UPDATE_CHANNEL": "beta", "AUTO_UPDATE_TIME": "23:30", "AUTO_UPDATE_DAY": "sun", "AUTO_UPDATE_APP": True}}).status_code == 200
+
+
+def test_a_new_install_starts_on_the_channel_of_its_installer(db):
+    """`pbo-install.sh --channel beta` writes PBO_CHANNEL; it is read once."""
+    from app.models import AppSetting
+    from app.services import settings_service
+
+    def channel(value):
+        settings_service.ensure_update_channel(db, {"PBO_CHANNEL": value} if value else {})
+        return settings_service.effective_settings(db).update_channel
+
+    for value in ("", "stable", "nightly", "beta; rm"):
+        assert channel(value) == "stable" and db.get(AppSetting, "UPDATE_CHANNEL") is None
+    assert channel("beta") == "beta" == db.get(AppSetting, "UPDATE_CHANNEL").value  # what `update` reads
+    settings_service.update_settings(db, {"UPDATE_CHANNEL": "stable"})
+    assert channel("beta") == "stable"  # the operator changed it: the next starts keep it
+
+
+def test_an_install_in_use_never_takes_the_channel_of_the_environment(db):
+    from datetime import datetime, timezone
+
+    from app.models import AppSetting
+    from app.services import settings_service, setup_wizard
+
+    setup_wizard.save_progress(db, step="done")
+    db.get(setup_wizard.SetupProgress, 1).completed_at = datetime.now(timezone.utc)
+    db.commit()
+    settings_service.ensure_update_channel(db, {"PBO_CHANNEL": "beta"})
+    assert db.get(AppSetting, "UPDATE_CHANNEL") is None

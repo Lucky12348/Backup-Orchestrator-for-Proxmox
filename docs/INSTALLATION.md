@@ -77,6 +77,10 @@ bash -c "$(curl -fsSL https://raw.githubusercontent.com/community-scripts/Proxmo
 Drafts live in [`scripts/community/`](../scripts/community/README.md) until they
 are accepted.
 
+This script only looks for a stable version. For a preview, give its exact tag on the
+Proxmox host, for example `var_appversion=v1.0.0-beta.1` before `bash -c`: PBO then
+starts on the `beta` channel.
+
 ### Option B — any Debian 13 LXC
 
 Create an **unprivileged** Debian 13 container with the **nesting** feature
@@ -85,7 +89,8 @@ Create an **unprivileged** Debian 13 container with the **nesting** feature
 
 ```bash
 curl -fsSLO https://raw.githubusercontent.com/Lucky12348/Backup-Orchestrator-for-Proxmox/main/scripts/install/pbo-install.sh
-bash pbo-install.sh                # latest GitHub release
+bash pbo-install.sh                  # latest stable release
+# bash pbo-install.sh --channel beta # the newest release, previews included
 # bash pbo-install.sh --ref main   # a branch or tag (the web UI is built in the CT with a temporary Node.js)
 ```
 
@@ -101,6 +106,12 @@ of `--ref`), creates the Python environment, the PostgreSQL database and user
 
   Open https://192.168.1.60 to start the setup wizard.
 ```
+
+**Beta channel.** `--channel beta`, or `PBO_CHANNEL=beta` in the environment, chooses the
+version as `update` does on this channel: the newest one, preview or not. The installed
+PBO starts on the same channel (Settings › Updates), where it can be changed. As long as
+only a preview exists, the installer without this option stops and shows the exact
+command to install it.
 
 **Unattended installation.** `PBO_BACKUP_MODE=direct` (or `pbs`) in the environment of
 the installer preselects the choice in the wizard, nothing more:

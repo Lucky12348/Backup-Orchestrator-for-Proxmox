@@ -395,6 +395,13 @@ def ensure_ui_style(db: Session) -> None:
         update_settings(db, {"UI_STYLE": "bay" if _is_new_install(db) else "classic"})
 
 
+def ensure_update_channel(db: Session, environ: Mapping[str, str]) -> None:
+    """At startup: PBO_CHANNEL=beta, written by `pbo-install.sh --channel beta`, is
+    where a new install starts. A channel already stored always wins."""
+    if environ.get("PBO_CHANNEL", "").strip() == "beta" and db.get(AppSetting, "UPDATE_CHANNEL") is None and _is_new_install(db):
+        update_settings(db, {"UPDATE_CHANNEL": "beta"})
+
+
 def ensure_pbs_mode(db: Session) -> str:
     """Persist PBS_MODE once: "api" for a fresh install, "agent" for an upgrade.
 

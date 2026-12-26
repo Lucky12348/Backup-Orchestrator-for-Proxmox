@@ -19,9 +19,12 @@ from types import SimpleNamespace
 
 import pytest
 from restore_fake import Restores
+from test_backup_mode_choice import systems  # noqa: F401 - fixture
 from test_direct_backup import STORAGE, vzd  # noqa: F401 - fixtures
 from test_direct_mode import host, web  # noqa: F401 - fixtures
 from test_disk_states import _item, _report
+from test_pbs_restore import pbs, pve  # noqa: F401 - fixtures
+from test_setup_wizard import ROOT_PASSWORD, fake_pbs  # noqa: F401 - fixture
 
 from app.models import ExternalDisk
 
@@ -240,8 +243,10 @@ class Simulated(e2e.Scenarios):
     def change(self, guest):
         self.host.pve.guests[guest.replace("vm/", "qemu/").replace("ct/", "lxc/")]["description"] = "changed since"
 
-    def interruptible_restore(self, copy, vmid):
+    def interruptible_restore(self, copy, vmid, *, written=True):
         """The runs end before they answer here: the cancellation comes from inside."""
+        if not written:  # PBO is about to be restarted
+            return self.start_restore(copy, vmid)
         self.sh.restores.at[1] = lambda: self.api.post(f"/external-backups/runs/{max(run['id'] for run in self.api.get('/external-backups/runs'))}/cancel")
         return self.start_restore(copy, vmid)
 
@@ -466,3 +471,198 @@ def test_a_new_installation(client, session_factory, secret_key, monkeypatch, tm
         set_settings_overlay_loader(None)
     assert (result.status, result.expected, result.observed) == ("PASS", "", "")
     assert destroyed == [995]
+
+
+# --- scenarios 26 and 27: the PBS mode -------------------------------------------------------------
+class PbsCommands(Commands):
+    """The same, with the storage of the bench on the simulated PBS."""
+
+    def __init__(self, host, vzd, restores, pbs):  # noqa: F811
+        super().__init__(host, vzd, restores)
+        self.pbs, self.over = pbs, set()
+
+    @staticmethod
+    def _iso(epoch):
+        return datetime.fromtimestamp(epoch, tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+    def _guest(self, kind, action, vmid, options):
+        if action == "destroy":
+            self.over = set(self.pve.tasks)
+        return super()._guest(kind, action, vmid, options)
+
+    def pct(self, action, vmid, *options):
+        if action != "exec":
+            return super().pct(action, vmid, *options)
+        if options[1] == "proxmox-backup-manager":
+            return json.dumps([{"upid": upid, "worker_type": task["worker_type"], "status": task["exitstatus"]} for upid, task in self.pbs.tasks.items()])
+        assert options[1:5] == ("python3", "-I", "-c", e2e.DAMAGE)
+        guest, at = options[-1].rsplit("/", 1)
+        self.pbs.corrupt.add(f"{guest}/{int(e2e.timestamp(at))}")
+        return "chunk"
+
+    def pvesm(self, action, *options):
+        if action != "list" or options[0] != e2e.PBS_STORAGE:
+            return super().pvesm(action, *options)
+        names = [f"{e2e.PBS_STORAGE}:backup/{item['backup-type']}/{item['backup-id']}/{self._iso(item['backup-time'])}" for item in self.pbs.snapshots["main"] if item["backup-id"] == options[2]]
+        return "\n".join(["Volid Format Type Size VMID", *names])
+
+    def pvesh(self, action, path, *options):
+        if not path.endswith("/tasks"):
+            return super().pvesh(action, path, *options)
+        kind, vmid = options[1], options[3]
+        found = [task for upid, task in self.pve.tasks.items() if upid not in self.over and (task.get("kind"), task["vmid"]) == (kind, vmid)]
+        return json.dumps([{"status": task["exitstatus"], "endtime": 1000} for task in found])
+
+    def vzdump(self, vmid, *options):
+        assert options == ("--storage", e2e.PBS_STORAGE, "--mode", "stop")
+        kind, name = next((kind, name) for name in self.pve.guests for kind in ("vm", "ct") if name == f"{'qemu' if kind == 'vm' else 'lxc'}/{vmid}")
+        at = 1_700_200_000 + 60 * len(self.pbs.snapshots["main"])
+        self.pbs.add_snapshot("main", f"{kind}/{vmid}", at)
+        self.restores.saved_of[f"{kind}/{vmid}/{self._iso(at)}"] = dict(self.pve.guests[name])
+        self.over = set(self.pve.tasks)
+        return ""
+
+
+class SimulatedPbs(Simulated, e2e.PbsMode):
+    def restart_pbo(self):
+        return 1000  # the restore had ended: nothing to take over
+
+
+@pytest.fixture
+def two_pbos(web, host, vzd, pve, pbs, session_factory, tmp_path, monkeypatch):  # noqa: F811
+    """The bench, and the new PBO in PBS mode once its wizard is finished."""
+    from app.services.pbs_client import PBSClient
+
+    pve.pve.storages[e2e.PBS_STORAGE] = pve.pve.storages.pop("pbs-main") | {"storage": e2e.PBS_STORAGE}
+    pve.stores[e2e.PBS_STORAGE] = pve.stores.pop("pbs-main")
+    pve.new_mac = "BC:24:11:FF:00:01"
+    read = host.pve._read
+
+    def named(path):
+        answer = read(path)
+        if match := re.fullmatch(r"nodes/pve1/(qemu|lxc)", path.partition("?")[0]):
+            for item in answer:
+                config = host.pve.guests[f"{match[1]}/{item['vmid']}"]
+                item["name"] = config.get("name") or config.get("hostname") or item["name"]
+        return answer
+
+    host.pve._read = named
+    client = lambda settings: PBSClient(settings, transport=e2e_transport(pbs), sleep=pbs.clock.sleep, monotonic=pbs.clock.monotonic)  # noqa: E731
+    monkeypatch.setattr("app.services.pbs_sync.PBSClient", client)
+    monkeypatch.setattr("app.services.pbs_sync.get_settings", lambda: pve.settings)
+    monkeypatch.setattr("app.services.sync_state.SessionLocal", session_factory)
+    monkeypatch.setattr(e2e, "journals", lambda bench, since: [])
+    monkeypatch.setattr(e2e, "WORK", tmp_path)
+    console, command = e2e.Console(e2e.Redactor()), PbsCommands(host, vzd, pve, pbs)
+    main = Simulated({"PBO_CTID": "105"}, WebApi(web), e2e.State(tmp_path / "state.json"), console, SimpleNamespace(), threading.Event(), command)
+    main.node, main.host, main.disk_id = "pve1", host, 1
+    side = SimulatedPbs(main, 995, WebApi(web), e2e.NewPbs(994, "pbs.test", "", "", "", ""))
+    side.host, main._pbs = host, side
+    monkeypatch.setattr(main, "others", dict)
+    monkeypatch.setattr(main, "new_journals", lambda: None)
+    return main, side
+
+
+def e2e_transport(fake):
+    import httpx
+
+    return httpx.MockTransport(fake.handler)
+
+
+def test_the_backups_and_restores_of_the_pbs_mode(two_pbos, host, pve, pbs):  # noqa: F811
+    main, side = two_pbos
+    guests = dict(host.pve.guests)
+    results = e2e.play(main, [26, 27])
+    assert [(item.number, item.status, item.expected, item.observed) for item in results] == [(26, "PASS", "", ""), (27, "SKIP", "", "")]
+    # Everything passed but the last part, which cannot be proven here: no PBO stops.
+    assert "ended before PBO had stopped" in results[1].reason
+    assert pve.asked and all(value.startswith(f"{e2e.PBS_STORAGE}:backup/") for _, data in pve.asked for value in [data.get("archive") or data["ostemplate"]])
+    assert main.state["runs"] == main.state["files"] == []  # nothing for the PBO under test
+    assert main.cleanup() == [] and host.pve.guests == guests
+
+
+def test_a_restore_followed_by_the_new_pbo(two_pbos, monkeypatch):
+    main, side = two_pbos
+    monkeypatch.setattr(side, "restart_pbo", lambda: 999)
+    journal = side.journal
+    monkeypatch.setattr(side, "journal", lambda run_id: [*journal(run_id), "PBO follows it again"])
+    result = e2e.play(main, [27])[0]  # alone: it makes its own machines and backups
+    assert (result.status, result.expected, result.observed) == ("PASS", "", "")
+
+
+def test_a_restore_that_should_have_been_refused_is_seen(two_pbos, monkeypatch):
+    main, side = two_pbos
+    monkeypatch.setattr(side, "damage", lambda copy: None)
+    result = e2e.play(main, [27])[0]
+    assert (result.status, result.observed) == ("FAIL", "('success', 'success')")
+
+
+def test_the_wizard_of_the_pbs_mode(client, session_factory, secret_key, systems, fake_pbs, monkeypatch, tmp_path):  # noqa: F811
+    """Its order, its fields and its answers. Proxmox, PBS and the agent are simulated."""
+    from app.core.config import set_settings_overlay_loader
+    from app.services import settings_service, setup_probe, setup_wizard
+    from app.services.agent_registry import authenticate_callback
+
+    monkeypatch.setenv("PBO_BACKUP_MODE", "pbs")
+    with session_factory() as db:
+        settings_service.ensure_backup_mode(db)
+        settings_service.ensure_pbs_mode(db)
+    settings_service.activate_settings_store(session_factory)
+    pem = {name: e2e.ssl.DER_cert_to_PEM_cert(name.encode()) for name in ("pve", "pbs", "agent")}
+    prints = {name: e2e.colons(e2e.certificate_print(text)) for name, text in pem.items()}
+    fake_pbs.datastores = [{"store": e2e.PBS_DATASTORE}]
+    probed = []
+
+    def probe(url, token, secret, *, verify_ssl, fingerprint):
+        probed.append((token, secret, fingerprint))
+        return setup_probe.ProbeResult(api_url=url, version="", fingerprint=prints["pve"], fingerprint_pinned=bool(fingerprint), trust_required=not fingerprint, nodes=["pve"] if fingerprint else [])
+
+    monkeypatch.setattr("app.api.routes.setup.probe_proxmox", probe)
+    monkeypatch.setattr(setup_wizard, "pbs_fingerprint", lambda url: {"api_url": url, "fingerprint": prints["pbs"]})
+    monkeypatch.setattr("app.services.pbs_api_backend.PBSApiBackend.get_version", lambda self: {"version": "4.0.1"})
+    pushed, commands = {}, []
+
+    def command(*args, timeout=0, check=True):
+        commands.append(args)
+        out = ""
+        if args[:2] == ("pct", "push"):
+            pushed[args[4]] = Path(args[3]).read_text(encoding="utf-8")
+        elif args[-2:] == ("hostname", "-I"):
+            out = "192.0.2.8 \n"
+        elif args[-2:] == ("cat", f"{e2e.AGENT_DIR}/cert.pem"):
+            out = pem["agent"]
+        elif args[-1] == "heartbeat":
+            token = dict(line.split("=", 1) for line in pushed[f"{e2e.AGENT_DIR}/agent.env"].splitlines())["AGENT_CALLBACK_TOKEN"]
+            with session_factory() as db:
+                authenticate_callback(db, token)
+        elif args[:2] == ("pvesh", "get"):
+            out = "[]"
+        elif args[:4] == ("pveum", "user", "token", "add"):
+            out = json.dumps({"full-tokenid": f"{args[4]}!{args[5]}", "value": "proxmox-secret"})
+        return CompletedProcess(args, 0, out)
+
+    new = WebApi(client)
+    new.username, new.password = "e2e", "correct horse battery"
+    console = e2e.Console(e2e.Redactor())
+    bench = e2e.Scenarios({}, new, e2e.State(tmp_path / "state.json"), console, SimpleNamespace(), threading.Event(), command)
+    bench.node = "pve"
+    monkeypatch.setattr(e2e, "WORK", tmp_path)
+    monkeypatch.setattr(e2e, "address_towards", lambda address: "192.0.2.1")
+    monkeypatch.setattr(bench, "from_source", lambda path: (SOURCE.parents[2] / path).read_bytes())
+    monkeypatch.setattr(bench, "proxmox_certificate", lambda: pem["pve"])
+    try:
+        bench.finish_wizard(995, new, e2e.NewPbs(994, "192.0.2.7", e2e.plain(prints["pbs"]), ROOT_PASSWORD, "e2e@pbs!pve", "x"))
+        assert bench._setup_refusal(new) is None and new.get("/setup/status")["setup_completed"]
+        with pytest.raises(e2e.ApiError) as refused:
+            new.post("/setup/mode", {"mode": "direct"})
+        assert refused.value.code == "mode_final"
+    finally:
+        set_settings_overlay_loader(None)
+    assert probed[0] == ("pbo-e2e@pve!pbo", "proxmox-secret", None) and probed[1][2] == prints["pve"]
+    assert bench.state["access"] == ["role", "user", "token"] and bench.state["temporary"] == []
+    role = next(args for args in commands if args[:3] == ("pveum", "role", "add"))
+    assert role[3] == e2e.PVE_ROLE and set(role[5].split(",")) == set(setup_wizard.PVE_PRIVILEGES)
+    # No secret in the arguments of a command, and every one of them is hidden from now on.
+    tokens = [line.split("=", 1)[1] for line in pushed[f"{e2e.AGENT_DIR}/agent.env"].splitlines() if "_TOKEN=" in line]
+    assert len(tokens) == 2 and not any(token in " ".join(args) for args in commands for token in tokens)
+    assert not any(secret in console.redact(f"a {secret} b") for secret in [*tokens, "proxmox-secret"])

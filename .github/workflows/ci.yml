@@ -195,6 +195,10 @@ jobs:
       - name: Agent installer tests (bash)
         run: bash scripts/ci/test-agent-install.sh
 
+      # Which release is installed, stable or beta (GitHub is a file).
+      - name: Installer tests (bash)
+        run: bash scripts/ci/test-install.sh
+
       # Every step of an update failing, then cut, one at a time (fake commands).
       - name: Update script tests (bash)
         run: bash scripts/ci/test-update.sh

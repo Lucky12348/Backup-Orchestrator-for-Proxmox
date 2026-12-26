@@ -24,6 +24,7 @@ from app.services.settings_service import (
     ensure_backup_mode,
     ensure_pbs_mode,
     ensure_ui_style,
+    ensure_update_channel,
     import_settings_from_env,
 )
 from app.services.users import bootstrap_admin_from_env
@@ -50,6 +51,7 @@ def initialize_storage() -> None:
     with SessionLocal() as db:
         import_settings_from_env(db, os.environ)
         ensure_ui_style(db)
+        ensure_update_channel(db, os.environ)
         ensure_backup_mode(db)
         ensure_pbs_mode(db)
         bootstrap_admin_from_env(db, os.environ)

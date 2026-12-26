@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""End-to-end bench of the direct mode (docs/E2E.md).
+"""End-to-end bench of PBO (docs/E2E.md).
 
 Runs as root on the TEST Proxmox host (a VM), with the Python standard library
 only. It drives PBO through its HTTP API and checks the result outside PBO: files
@@ -59,6 +59,9 @@ MIB = 1024**2
 USB_SECONDS = 20  # for this host to show a disk that was just plugged in
 NEW_PBO_MIB = 2048  # memory of a new installation (docs/INSTALLATION.md)
 NEW_PBO_GIB = 8  # and its disk
+NEW_PBS_MIB = 1024  # scenarios 26 and 27: a small PBS
+NEW_PBS_GIB = 8  # the system, and a datastore for a few backups of our machines
+RESTART_TRIES = 3  # to restart PBO while a task of Proxmox runs
 RECONNECT_SECONDS = 17  # PBO waits 15 s before it believes a disk that comes back after its eject
 
 REPORT_MARK = "===== PBO E2E REPORT ====="
@@ -124,6 +127,70 @@ echo "code=$(find . -path ./.venv -prune -o -type f ! -path '*/__pycache__/*' -p
 echo "config=$(sha256sum </etc/pbo/pbo.env | cut -d' ' -f1)"
 echo "schema=$(cd / && runuser -u postgres -- psql -d pbo -tAc 'SELECT version_num FROM alembic_version')"
 echo "left=$(ls -d /opt/pbo.new /opt/pbo.new.download /var/lib/pbo/update-request /var/lib/pbo-update/state /var/lib/pbo-update/hold 2>/dev/null | tr '\\n' ' ')"
+"""
+
+# Scenarios 26 and 27. What the bench adds to Proxmox beside machines, under reserved names.
+PVE_ROLE = "PBO-E2E"
+PVE_USER = "pbo-e2e@pve"
+PVE_TOKEN = "pbo"
+PBS_STORAGE = "pbo-e2e-pbs"
+PBS_DATASTORE = "e2e"
+PBS_USER = "e2e@pbs"  # of the Proxmox storage; PBO makes its own, pbo@pbs
+# What it is, where Proxmox lists it, the name of the key there, its name.
+ACCESS = {
+    "storage": ("/storage", "storage", PBS_STORAGE),
+    "token": (f"/access/users/{PVE_USER}/token", "tokenid", PVE_TOKEN),
+    "user": ("/access/users", "userid", PVE_USER),
+    "role": ("/access/roles", "roleid", PVE_ROLE),
+}
+# The key that signs the packages, and its checksum in the documentation of PBS
+# (https://pbs.proxmox.com/docs/installation.html, "Debian Package Repositories").
+PROXMOX_KEY = "https://enterprise.proxmox.com/debian/proxmox-archive-keyring-trixie.gpg"
+PROXMOX_KEY_SHA256 = "136673be77aba35dcce385b28737689ad64fd785a797e57897589aed08db6e45"
+INSTALL_PBS = f"""
+set -e
+export DEBIAN_FRONTEND=noninteractive LC_ALL=C.UTF-8 IFUPDOWN2_NO_IFRELOAD=1
+cat >/etc/apt/sources.list.d/pbo-e2e-pbs.sources <<'EOF'
+Types: deb
+URIs: http://download.proxmox.com/debian/pbs
+Suites: trixie
+Components: pbs-no-subscription
+Signed-By: /usr/share/keyrings/pbo-e2e-proxmox.gpg
+EOF
+apt-get update -qq
+apt-get install -y -qq --no-install-recommends proxmox-backup-server python3
+chpasswd </root/pbo-e2e.secret
+rm -f /root/pbo-e2e.secret
+proxmox-backup-manager datastore create {PBS_DATASTORE} /srv/{PBS_DATASTORE}
+proxmox-backup-manager user create {PBS_USER}
+"""
+# The agent of this commit inside the new container, for the new PBO alone.
+AGENT_DIR = "/opt/pbo-e2e-agent"
+AGENT_PORT = 8090
+UNPACK_AGENT = f"""
+set -e
+mkdir -m 0700 {AGENT_DIR}
+cd {AGENT_DIR}
+curl -fsSk https://127.0.0.1/agent/agent.tar.gz | tar -xz --strip-components=1
+openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 30 -subj /CN=pbo-e2e-agent -keyout key.pem -out cert.pem 2>/dev/null
+"""
+# Damages one chunk of a backup, as a failing disk would. Arguments: datastore, backup.
+DAMAGE = """
+import os, sys
+from pathlib import Path
+
+store, backup = Path(sys.argv[1]), sys.argv[2]
+index = max((store / backup).glob("*.didx"), key=lambda path: path.stat().st_size)
+entries = index.read_bytes()[4096:]  # after the header: end of the chunk (8 bytes), digest (32)
+digests = {entries[at + 8 : at + 40].hex() for at in range(0, len(entries), 40)}
+chunk = max((store / ".chunks" / digest[:4] / digest for digest in digests), key=lambda path: path.stat().st_size)
+with chunk.open("r+b") as file:
+    file.seek(chunk.stat().st_size // 2)
+    block = file.read(16)
+    file.seek(chunk.stat().st_size // 2)
+    file.write(bytes(byte ^ 0xFF for byte in block))
+    os.fsync(file.fileno())
+print(chunk.name)
 """
 
 
@@ -232,11 +299,16 @@ class Redactor:
     NAMED = re.compile(r"""(?i)((?:password|passwd|secret|token|api[_-]?key|secret[_-]?key|authorization|cookie)["']?\s*[:=]\s*["']?)(?!\*{3})[^\s"',;}&]{4,}""")
 
     def __init__(self, secrets: Iterable[str] = (), words: Iterable[str] = ()) -> None:
-        forms: set[str] = set()
+        self._values: list[str] = []
         for value in filter(None, secrets):
-            forms |= {value, urllib.parse.quote_plus(value), urllib.parse.quote(value), json.dumps(value)[1:-1]}
-        self._values = sorted(forms, key=len, reverse=True)
+            self.hide(value)
         self._words = [re.compile(rf"(?<![\w-]){re.escape(word)}(?![\w-])") for word in words if word]
+
+    def hide(self, value: str) -> str:
+        """From now on; gives it back."""
+        forms = {value, urllib.parse.quote_plus(value), urllib.parse.quote(value), json.dumps(value)[1:-1]}
+        self._values = sorted({*self._values, *forms}, key=len, reverse=True)
+        return value
 
     def __call__(self, text: Any) -> str:
         text = str(text)
@@ -331,7 +403,7 @@ def parse_only(text: str | None, known: Iterable[int]) -> list[int]:
 class State:
     """Written before each creation. The cleanup only removes what is in here."""
 
-    EMPTY: dict[str, Any] = {"ids": [], "guests": {}, "files": [], "runs": [], "plannings": [], "temporary": [], "retention": None, "verify_recommended": None, "restoring": None}
+    EMPTY: dict[str, Any] = {"ids": [], "guests": {}, "files": [], "runs": [], "plannings": [], "temporary": [], "retention": None, "verify_recommended": None, "restoring": None, "access": []}
 
     def __init__(self, path: Path) -> None:
         self.path = path
@@ -574,7 +646,7 @@ class Bench:
         self.baseline: dict[str, tuple[int, int]] | None = None
         self.run_ids: list[int] = []  # of the scenario being played
         self._place: str | None = None
-        self._spare: int | None = None  # one number for every restore: PBO gives it no backup
+        self.reserved: dict[str, int] = {}  # one number for every restore, one for every new PBO: they get no backup
         self._usb_fault: Blocking | None = None
 
     say = property(lambda self: self.console.say)
@@ -940,7 +1012,7 @@ class Bench:
 
     def _find(self, name: str) -> str | None:
         for vmid, known in self.state["guests"].items():
-            if known["name"] == NAME_PREFIX + name and int(vmid) != self._spare and self.config(known["kind"], int(vmid)):
+            if known["name"] == NAME_PREFIX + name and int(vmid) != self.reserved.get("spare") and self.config(known["kind"], int(vmid)):
                 return f"{known['kind']}/{vmid}"
         return None
 
@@ -1065,9 +1137,9 @@ class Bench:
 
     def spare(self, name: str, kind: str) -> int:
         """A free number for a restore, which gives the machine the name of its original."""
-        self._spare = self.new_guest(name, kind, self._spare)
-        self.state.set("restoring", self._spare)
-        return self._spare
+        vmid = self.reserved["spare"] = self.new_guest(name, kind, self.reserved.get("spare"))
+        self.state.set("restoring", vmid)
+        return vmid
 
     def start_restore(self, copy: str, vmid: int | None = None, *, name: str | None = None) -> int:
         """To the number `vmid`; without one, over the existing machine called `name`."""
@@ -1088,10 +1160,16 @@ class Bench:
         check(run["status"] == "success", f"the restore of {copy} succeeds", f"{run['status']}, {run['current_step']}: {run['message']}")
         return run
 
-    def interruptible_restore(self, copy: str, vmid: int) -> int:
-        """The restore of the VM, well started and not finished."""
+    def interruptible_restore(self, copy: str, vmid: int, *, written: bool = True) -> int:
+        """The restore of the VM, not finished: it wrote something, or its task has just started."""
         run_id = self.start_restore(copy, vmid)
-        run = self.follow(run_id, until=lambda run: run["restoration"]["status"] == "running" and (run["restoration"]["written_bytes"] or 0) > 0)
+
+        def under_way(run: dict[str, Any]) -> bool:
+            if written:
+                return run["restoration"]["status"] == "running" and (run["restoration"]["written_bytes"] or 0) > 0
+            return any("restore task started" in line for line in self.journal(run_id))
+
+        run = self.follow(run_id, until=under_way)
         if run["status"] not in ("pending", "running"):
             check(run["status"] == "success", "the restore starts", f"{run['status']}: {run['message']}")
             raise Skip("the restore ended before it could be interrupted: this disk is too fast")
@@ -1117,6 +1195,88 @@ class Bench:
         else:
             check_equal("what PBO says is left, and its commands", (item["outcome"], item["commands"]), ("removed", []))
         check_equal(f"what is left of machine {vmid}", (self.config("vm", vmid), self.config("ct", vmid), self.volumes(vmid)), (None, None, []))
+
+    def check_same(self, found: Any, expected: Any) -> None:
+        """Two answers of `content`."""
+        if isinstance(expected, str):
+            check_equal("checksum of the disk", found, expected)
+            return
+        check(len(expected) > 100, "the original container has files", len(expected))
+        different = sorted(name for name in expected.keys() | found.keys() if expected.get(name) != found.get(name))
+        check(not different, f"{len(expected)} identical files", f"{len(different)} differ: {different[:5]}")
+
+    def _forget_restore(self, vmid: int) -> None:
+        self.settle()  # nothing of ours goes on under this number
+        self.destroy_guest(vmid)
+
+    def check_new_number(self, original: str, copy: str) -> None:
+        kind, number = original.split("/")
+        config = self.config(kind, int(number))
+        vmid = self.spare(self.state["guests"][number]["name"].removeprefix(NAME_PREFIX), kind)
+        restored = f"{kind}/{vmid}"
+        try:
+            self.restored(copy, vmid)
+            self.check_stopped(restored)
+            self.check_same(self.content(restored), self.content(original))
+            check(self.macs(restored) and not self.macs(restored) & self.macs(original), "a new MAC address", f"{self.macs(restored)}, original {self.macs(original)}")
+            check_equal("original machine", self.config(kind, int(number)), config)
+        finally:
+            self.destroy_guest(vmid)
+            self.sync()
+
+    def check_replaced(self, guest: str, copy: str) -> None:
+        kind, vmid = guest.split("/")
+        expected, macs = self.content(guest), self.macs(guest)
+        self.state.set("restoring", int(vmid))
+        try:
+            self.change(guest)
+            check(self.content(guest) != expected, "the machine is no longer the one of its backup", "the same content")
+            self.restored(copy, name=self.state["guests"][vmid]["name"])
+            self.check_stopped(guest)
+            self.check_same(self.content(guest), expected)
+            check_equal("MAC address", self.macs(guest), macs)
+            check(self.config(kind, int(vmid)) and len(self.volumes(int(vmid))) == 1, "one volume left", self.volumes(int(vmid)))
+            self.state.set("restoring", None)
+        except Exception:  # changed, or lost: the next scenarios need a machine like its backups
+            self.settle()
+            self.destroy_guest(int(vmid))
+            raise
+
+    def check_cancelled_restore(self, copy: str) -> None:
+        """`copy`: of the VM."""
+        vmid = self.spare("vm", "vm")
+        try:
+            run_id = self.interruptible_restore(copy, vmid)
+            self.api.post(f"/external-backups/runs/{run_id}/cancel")
+            run = self.follow(run_id, timeout=600)
+            check_equal("end of the run", run["current_step"], "cancelled")
+            self.check_nothing_left(run_id, vmid)
+        finally:
+            self._forget_restore(vmid)
+
+    def check_restored_across_a_restart(self, vm: str, copy: str) -> None:
+        expected = self.content(vm)
+
+        def attempt() -> bool:
+            vmid, since = self.spare("vm", "vm"), time.time() - 1
+            try:
+                run_id = self.interruptible_restore(copy, vmid, written=False)
+                stopped = self.restart_pbo()
+                run = self.follow(run_id, timeout=1800)
+                check_equal("end of the run", (run["status"], run["restoration"]["status"]), ("success", "done"))
+                tasks = self.tasks(f"vm/{vmid}", since, "qmrestore")
+                check_equal("restore tasks", [task.get("status") for task in tasks], ["OK"])
+                self.check_stopped(f"vm/{vmid}")
+                self.check_same(self.content(f"vm/{vmid}"), expected)
+                check_equal("volumes of the machine", len(self.volumes(vmid)), 1)
+                check_equal("what PBO says is left", (run["restoration"]["commands"], run["restoration"]["clean_pending"]), ([], False))
+                if outlived := self.outlived(tasks[0], stopped):
+                    check(any("PBO follows it again" in line for line in self.journal(run_id)), "the journal says that the run goes on", "nothing about a restart")
+                return outlived
+            finally:
+                self._forget_restore(vmid)
+
+        self.across_a_restart(attempt)
 
     def follow(self, run_id: int, until: Callable[[dict[str, Any]], Any] | None = None, timeout: float = 900) -> dict[str, Any]:
         """The run once it is over, or once `until` holds."""
@@ -1209,9 +1369,91 @@ class Bench:
     def in_pbo(self, *args: str, timeout: float = 120, check: bool = True) -> Any:
         return self.sh("pct", "exec", self.env["PBO_CTID"], "--", *args, timeout=timeout, check=check)
 
-    def restart_pbo(self) -> None:
+    def restart_pbo(self) -> int:
+        """When PBO had really stopped, in whole seconds, like the end of a Proxmox task:
+        the container and this host have the same clock."""
+        begun = int(time.time())
         self.in_pbo("systemctl", "restart", "pbo.service")
+        shown = self.in_pbo("systemctl", "show", "pbo.service", "--timestamp=unix", "--property=InactiveEnterTimestamp", "--value").stdout.strip()
+        stopped = int(shown.removeprefix("@")) if re.fullmatch(r"@\d+", shown) else 0
+        check(begun <= stopped <= time.time(), "systemd says when PBO stopped", shown or "nothing")
         self.wait("PBO answers after its restart", lambda: self.api.get("/system/about"), 180)
+        return stopped
+
+    def across_a_restart(self, attempt: Callable[[], bool]) -> None:
+        """`attempt` restarts PBO during a task of Proxmox, checks the result and tidies
+        up. It says whether the task outlived PBO: only then was there something to
+        take over. PBO finishes its work while it stops, up to some seconds."""
+        for number in range(1, RESTART_TRIES + 1):
+            if attempt():
+                return
+            self.say(f"try {number} of {RESTART_TRIES}: the task ended before PBO had stopped. The result is right, but nothing was taken over")
+        raise Skip(f"nothing to take over in {RESTART_TRIES} tries: the task always ended before PBO had stopped")
+
+    @staticmethod
+    def outlived(task: dict[str, Any], stopped: int) -> bool:
+        """Whole seconds: within the same one, nobody knows which came first."""
+        return int(task["endtime"]) > stopped
+
+    # --- the PBS mode: accounts, role and storage in Proxmox ---
+    def has_access(self, what: str) -> bool:
+        if what == "token" and not self.has_access("user"):
+            return False
+        path, key, name = ACCESS[what]
+        return name in {str(item.get(key)) for item in json.loads(self.sh("pvesh", "get", path, "--output-format", "json").stdout)}
+
+    def add_access(self, what: str, *command: str) -> str:
+        """Written down first. Its output may hold a secret: it is given back, never shown."""
+        if self.has_access(what):
+            raise RuntimeError(f"{what} {ACCESS[what][2]} already exists in Proxmox: left alone")
+        self.state.add("access", what)
+        return self.sh(*command).stdout
+
+    def remove_access(self, what: str) -> None:
+        if what not in self.state["access"]:
+            raise RuntimeError(f"{what} {ACCESS[what][2]} is not in the state file: left alone")
+        if self.has_access(what):
+            if what == "storage":
+                known = json.loads(self.sh("pvesh", "get", f"/storage/{PBS_STORAGE}", "--output-format", "json").stdout)
+                if (known.get("type"), known.get("datastore")) != ("pbs", PBS_DATASTORE):
+                    raise RuntimeError(f"storage {PBS_STORAGE} is no longer the one the bench created: left alone")
+                self.sh("pvesm", "remove", PBS_STORAGE)
+            elif what == "token":
+                self.sh("pveum", "acl", "delete", "/", "--tokens", f"{PVE_USER}!{PVE_TOKEN}", "--roles", PVE_ROLE, check=False)
+                self.sh("pveum", "user", "token", "remove", PVE_USER, PVE_TOKEN)
+            elif what == "user":
+                self.sh("pveum", "acl", "delete", "/", "--users", PVE_USER, "--roles", PVE_ROLE, check=False)
+                self.sh("pveum", "user", "delete", PVE_USER)
+            else:
+                self.sh("pveum", "role", "delete", PVE_ROLE)
+            if self.has_access(what):
+                raise RuntimeError(f"{what} {ACCESS[what][2]} is still there")
+        self.state.drop("access", what)
+
+    def stop_tasks(self) -> None:
+        """The restores our PBO started: those of its token, and no other."""
+
+        def active() -> list[str]:
+            tasks = json.loads(self.sh("pvesh", "get", f"/nodes/{self.node}/tasks", "--source", "active", "--output-format", "json").stdout)
+            return [str(task["upid"]) for task in tasks if str(task.get("user")).startswith(PVE_USER) and not task.get("endtime")]
+
+        for upid in active():
+            self.sh("pvesh", "delete", f"/nodes/{self.node}/tasks/{upid}")
+        self.wait("the tasks of the new PBO are over", lambda: not active(), 120)
+
+    def pbs_steps(self) -> list[tuple[str, Callable[[], Any]]]:
+        """In this order: the PBO that could start something, what it started, what
+        Proxmox knows of the PBS, and the PBS at last."""
+
+        def named(name: str) -> list[tuple[str, Callable[[], Any]]]:
+            found = [int(vmid) for vmid, known in self.state["guests"].items() if known["name"] == NAME_PREFIX + name]
+            return [(f"machine {vmid}", lambda vmid=vmid: self.destroy_guest(vmid)) for vmid in found]
+
+        steps = named("install")
+        if self.state["access"]:
+            steps.append(("restores in progress", self.stop_tasks))
+        steps += [(f"{what} {ACCESS[what][2]}", lambda what=what: self.remove_access(what)) for what in ACCESS if what in self.state["access"]]
+        return steps + named("pbs")
 
     # --- the end ---
     def settle(self) -> None:
@@ -1236,6 +1478,8 @@ class Bench:
         """Removes what the state file holds, and nothing else. Returns the problems;
         what could not be removed stays in the file, for the next start."""
         problems: list[str] = []
+        # Scenarios 26 and 27 alone use neither the disk nor the PBO under test.
+        used = any(self.state[key] for key in ("runs", "files", "plannings", "retention")) or self.baseline is not None
 
         def attempt(what: str, action: Callable[[], Any]) -> None:
             try:
@@ -1250,24 +1494,29 @@ class Bench:
             attempt(f"planning {event_id}", lambda event_id=event_id: self.delete_planning(event_id))
         attempt("retention", self.restore_retention)
         if not keep:
-            if self.state["files"] or self.state["guests"]:
+            for what, action in self.pbs_steps():
+                attempt(what, action)
+            if used and (self.state["files"] or self.state["guests"]):
                 attempt("mount", self.mount)
-            if self.mounted():
+            if used and self.mounted():
                 attempt("logs of failed copies", self.own_logs)
                 for name in list(self.state["files"]):
                     attempt(f"backup {name}", lambda name=name: self.remove_copy(name))
                 attempt("contents", self.refresh_contents)
             for vmid in list(self.state["guests"]):
                 attempt(f"machine {vmid}", lambda vmid=vmid: self.destroy_guest(int(vmid)))
-            attempt("inventory", self.sync)
+            if used:
+                attempt("inventory", self.sync)
         for path in list(self.state["temporary"]):
             attempt(path, lambda path=path: self._drop_temporary(path))
-        attempt("disk", self.close_disk)
+        if used:
+            attempt("disk", self.close_disk)
         if not keep:  # last: closing the disk adds an eject to the history
             for run_id in list(self.state["runs"]):
                 attempt(f"history of run {run_id}", lambda run_id=run_id: self.delete_run(run_id))
         if not problems and not keep and not self.state["guests"] and not self.state["files"]:
             self.state.set("ids", [])
+            self.state.set("verify_recommended", None)
         return problems
 
     def _adopt_known(self, run_id: int) -> None:
@@ -1343,6 +1592,137 @@ def tree(root: Path) -> dict[str, tuple[Any, ...]]:
     return found
 
 
+def certificate_print(pem: str) -> str:
+    """SHA-256 of the first certificate of a file, without colons."""
+    first = re.search(r"-----BEGIN CERTIFICATE-----.+?-----END CERTIFICATE-----", pem, re.DOTALL)
+    check(first, "a certificate", "none in this file")
+    return hashlib.sha256(ssl.PEM_cert_to_DER_cert(first[0])).hexdigest()  # type: ignore[index]
+
+
+def plain(fingerprint: str) -> str:
+    return fingerprint.replace(":", "").lower()
+
+
+def colons(fingerprint: str) -> str:
+    return ":".join(fingerprint[at : at + 2] for at in range(0, len(fingerprint), 2)).upper()
+
+
+def address_towards(address: str) -> str:
+    """The address of this host, as that one sees it. Nothing is sent."""
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
+        probe.connect((address, 9))
+        return probe.getsockname()[0]
+
+
+def documented_privileges(text: str) -> str:
+    """The role PBO as an operator copies it from docs/PERMISSIONS.md."""
+    found = set(re.findall(r'^pveum role (?:add|modify) PBO --privs "([A-Za-z.,]+)"$', text, re.MULTILINE))
+    check(len(found) == 1, "one list of privileges in docs/PERMISSIONS.md", sorted(found))
+    return found.pop()
+
+
+@dataclass
+class NewPbs:
+    vmid: int
+    address: str
+    fingerprint: str
+    password: str = field(repr=False)  # of root@pam, given once to the wizard
+    token: str  # of the Proxmox storage
+    secret: str = field(repr=False)
+
+
+class PbsMode(Bench):
+    """A second PBO, disposable, in PBS mode, driven with the same tools. The machines
+    are in the common state file; the runs are its own and go with it. It uses neither
+    the PBO under test nor the USB disk."""
+
+    def __init__(self, main: Bench, vmid: int, api: Api, pbs: NewPbs) -> None:
+        super().__init__({**main.env, "PBO_CTID": str(vmid)}, api, main.state, main.console, main.bridge, main.stop, main.sh)
+        self.node, self.reserved, self.pbs = main.node, main.reserved, pbs
+        self.disk_id = None  # type: ignore[assignment]  # a restore from the datastore names no disk
+        self._place = main.place()
+        self._used_ids = main._used_ids  # type: ignore[method-assign]  # the numbers with backups on the USB disk too
+
+    def _started(self, run_id: int) -> int:
+        self.run_ids.append(run_id)
+        return run_id
+
+    def adopt(self, run_id: int) -> None:
+        """No file on the USB disk."""
+
+    def sync(self) -> None:
+        super().sync()
+        self.wait("PBO reads the backups", lambda: not self.api.post("/integrations/pbs/sync", timeout=120).get("already_running"), 120)
+
+    # --- the backups, as Proxmox lists them ---
+    def saved(self, guest: str) -> list[str]:
+        """Names like "ct/990/2026-12-26T10:00:00Z", oldest first."""
+        lines = self.sh("pvesm", "list", PBS_STORAGE, "--vmid", guest.split("/")[1]).stdout.splitlines()[1:]
+        names = [line.split()[0].removeprefix(f"{PBS_STORAGE}:backup/") for line in lines if line.strip()]
+        return sorted(name for name in names if name.startswith(guest + "/"))
+
+    def save(self, guest: str) -> str:
+        """Proxmox backs it up in this PBS; the name of the backup."""
+        before = self.saved(guest)
+        self.sh("vzdump", guest.split("/")[1], "--storage", PBS_STORAGE, "--mode", "stop", timeout=1800)
+        new = [name for name in self.saved(guest) if name not in before]
+        check_equal(f"new backups of {guest} in PBS", len(new), 1)
+        return new[0]
+
+    def need_backup(self, guest: str) -> str:
+        found = self.saved(guest)
+        return found[-1] if found else self.save(guest)
+
+    def check_seen(self, guests: list[str]) -> None:
+        """The inventory and the resources of PBO, against what Proxmox lists."""
+        machines = {f"{item['vm_type']}/{item['external_id']}": item for item in self.api.get("/vms")}
+        inventory = {item["vm_id"]: item for item in self.api.get("/integrations/pbs/inventory")}
+        for guest in guests:
+            check(guest in machines, f"{guest} in the resources", sorted(machines))
+            item = machines[guest]
+            listed = inventory.get(item["id"]) or {}
+            name, taken = self.state["guests"][guest.split("/")[1]]["name"], timestamp(self.saved(guest)[-1].rpartition("/")[2])
+            check_equal(f"{guest} in the resources", (item["name"], timestamp(item["last_backup_at"] or "1970-01-01T00:00:00Z")), (name, taken))
+            check_equal(f"{guest} in the inventory", (listed.get("name"), listed.get("protected"), timestamp(listed.get("last_backup_at") or "1970-01-01T00:00:00Z")), (name, True, taken))
+            offered = [copy["copy"] for copy in self.api.get(f"/restores/copies?guest={guest}") if copy["restorable"]]
+            check_equal(f"backups of {guest} offered for a restore", sorted(offered), self.saved(guest))
+
+    # --- restores ---
+    def verifications(self) -> dict[str, str]:
+        """The verifications PBS did, asked to PBS itself: task -> its end."""
+        listed = self.sh("pct", "exec", str(self.pbs.vmid), "--", "proxmox-backup-manager", "task", "list", "--all", "true", "--output-format", "json").stdout
+        return {task["upid"]: str(task.get("status")) for task in json.loads(listed) if str(task.get("worker_type")).startswith("verif")}
+
+    def check_verified_then_replaced(self, guest: str, copy: str) -> None:
+        before = self.verifications()
+        self.check_replaced(guest, copy)
+        done = [status for upid, status in self.verifications().items() if upid not in before]
+        check_equal(f"verifications of PBS before {guest} was replaced", done, ["OK"])
+
+    def damage(self, copy: str) -> None:
+        if not re.fullmatch(r"ct/\d{3}/[0-9TZ:-]+", copy):
+            raise ValueError(copy)
+        self.sh("pct", "exec", str(self.pbs.vmid), "--", "python3", "-I", "-c", DAMAGE, f"/srv/{PBS_DATASTORE}", copy)
+
+    def check_damaged(self, guest: str) -> None:
+        """A backup PBS has not read yet, so that only the verification can find it. The
+        other backups of this machine share its content: they are damaged too."""
+        copy, vmid, since = self.save(guest), guest.split("/")[1], time.time() - 1
+        name, config, content = self.state["guests"][vmid]["name"], self.config("ct", int(vmid)), self.content(guest)
+        self.damage(copy)
+        run = self.follow(self.start_restore(copy, name=name), timeout=1800)
+        check_equal("end of the run", (run["status"], run["current_step"]), ("failed", "restore_copy_damaged"))
+        check_equal("restore tasks of Proxmox", self.tasks(guest, since, "vzrestore"), [])
+        check_equal("machine to replace", self.config("ct", int(vmid)), config)
+        self.check_same(self.content(guest), content)
+        spare = self.spare(name.removeprefix(NAME_PREFIX), "ct")
+        try:
+            check_equal("the damaged backup to a new number", self.refusal(copy, spare), "copy_damaged")
+            check_equal("the damaged backup over the machine", self.refusal(copy, name=name), "copy_damaged")
+        finally:
+            self._forget_restore(spare)
+
+
 # --- scenarios ----------------------------------------------------------------------------------------
 
 SCENARIOS: dict[int, tuple[str, Callable[..., None]]] = {}
@@ -1362,6 +1742,8 @@ class Scenarios(Bench):
     """Each one prepares what it needs: any of them can be played alone."""
 
     sha = ""
+    _pbs: PbsMode | None = None
+    _pbs_reason = ""  # why there is none
 
     def download(self) -> tuple[Path, Path]:
         """The archive of the commit, and the sums of what an installation must hold."""
@@ -1570,15 +1952,27 @@ class Scenarios(Bench):
     def restart_during_copy(self) -> None:
         vm = self.machine()
         self.mount()
-        before, since = self.copies(vm), time.time() - 1
-        run_id = self.interruptible(vm)
-        self.restart_pbo()
-        run = self.follow(run_id)
-        check_equal("end of the run", (run["status"], [item["status"] for item in run["machines"]]), ("success", ["done"]))
-        check(any("PBO restarted" in line for line in self.journal(run_id)), "the journal says that the run goes on", "nothing about a restart")
-        tasks = self.tasks(vm, since)
-        check_equal("vzdump tasks", [task.get("status") for task in tasks], ["OK"])
-        check_equal("new copies", len([name for name in self.copies(vm) if name not in before]), 1)
+
+        def attempt() -> bool:
+            before, since = self.copies(vm), time.time() - 1
+            run_id = self.interruptible(vm)
+            stopped = self.restart_pbo()
+            run = self.follow(run_id)
+            check_equal("end of the run", (run["status"], [item["status"] for item in run["machines"]]), ("success", ["done"]))
+            tasks = self.tasks(vm, since)
+            check_equal("vzdump tasks", [task.get("status") for task in tasks], ["OK"])
+            new = [name for name in self.copies(vm) if name not in before]
+            check_equal("new copies", len(new), 1)
+            self.check_no_debris()
+            check_equal("lock of the VM", self.lock_of(vm), None)
+            if self.outlived(tasks[0], stopped):
+                check(any("PBO restarted" in line for line in self.journal(run_id)), "the journal says that the run goes on", "nothing about a restart")
+                return True
+            self.remove_copy(new[0])
+            self.refresh_contents()
+            return False
+
+        self.across_a_restart(attempt)
 
     @scenario(10, "Planning due while the disk is locked and PBO restarts: exactly one run")
     def planning(self) -> None:
@@ -1661,15 +2055,6 @@ class Scenarios(Bench):
         finally:
             self.destroy_guest(vmid)
 
-    def check_same(self, found: Any, expected: Any) -> None:
-        """Two answers of `content`."""
-        if isinstance(expected, str):
-            check_equal("checksum of the disk", found, expected)
-            return
-        check(len(expected) > 100, "the original container has files", len(expected))
-        different = sorted(name for name in expected.keys() | found.keys() if expected.get(name) != found.get(name))
-        check(not different, f"{len(expected)} identical files", f"{len(different)} differ: {different[:5]}")
-
     @scenario(14, "Eject refused while the disk is used, then accepted; a quick replug is enough")
     def eject_in_use(self) -> None:
         self.mount()
@@ -1697,21 +2082,8 @@ class Scenarios(Bench):
 
     # --- restores made by PBO ---
     def _to_new_number(self, original: str) -> None:
-        kind = original.split("/")[0]
         self.need_copies([original])
-        config = self.config(kind, int(original.split("/")[1]))
-        name = self.state["guests"][original.split("/")[1]]["name"].removeprefix(NAME_PREFIX)
-        vmid = self.spare(name, kind)
-        restored = f"{kind}/{vmid}"
-        try:
-            self.restored(self.verified(original)[-1], vmid)
-            self.check_stopped(restored)
-            self.check_same(self.content(restored), self.content(original))
-            check(self.macs(restored) and not self.macs(restored) & self.macs(original), "a new MAC address", f"{self.macs(restored)}, original {self.macs(original)}")
-            check_equal("original machine", self.config(kind, int(original.split("/")[1])), config)
-        finally:
-            self.destroy_guest(vmid)
-            self.sync()
+        self.check_new_number(original, self.verified(original)[-1])
 
     @scenario(15, "Container restored by PBO to a new number: same files, new MAC address, stopped")
     def restore_container(self) -> None:
@@ -1727,22 +2099,7 @@ class Scenarios(Bench):
         self.need_copies([a, vm])
         self._replace_refused(a)
         for guest in (a, vm):
-            kind, vmid = guest.split("/")
-            copy, expected, macs = self.verified(guest)[-1], self.content(guest), self.macs(guest)
-            self.state.set("restoring", int(vmid))
-            try:
-                self.change(guest)
-                check(self.content(guest) != expected, "the machine is no longer the one of its backup", "the same content")
-                self.restored(copy, name=self.state["guests"][vmid]["name"])
-                self.check_stopped(guest)
-                self.check_same(self.content(guest), expected)
-                check_equal("MAC address", self.macs(guest), macs)
-                check(self.config(kind, int(vmid)) and len(self.volumes(int(vmid))) == 1, "one volume left", self.volumes(int(vmid)))
-                self.state.set("restoring", None)
-            except Exception:  # changed, or lost: the next scenarios need a machine like its backups
-                self.settle()
-                self.destroy_guest(int(vmid))
-                raise
+            self.check_replaced(guest, self.verified(guest)[-1])
 
     def _replace_refused(self, guest: str) -> None:
         vmid = guest.split("/")[1]
@@ -1780,42 +2137,19 @@ class Scenarios(Bench):
         finally:
             self._forget_restore(vmid)
 
-    def _forget_restore(self, vmid: int) -> None:
-        self.settle()  # nothing of ours goes on under this number
-        self.destroy_guest(vmid)
-
     @scenario(19, "PBO restarted during a restore: one single task, the run goes on")
     def restart_during_restore(self) -> None:
         vm = self.machine()
         self.need_copies([vm])
-        vmid, since = self.spare("vm", "vm"), time.time() - 1
-        try:
-            run_id = self.interruptible_restore(self.verified(vm)[-1], vmid)
-            self.restart_pbo()
-            run = self.follow(run_id, timeout=1800)
-            check_equal("end of the run", (run["status"], run["restoration"]["status"]), ("success", "done"))
-            check(any("PBO follows it again" in line for line in self.journal(run_id)), "the journal says that the run goes on", "nothing about a restart")
-            check_equal("restore tasks", [task.get("status") for task in self.tasks(f"vm/{vmid}", since, "qmrestore")], ["OK"])
-            self.check_stopped(f"vm/{vmid}")
-            self.check_same(self.content(f"vm/{vmid}"), self.content(vm))
-        finally:
-            self._forget_restore(vmid)
+        self.check_restored_across_a_restart(vm, self.verified(vm)[-1])
 
     @scenario(20, "Cancelled during a restore: nothing left")
     def cancel_restore(self) -> None:
         vm = self.machine()
         self.need_copies([vm])
         copies, sums = self.copies(), self.verified()
-        vmid = self.spare("vm", "vm")
-        try:
-            run_id = self.interruptible_restore(self.verified(vm)[-1], vmid)
-            self.api.post(f"/external-backups/runs/{run_id}/cancel")
-            run = self.follow(run_id, timeout=600)
-            check_equal("end of the run", run["current_step"], "cancelled")
-            self.check_nothing_left(run_id, vmid)
-            self.check_intact(copies, sums)
-        finally:
-            self._forget_restore(vmid)
+        self.check_cancelled_restore(self.verified(vm)[-1])
+        self.check_intact(copies, sums)
 
     @scenario(21, "Machine deleted from Proxmox: restored to its former number")
     def restore_deleted(self) -> None:
@@ -1958,17 +2292,17 @@ class Scenarios(Bench):
             f"mkdir -m 0700 {RELEASES_DIR} && echo v0.0.1 >/opt/pbo/VERSION && echo RELEASES_URL={RELEASES_URL} >>/etc/pbo/update.conf && "
             f"systemd-run --quiet --unit=pbo-e2e-releases python3 -I -m http.server 8099 --bind 127.0.0.1 --directory {RELEASES_DIR}"
         )
-        self.sh("pct", "exec", str(vmid), "--", "sh", "-c", setup)
+        self.inside(vmid, "sh", "-c", setup)
 
     def publish(self, vmid: int, tag: str, kind: str, schema: str) -> None:
-        self.sh("pct", "exec", str(vmid), "--", "python3", "-I", "-c", MAKE_RELEASE, RELEASES_DIR, tag, kind, schema, timeout=300)
+        self.inside(vmid, "python3", "-I", "-c", MAKE_RELEASE, RELEASES_DIR, tag, kind, schema, timeout=300)
 
     def update_facts(self, vmid: int) -> dict[str, str]:
-        lines = self.sh("pct", "exec", str(vmid), "--", "sh", "-c", UPDATE_FACTS, timeout=300).stdout.splitlines()
+        lines = self.inside(vmid, "sh", "-c", UPDATE_FACTS, timeout=300).stdout.splitlines()
         return {key: value.strip() for key, _, value in (line.partition("=") for line in lines)}
 
     def update_journal(self, vmid: int) -> str:
-        return self.sh("pct", "exec", str(vmid), "--", "tail", "-n", "60", "/var/lib/pbo-update/update.log", check=False).stdout
+        return self.inside(vmid, "tail", "-n", "60", "/var/lib/pbo-update/update.log", check=False).stdout
 
     @staticmethod
     def _setup_refusal(new: Api) -> str | None:
@@ -1983,63 +2317,286 @@ class Scenarios(Bench):
         return {path: hashlib.sha256(Path(path).read_bytes()).hexdigest() for path in ("/etc/pbo-agent/agent.env", "/etc/pve/user.cfg")}
 
     def started_at(self, vmid: int) -> str:
-        return self.sh("pct", "exec", str(vmid), "--", "systemctl", "show", "pbo.service", "--property=InvocationID", "--value").stdout.strip()
+        return self.inside(vmid, "systemctl", "show", "pbo.service", "--property=InvocationID", "--value").stdout.strip()
 
     def restart_new_pbo(self, vmid: int) -> None:
-        self.sh("pct", "exec", str(vmid), "--", "systemctl", "restart", "pbo.service")
+        self.inside(vmid, "systemctl", "restart", "pbo.service")
 
-    def _need_room(self) -> str:
-        """The template to use; Skip when this host cannot take one more PBO."""
+    def _need_room(self, mib: int = NEW_PBO_MIB, gib: int = NEW_PBO_GIB) -> str:
+        """The template to use; Skip when this host cannot take so much more."""
         free = int(re.search(r"^MemAvailable:\s+(\d+) kB", MEMINFO.read_text(encoding="ascii"), re.MULTILINE)[1]) // 1024  # type: ignore[index]
-        if free < NEW_PBO_MIB + 256:
-            raise Skip(f"not enough memory: {free} MiB available, {NEW_PBO_MIB + 256} needed")
+        if free < mib + 256:
+            raise Skip(f"not enough memory: {free} MiB available, {mib + 256} needed")
         rows = [line.split() for line in self.sh("pvesm", "status", "--storage", self.place()).stdout.splitlines()[1:]]
         room = int(rows[0][5]) // 1024**2
-        if room < NEW_PBO_GIB + 1:
-            raise Skip(f"not enough room on {self.place()}: {room} GiB free, {NEW_PBO_GIB + 1} needed")
+        if room < gib + 1:
+            raise Skip(f"not enough room on {self.place()}: {room} GiB free, {gib + 1} needed")
         templates = [name for _, name in self.templates() if "/debian-13-standard" in name]
         if not templates:
             raise Skip(f"no template of Debian 13 for {self.architecture()}: {self.get_template()}")
         return max(templates, key=lambda name: [int(number) for number in re.findall(r"\d+", name.partition("debian-13-standard_")[2].rpartition("_")[0])])
 
-    def install_pbo(self) -> tuple[int, Api]:
-        """Installs PBO from the commit, with its own script, in a new container."""
-        template = self._need_room()
-        source, manifest = self.download()
+    def inside(self, vmid: int, *args: str, timeout: float = 120, check: bool = True) -> Any:
+        return self.sh("pct", "exec", str(vmid), "--", *args, timeout=timeout, check=check)
+
+    def push(self, vmid: int, path: Path, target: str) -> None:
+        self.sh("pct", "push", str(vmid), str(path), target, "--perms", "600")
+
+    def push_secret(self, vmid: int, text: str, target: str) -> None:
+        """Through a file only root reads: never in the arguments of a command."""
+        path = WORK / "secret"
+        self.state.add("temporary", str(path))
+        with os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w", encoding="utf-8") as file:
+            file.write(text)
+        try:
+            self.push(vmid, path, target)
+        finally:
+            self._drop_temporary(str(path))
+
+    def start_container(self, name: str, template: str, mib: int, gib: int) -> int:
+        """A container of Debian that runs, with a network. One number for each name."""
+        known = self.reserved.get(name)
+        if str(known) in self.state["guests"]:  # of a scenario that failed
+            self.destroy_guest(int(known))  # type: ignore[arg-type]
         # Where the PBO under test is: an address of the same network is reachable from here.
         net = self.config("ct", int(self.env["PBO_CTID"])) or {}
         found = re.search(r"\bbridge=([\w.-]+)", net.get("net0", ""))
-        vmid = self.new_guest("install", "ct")
-        self.say(f"installing PBO in container {vmid}", quiet=True)
+        vmid = self.reserved[name] = self.new_guest(name, "ct", known)
         self.sh(
-            "pct", "create", str(vmid), template, "--hostname", NAME_PREFIX + "install", "--rootfs", f"{self.place()}:{NEW_PBO_GIB}",
-            "--memory", str(NEW_PBO_MIB), "--swap", "512", "--cores", "2", "--unprivileged", "1", "--features", "nesting=1", "--onboot", "0",
+            "pct", "create", str(vmid), template, "--hostname", NAME_PREFIX + name, "--rootfs", f"{self.place()}:{gib}",
+            "--memory", str(mib), "--swap", "512", "--cores", "2", "--unprivileged", "1", "--features", "nesting=1", "--onboot", "0",
             "--net0", f"name=eth0,bridge={found[1] if found else self.bridge_name()},ip=dhcp", timeout=300,
         )  # fmt: skip
         self.sh("pct", "start", str(vmid))
-
-        def inside(*args: str, timeout: float = 120, check: bool = True) -> Any:
-            return self.sh("pct", "exec", str(vmid), "--", *args, timeout=timeout, check=check)
-
         try:
-            self.wait("network of the new container", lambda: inside("getent", "hosts", "deb.debian.org", check=False).returncode == 0, 120, every=3)
+            self.wait("network of the new container", lambda: self.inside(vmid, "getent", "hosts", "deb.debian.org", check=False).returncode == 0, 120, every=3)
         except CheckFailed:
             raise Skip("the new container got no network (address by DHCP, then DNS)") from None
+        return vmid
+
+    def address_of(self, vmid: int) -> str:
+        return self.inside(vmid, "hostname", "-I").stdout.split()[0]
+
+    def install_pbo(self, mode: str = "direct", template: str | None = None) -> tuple[int, Api]:
+        """Installs PBO from the commit, with its own script, in a new container."""
+        template = template or self._need_room()
+        source, manifest = self.download()
+        self.say("installing PBO in a new container", quiet=True)
+        vmid = self.start_container("install", template, NEW_PBO_MIB, NEW_PBO_GIB)
         installer = WORK / "pbo-install.sh"
         self.state.add("temporary", str(installer))
-        with tarfile.open(source) as archive:
-            member = next(item for item in archive if item.name.partition("/")[2] == "scripts/install/pbo-install.sh")
-            installer.write_bytes(archive.extractfile(member).read())  # type: ignore[union-attr]
+        installer.write_bytes(self.from_source("scripts/install/pbo-install.sh"))
         for path, name in ((source, "pbo.tar.gz"), (manifest, "pbo.sums"), (installer, "pbo-install.sh")):
-            self.sh("pct", "push", str(vmid), str(path), f"/root/{name}")
-        done = inside("env", "HOME=/root", "PBO_BACKUP_MODE=direct", "bash", "/root/pbo-install.sh", "--tarball", "/root/pbo.tar.gz", timeout=1500, check=False)
+            self.push(vmid, path, f"/root/{name}")
+        done = self.inside(vmid, "env", "HOME=/root", f"PBO_BACKUP_MODE={mode}", "bash", "/root/pbo-install.sh", "--tarball", "/root/pbo.tar.gz", timeout=1500, check=False)
         self.say(done.stdout, quiet=True)
         check(done.returncode == 0, "the installation ends well", one_line(" | ".join(done.stdout.splitlines()[-4:])))
-        sums = inside("sh", "-c", "cd /opt/pbo && sha256sum -c --quiet /root/pbo.sums", check=False)
+        sums = self.inside(vmid, "sh", "-c", "cd /opt/pbo && sha256sum -c --quiet /root/pbo.sums", check=False)
         check(sums.returncode == 0, "the installed files are the ones of the commit", one_line(sums.stdout))
-        address = inside("hostname", "-I").stdout.split()[0]
-        fingerprint = inside("openssl", "x509", "-in", "/etc/pbo/tls/cert.pem", "-noout", "-fingerprint", "-sha256").stdout.strip().partition("=")[2]
-        return vmid, Api(f"https://{address}", fingerprint, "e2e", secrets.token_urlsafe(24))
+        fingerprint = certificate_print(self.inside(vmid, "cat", "/etc/pbo/tls/cert.pem").stdout)
+        return vmid, Api(f"https://{self.address_of(vmid)}", fingerprint, "e2e", self.new_secret())
+
+    @staticmethod
+    def from_source(path: str) -> bytes:
+        """A file of the commit, from the archive already downloaded."""
+        with tarfile.open(WORK / "source.tar.gz") as archive:
+            member = next(item for item in archive if item.name.partition("/")[2] == path)
+            return archive.extractfile(member).read()  # type: ignore[union-attr]
+
+    def new_secret(self) -> str:
+        return self.console.redact.hide(secrets.token_urlsafe(24))
+
+    # --- the PBS mode, in two disposable containers ---
+    def others(self) -> dict[str, Any]:
+        """What the scenarios 26 and 27 must leave alone: the pairing of the agent, the
+        accounts and the storages of others. Only compared, never shown."""
+        accounts = [line for line in Path("/etc/pve/user.cfg").read_text(encoding="utf-8").splitlines() if line and PVE_USER not in line and PVE_ROLE not in line]
+        storages = json.loads(self.sh("pvesh", "get", "/storage", "--output-format", "json").stdout)
+        kept = [{key: value for key, value in item.items() if key != "digest"} for item in storages if item["storage"] != PBS_STORAGE]
+        facts = {"agent": Path("/etc/pbo-agent/agent.env").read_text(encoding="utf-8"), "accounts": sorted(accounts), "storages": sorted(kept, key=lambda item: item["storage"])}
+        return {key: hashlib.sha256(json.dumps(value, sort_keys=True).encode()).hexdigest() for key, value in facts.items()}
+
+    def pbs_mode(self) -> PbsMode:
+        """The new PBO connected to the new PBS: made once, for 26 and 27."""
+        if self._pbs is None:
+            if self._pbs_reason:
+                raise Skip(self._pbs_reason)
+            self._pbs_reason = "the PBS mode could not be installed (scenario 26)"
+            try:
+                self._pbs = self._build_pbs_mode()
+            except Skip as exc:
+                self._pbs_reason = str(exc)
+                raise
+            except Exception:
+                self.new_journals()
+                raise
+        return self._pbs
+
+    def new_journals(self) -> None:
+        """The containers go: what they say stays in our log, without the secrets."""
+        for name, unit in (("install", "pbo*"), ("pbs", "proxmox-backup*")):
+            vmid = self.reserved.get(name)
+            if str(vmid) in self.state["guests"]:
+                lines = attempted(lambda vmid=vmid, unit=unit: self.inside(vmid, "journalctl", "--no-pager", "--lines=80", f"--unit={unit}", check=False).stdout.splitlines())
+                self.say("\n".join(f"[{name}] {line}" for line in lines if '" 200' not in line), quiet=True)
+
+    def _build_pbs_mode(self) -> PbsMode:
+        machines = sum(1 for name in ("a", "vm") if not self._find(name))
+        template = self._need_room(NEW_PBO_MIB + NEW_PBS_MIB, NEW_PBO_GIB + NEW_PBS_GIB + 2 * (machines + 1))  # and the one restored
+        pbs = self.install_pbs(template)
+        vmid, api = self.install_pbo("pbs", template)
+        self.finish_wizard(vmid, api, pbs)
+        self.add_pbs_storage(pbs)
+        return PbsMode(self, vmid, api, pbs)
+
+    def install_pbs(self, template: str) -> NewPbs:
+        """From the official packages of Proxmox, with a datastore on its own disk."""
+        key = WORK / "proxmox.gpg"
+        self.state.add("temporary", str(key))
+        with urllib.request.urlopen(urllib.request.Request(PROXMOX_KEY, headers={"User-Agent": "pbo-e2e"}), timeout=60) as answer:
+            key.write_bytes(answer.read(MIB))
+        check_equal("checksum of the key of Proxmox, as documented", hashlib.sha256(key.read_bytes()).hexdigest(), PROXMOX_KEY_SHA256)
+        self.say("installing PBS in a new container", quiet=True)
+        vmid = self.start_container("pbs", template, NEW_PBS_MIB, NEW_PBS_GIB)
+        self.push(vmid, key, "/usr/share/keyrings/pbo-e2e-proxmox.gpg")
+        self.inside(vmid, "chmod", "644", "/usr/share/keyrings/pbo-e2e-proxmox.gpg")  # read by the user _apt
+        password = self.new_secret()
+        self.push_secret(vmid, f"root:{password}\n", "/root/pbo-e2e.secret")
+        done = self.inside(vmid, "sh", "-c", INSTALL_PBS, timeout=1500, check=False)
+        self.say(done.stdout, quiet=True)
+        check(done.returncode == 0, "PBS is installed from the packages of Proxmox", one_line(" | ".join(done.stdout.splitlines()[-4:])))
+        token = f"{PBS_USER}!pve"
+        made = self.inside(vmid, "proxmox-backup-manager", "user", "generate-token", PBS_USER, "pve").stdout
+        secret = self.console.redact.hide(json.loads(made[made.index("{") : made.rindex("}") + 1])["value"])
+        for owner in (PBS_USER, token):  # a token has the rights both of them have
+            self.inside(vmid, "proxmox-backup-manager", "acl", "update", f"/datastore/{PBS_DATASTORE}", "DatastorePowerUser", "--auth-id", owner)
+        address = self.address_of(vmid)
+
+        def answers() -> bool:
+            with contextlib.suppress(OSError), socket.create_connection((address, 8007), timeout=5):
+                return True
+            return False
+
+        self.wait("PBS answers", answers, 120)
+        return NewPbs(vmid, address, certificate_print(self.inside(vmid, "cat", "/etc/proxmox-backup/proxy.pem").stdout), password, token, secret)
+
+    def proxmox_token(self) -> tuple[str, str]:
+        """A user and its token, with exactly the rights of docs/PERMISSIONS.md."""
+        privileges = documented_privileges(self.from_source("docs/PERMISSIONS.md").decode("utf-8"))
+        self.add_access("role", "pveum", "role", "add", PVE_ROLE, "--privs", privileges)
+        self.add_access("user", "pveum", "user", "add", PVE_USER, "--comment", "PBO e2e bench")
+        made = json.loads(self.add_access("token", "pveum", "user", "token", "add", PVE_USER, PVE_TOKEN, "--privsep", "1", "--output-format", "json"))
+        secret = self.console.redact.hide(made["value"])
+        self.sh("pveum", "acl", "modify", "/", "--users", PVE_USER, "--roles", PVE_ROLE)
+        self.sh("pveum", "acl", "modify", "/", "--tokens", f"{PVE_USER}!{PVE_TOKEN}", "--roles", PVE_ROLE)
+        return f"{PVE_USER}!{PVE_TOKEN}", secret
+
+    def add_pbs_storage(self, pbs: NewPbs) -> None:
+        self.add_access(
+            "storage", "pvesm", "add", "pbs", PBS_STORAGE, "--server", pbs.address, "--datastore", PBS_DATASTORE, "--username", pbs.token,
+            "--password", pbs.secret, "--fingerprint", colons(pbs.fingerprint), "--content", "backup", "--nodes", self.node,
+        )  # fmt: skip
+
+    def finish_wizard(self, vmid: int, new: Api, pbs: NewPbs) -> None:
+        """The first-run wizard to its end, with the real API of Proxmox and of this PBS."""
+        new.call("POST", "/setup/admin", {"username": new.username, "password": new.password, "language": "en", "timezone": "Europe/Paris"}, public=True)
+        check_equal("PBO_BACKUP_MODE only preselects", new.get("/setup/progress")["preselected_mode"], "pbs")
+        check_equal("mode chosen", new.post("/setup/mode", {"mode": "pbs"})["backup_mode"], "pbs")
+        self.pair_new_agent(vmid, new)
+
+        token, secret = self.proxmox_token()
+        proxmox = {"api_url": f"https://{address_towards(pbs.address)}:8006", "token_id": token, "token_secret": secret}
+        seen = new.post("/setup/proxmox/test", proxmox)
+        check_equal("Proxmox before its certificate is trusted", (seen["trust_required"], seen["nodes"]), (True, []))
+        check_equal("fingerprint of Proxmox", plain(seen["fingerprint"]), certificate_print(self.proxmox_certificate()))
+        proxmox["fingerprint"] = seen["fingerprint"]
+        check(self.node in new.post("/setup/proxmox/test", proxmox)["nodes"], f"the token sees the node {self.node}", "it does not")
+        new.call("PUT", "/setup/proxmox", {**proxmox, "node_name": self.node})
+
+        url = f"https://{pbs.address}:8007"
+        shown = new.post("/setup/pbs/fingerprint", {"api_url": url})["fingerprint"]
+        check_equal("fingerprint of PBS", plain(shown), pbs.fingerprint)
+        given = new.post("/setup/pbs/provision", {"api_url": url, "fingerprint": shown, "fingerprint_confirmed": True, "password": pbs.password}, timeout=180)
+        check_equal("token and datastores on PBS", (given["token_id"], [item["name"] for item in given["datastores"]]), ("pbo@pbs!pbo", [PBS_DATASTORE]))
+        new.call("PUT", "/setup/pbs/datastore", {"datastore": PBS_DATASTORE})
+
+        checks = {item["key"]: item["code"] or item["status"] for item in new.get("/setup/checks")}
+        check_equal("last checks", checks, dict.fromkeys(("pve", "pve_rights", "agent", "agent_version", "pbs", "pbs_rights", "clock"), "ok"))
+        check_equal("end of the wizard", new.post("/setup/complete", timeout=120)["completed"], True)
+        check_equal("mode in use", new.get("/system/version")["backup_mode"], "pbs")
+
+    def pair_new_agent(self, vmid: int, new: Api) -> None:
+        """The wizard only ends with an agent that answers, and the one of this host
+        serves the PBO under test. A second one, of the same commit, runs inside the
+        container: it answers the new PBO, and drives nothing."""
+        self.inside(vmid, "sh", "-c", UNPACK_AGENT)
+        fingerprint = certificate_print(self.inside(vmid, "cat", f"{AGENT_DIR}/cert.pem").stdout)
+        code = new.post("/agents/pairing")["code"]
+        body = {"code": code, "role": "host", "hostname": NAME_PREFIX + "install", "base_url": f"https://{self.address_of(vmid)}:{AGENT_PORT}", "fingerprint": colons(fingerprint)}
+        given = new.call("POST", "/agents/register", body, public=True)
+        values = {
+            "PYTHONPATH": f"{AGENT_DIR}/src", "AGENT_REPO_PATH": AGENT_DIR, "AGENT_STATE_DIR": f"{AGENT_DIR}/state", "AGENT_ROLE": "host",
+            "AGENT_HOSTNAME": body["hostname"], "AGENT_SERVER_HOST": "0.0.0.0", "AGENT_SERVER_PORT": str(AGENT_PORT),
+            "AGENT_TLS_CERT_FILE": f"{AGENT_DIR}/cert.pem", "AGENT_TLS_KEY_FILE": f"{AGENT_DIR}/key.pem", "AGENT_API_BASE_URL": given["api_base_url"],
+            "AGENT_API_FINGERPRINT": given["app_fingerprint"] or "", "AGENT_SERVER_TOKEN": self.console.redact.hide(given["agent_token"]),
+            "AGENT_CALLBACK_TOKEN": self.console.redact.hide(given["callback_token"]),
+        }  # fmt: skip
+        self.push_secret(vmid, "".join(f"{key}={value}\n" for key, value in values.items()), f"{AGENT_DIR}/agent.env")
+        run = ("systemd-run", "--quiet", f"--property=EnvironmentFile={AGENT_DIR}/agent.env", f"--property=WorkingDirectory={AGENT_DIR}")
+        program = ("/opt/pbo/.venv/bin/python", "-m", "agent.main")
+        self.inside(vmid, *run, "--unit=pbo-e2e-agent", *program, "serve")
+        self.inside(vmid, *run, "--wait", "--unit=pbo-e2e-agent-heartbeat", *program, "heartbeat")
+        self.wait("the new PBO hears its agent", lambda: new.get("/setup/agent")["connected"], 60, observed=lambda: new.get("/setup/agent"))
+
+    @staticmethod
+    def proxmox_certificate() -> str:
+        """The one of the web interface: its own when the operator gave one."""
+        own, made = Path("/etc/pve/local/pveproxy-ssl.pem"), Path("/etc/pve/local/pve-ssl.pem")
+        return (own if own.exists() else made).read_text(encoding="ascii")
+
+    @scenario(26, "Installation with PBS: the wizard to its end, two machines backed up and seen with their dates")
+    def pbs_installation(self) -> None:
+        others = self.others()
+        side = self.pbs_mode()
+        try:
+            guests = [side.container("a"), side.machine()]
+            for guest in guests:
+                side.save(guest)
+            side.sync()
+            side.check_seen(guests)
+            check_equal("pairing of the agent, accounts and storages of others", self.others(), others)
+        except Exception:
+            self.new_journals()
+            raise
+
+    @scenario(27, "Restores from PBS: new number, replacement, cancellation, restart of PBO, damaged backup refused")
+    def pbs_restores(self) -> None:
+        others = self.others()
+        side = self.pbs_mode()
+        try:
+            ct, vm = side.container("a"), side.machine()
+            copies = {guest: side.need_backup(guest) for guest in (ct, vm)}
+            side.sync()
+            for guest, copy in copies.items():
+                side.check_new_number(guest, copy)
+            check_equal("wrong name", side.refusal(copies[ct], name=self.state["guests"][ct.split("/")[1]]["name"] + "x"), "name_mismatch")
+            for guest, copy in copies.items():
+                side.check_verified_then_replaced(guest, copy)
+            side.check_cancelled_restore(copies[vm])
+            side.check_damaged(ct)
+            # Last: only this one may prove nothing (Skip), once the others have passed.
+            side.check_restored_across_a_restart(vm, copies[vm])
+        except Exception:
+            with contextlib.suppress(Exception):
+                side.settle()
+            for run_id in side.run_ids[-2:]:
+                self.say("\n".join(attempted(lambda run_id=run_id: side.journal(run_id))), quiet=True)
+            self.new_journals()
+            raise
+        self._pbs = None
+        for _, action in self.pbs_steps():
+            action()
+        check_equal("pairing of the agent, accounts and storages of others", self.others(), others)
 
 
 # --- a whole session --------------------------------------------------------------------------------------
@@ -2176,7 +2733,7 @@ def session(bench: Scenarios, numbers: list[int], keep: bool, log: Path) -> int:
     verdict = "FAIL" if count["FAIL"] else "STOPPED" if stopped else "PASS"
     version = attempted(lambda: [bench.api.get("/system/about")["version"]])
     head = [
-        f"PBO e2e, direct mode: {verdict} ({count['PASS']} passed, {count['FAIL']} failed, {count['SKIP']} skipped) in {duration(time.monotonic() - started)}",
+        f"PBO e2e: {verdict} ({count['PASS']} passed, {count['FAIL']} failed, {count['SKIP']} skipped) in {duration(time.monotonic() - started)}",
         f"commit {bench.sha or 'not given'}, installed {version[0] if version else 'unknown'}" + ("" if 1 in numbers else " (update not played: the installed version was tested)"),
     ]
     tail = [f"cleanup: {'kept on request (--keep)' if keep else 'incomplete' if problems else 'done'}; archive on the test host: {archive}"]
@@ -2201,7 +2758,7 @@ def check_baseline(bench: Scenarios) -> Result:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="End-to-end bench of PBO, direct mode (docs/E2E.md)")
+    parser = argparse.ArgumentParser(description="End-to-end bench of PBO (docs/E2E.md)")
     parser.add_argument("--sha", default="", help="full commit to install and test")
     parser.add_argument("--only", help="numbers separated by commas")
     parser.add_argument("--list", action="store_true", help="the scenarios")
@@ -2243,10 +2800,10 @@ def main(argv: list[str] | None = None) -> int:
                     return 1 if problems else 0
                 except (Refused, ApiDown, ApiError) as exc:
                     console.say(REPORT_MARK)
-                    console.say(f"PBO e2e, direct mode: NOT RUN: {exc}")
+                    console.say(f"PBO e2e: NOT RUN: {exc}")
                     return 3
     except Refused as exc:
-        print(f"{REPORT_MARK}\nPBO e2e, direct mode: NOT RUN: {redact(exc)}", flush=True)
+        print(f"{REPORT_MARK}\nPBO e2e: NOT RUN: {redact(exc)}", flush=True)
         return 3
 
 

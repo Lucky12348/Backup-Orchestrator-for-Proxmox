@@ -2,6 +2,7 @@
 
 Standard library only: scripts/install/pbo-update.sh runs this file by itself
 (`python3 -I versions.py pick stable < releases.json`).
+scripts/install/pbo-install.sh carries an exact copy: change both.
 
 "v1.0.0-beta.2" < "v1.0.0-beta.10" < "v1.0.0" (semver order). Anything else
 ("main@1a2b3c4", "local-…") is not a release: it has no order.

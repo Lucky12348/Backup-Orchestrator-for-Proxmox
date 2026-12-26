@@ -19,6 +19,9 @@ What changes for the person who runs PBO. The newest first.
   An existing installation needs `update` by hand once more to get the button.
 - Automatic updates, off by default: Settings › Updates, with a day, a time and a channel
   (`stable` or `beta`). Never a major version, never close to a planned backup.
+- Installation of a preview: `bash pbo-install.sh --channel beta` (or `PBO_CHANNEL=beta`).
+  PBO then follows the beta channel. While there is no stable version, the installer
+  without this option shows the exact command, instead of "no GitHub release found".
 - `update`: `--allow-downgrade`, `--even-if-busy` and `--recover`.
 
 ### Changed

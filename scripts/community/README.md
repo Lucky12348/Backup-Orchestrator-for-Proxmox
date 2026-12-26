@@ -23,6 +23,10 @@ To check before submitting:
 - `logo`: a dedicated icon (selfh.st) instead of the generic Proxmox one.
 - The release asset `pbo-<version>.tar.gz` (see `.github/workflows/release.yml`)
   must exist: `fetch_and_deploy_gh_release ... "prebuild"` downloads it.
+- **Previews**: `fetch_and_deploy_gh_release` with `latest` ignores them (read in
+  `lib/forge.func` of community-scripts/core). While there is only a beta, this script
+  finds nothing. `var_appversion=v1.0.0-beta.1` on the Proxmox host pins the exact tag;
+  the installer then writes `PBO_CHANNEL=beta`, so that PBO starts on that channel.
 - `update_script` runs the updater shipped with PBO
   (`/usr/local/bin/pbo-update`), so both installs have the same guarantees:
   mandatory checksum, room checked first, one update at a time, never during a

@@ -1,8 +1,9 @@
-# End-to-end bench of the direct mode
+# End-to-end bench
 
-One command plays 25 scenarios against a real Proxmox, a real PBO and a real
+One command plays 27 scenarios against a real Proxmox, a real PBO and a real
 (simulated USB) disk, then prints a report of 40 lines at most. It replaces the
-checks done by hand before each release of the [direct mode](DIRECT_MODE.md).
+checks done by hand before each release: the [direct mode](DIRECT_MODE.md)
+(scenarios 1 to 25), and the mode with PBS (26 and 27), in a second PBO made for it.
 
 It is a tool for the developers of PBO, for a **test** machine. Never point it at a
 Proxmox host you care about.
@@ -44,10 +45,13 @@ outer Proxmox host                            test Proxmox (a VM)
   such as LVM-thin or ZFS, 2 GiB in `/root`) and
   12 GiB free on the test disk.
 - A network bridge in the VM. The test machines have a card on it and never start,
-  except the containers of scenarios 24 and 25.
+  except the containers of scenarios 24 to 27.
 - For scenarios 24 and 25 only: 2.3 GiB of memory and 9 GiB of storage free, a Debian 13
   template (`debian-13-standard`), and DHCP on the network of the PBO container.
   Otherwise it is a `SKIP` with the reason.
+- For scenarios 26 and 27: the same, with 3.3 GiB of memory and 19 to 23 GiB of storage
+  free (two containers run at the same time), and access to `download.proxmox.com` and
+  `enterprise.proxmox.com`. Five free numbers between 990 and 999.
 - The token of PBO with the [rights for the restores](PERMISSIONS.md). An installation
   older than Phase 8.5 needs the `pveum role modify` command once: without it,
   scenarios 15 to 23 fail with `pve_permission_missing`.
@@ -141,11 +145,13 @@ SSH_KEY=/root/.ssh/pbo-e2e
 SSH_KNOWN_HOSTS=/etc/pbo-e2e.known_hosts
 USB_SCRIPT=/root/pbo-usb.sh
 USB_DISKS=b
-TIMEOUT_MINUTES=110
+TIMEOUT_MINUTES=170
 ```
 
-With `TIMEOUT_MINUTES=90` or less from an earlier version, a slow disk may stop the run
-before its end: raise it.
+With `TIMEOUT_MINUTES=110` or less from an earlier version, the run may be stopped before
+its end: raise it. 170 is an estimate: 110 for scenarios 1 to 25, one hour for 26 and 27,
+which install PBS and PBO, then restore a VM of 2 GiB up to six times. The report gives
+the real duration; on a slow machine, take more.
 
 `NOTIFY_COMMAND=/path/of/a/script` is optional. It receives three arguments: the
 result (`PASS`, `FAIL`, `STOPPED` or `ERROR`), the commit and the duration in seconds.
@@ -210,6 +216,67 @@ the installed code, and called `v0.0.2` to `v0.0.5`:
 It takes about twenty minutes, most of it the installation and the Python environment of
 each version. The releases, the server and the configuration are only in the container.
 
+### Scenarios 9 and 19: PBO restarted while Proxmox works
+
+When it stops, PBO finishes what it can for a few seconds. A task that ends in that
+time leaves nothing to take over. So the bench compares the end of the task in Proxmox
+with the moment systemd saw PBO stopped:
+
+- the task ended **after**: PBO must have followed it again, with one single task;
+- it ended before, or within the same second: the result must be right all the same (run
+  succeeded, machine or copy there, nothing left), but it proves nothing about the
+  restart. The bench tidies up and starts again, three times at most, then says `SKIP`.
+
+### Scenario 26: installation with PBS
+
+Two disposable containers: a new **PBS** (Debian 13, repository `pbs-no-subscription`
+of Proxmox, its key checked against the checksum of their documentation, a small
+datastore on the disk of the container), and a new **PBO** installed from the exact
+commit. Then:
+
+1. the wizard to its end through the API, in PBS mode, with the real APIs of Proxmox and
+   of this PBS: fingerprints compared with the certificates, account and token made by
+   PBO on PBS, last checks all green, end, mode that cannot change any more;
+2. a Proxmox storage `pbo-e2e-pbs` to this datastore;
+3. a container and a VM of the bench backed up into it. PBO must show them in its
+   inventory and its resources, with the dates of the backups.
+
+The user `pbo-e2e@pve`, its token and the role `PBO-E2E` get exactly the privileges of
+the `pveum role add PBO` command of [PERMISSIONS.md](PERMISSIONS.md), read from the
+commit under test: a right missing in the documentation makes the scenario fail.
+
+**The agent of this new PBO is a second one, inside its own container.** The wizard only
+ends with an agent that answers, and the agent of the host serves the PBO under test. It
+is the agent of the commit, registered with a pairing code, but it drives no disk. This
+proves the wizard, not an agent on a host.
+
+### Scenario 27: restores from PBS
+
+In this order, with the PBS and the PBO of scenario 26, or new ones with `--only 27`:
+
+1. the container and the VM to a new number: same content, new MAC address, stopped;
+2. replaced: refused with a wrong name, then verified by PBS (the task is looked for in
+   PBS itself) and accepted, same content;
+3. cancelled: nothing left;
+4. a backup damaged in the datastore: refused before anything is destroyed;
+5. PBO restarted during a restore, with the rule above. Last, because only this part can
+   end in `SKIP`: everything before it has then passed.
+
+The two containers, the storage, the token, the user and the role are removed at the
+end. The bench also compares, before and after, the configuration of the agent of the
+host, and the accounts and storages it did not create.
+
+**What scenarios 26 and 27 do not cover:**
+
+- the copy of the datastore to a USB disk given to a PBS **VM**, which is what the PBS
+  mode is for: passthrough, removable datastore, sync, eject. It is only tested against
+  simulated servers, and by hand;
+- the installation of the agent on a host in this mode, and the access to Proxmox it
+  creates by itself: the bench makes the user and the token;
+- a backup PBS verified earlier, then damaged: it stays "verified" until PBS reads it
+  again;
+- an encrypted backup, a namespace, a PBS of another version.
+
 ### A run for each new commit
 
 Disabled by default. The timer looks at `DEFAULT_REF` every 15 minutes and starts
@@ -232,12 +299,14 @@ the reason for the border: the VM is disposable, the outer host is not.
 | Outer host | the USB script, with the names of `USB_DISKS`; `/var/lib/pbo-e2e`; the unit `pbo-e2e` |
 | Test VM | machines 990 to 999 it created, named `pbo-e2e-*`; `/root/.pbo-e2e`; the PBO container (update, restart) |
 | Test disk | the backups of these machines, by their exact names |
+| Proxmox of the test VM | storage `pbo-e2e-pbs`, user `pbo-e2e@pve`, its token `pbo`, role `PBO-E2E`; the tasks of this user |
 | PBO | runs, plannings and history entries it created; the retention of the test disk, restored at the end |
 
 - Every number, name and file is written to `/root/.pbo-e2e/state.json`, and the
   cleanup removes nothing else. A machine that no longer has the name written down is
   left alone; the one exception is the machine of an interrupted restore, which has no
-  name yet and a number the bench had just taken. What could not be removed stays in the file, and the next start tries
+  name yet and a number the bench had just taken. A storage, a user or a role that was
+  there before under one of these names is never used nor removed: the scenario fails. What could not be removed stays in the file, and the next start tries
   again before anything else.
 - Backups are always limited to these machines. The backups that were already on the
   disk are compared before and after (last line of the report).
@@ -265,7 +334,7 @@ nano /root/.ssh/authorized_keys      # the line that ends with pbo-e2e
 A method of `Scenarios` in `pbo_e2e.py`:
 
 ```python
-@scenario(26, "What it proves")
+@scenario(28, "What it proves")
 def my_scenario(self) -> None:
     guest = self.container("a")          # created if it is not there
     self.need_copies([guest])            # at least one verified copy
@@ -273,7 +342,7 @@ def my_scenario(self) -> None:
     check_equal("lock of the container", self.lock_of(guest), None)
 ```
 
-- It prepares what it needs, so that `--only 26` works.
+- It prepares what it needs, so that `--only 28` works.
 - `check` and `check_equal` give the expected and observed values of the report.
   `raise Skip("reason")` when nothing can be proven, `Blocking` when the next
   scenarios would prove nothing.
@@ -291,7 +360,9 @@ def my_scenario(self) -> None:
 - `scripts/ci/test-e2e-host.sh`: the script of the outer host with simulated
   commands, hostile lines included (`sudo bash scripts/ci/test-e2e-host.sh`);
 - `apps/api/tests/test_e2e_contract.py`: scenarios 3, 4, 5, 8, 12, 14 to
-  17 and 20 to 25 against the real API of PBO and a simulated host (24 and 25 without
-  their container: `update` itself is tested by `scripts/ci/test-update.sh`).
+  17 and 20 to 27 against the real API of PBO and a simulated host (24 and 25 without
+  their container: `update` itself is tested by `scripts/ci/test-update.sh`; 26 and 27
+  with simulated Proxmox, PBS and agent, and without the installations).
 
-Scenarios 1, 2, 6, 7, 9, 10, 11, 13, 18 and 19 are only proven on the test machine.
+Scenarios 1, 2, 6, 7, 9, 10, 11, 13, 18 and 19, and the installation of PBS, are only
+proven on the test machine.

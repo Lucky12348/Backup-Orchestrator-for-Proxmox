@@ -39,6 +39,9 @@ PG_DB_PASS="$(openssl rand -hex 24)"
 $STD runuser -u postgres -- psql -c "CREATE ROLE ${PG_DB_USER} WITH LOGIN PASSWORD '${PG_DB_PASS}'"
 $STD runuser -u postgres -- createdb -O "$PG_DB_USER" -E UTF8 --locale=C.UTF-8 -T template0 "$PG_DB_NAME"
 msg_ok "Created the database (UTF8)"
+# "latest" ignores the previews. Their helper takes an exact tag, preview or not, from
+# var_appversion (set on the Proxmox host): PBO then starts on the channel "beta".
+[[ "${var_appversion:-}" != v*-* ]] || PBO_CHANNEL=beta
 fetch_and_deploy_gh_release "pbo" "Lucky12348/Backup-Orchestrator-for-Proxmox" "prebuild" "latest" "/opt/pbo" "pbo-*.tar.gz"
 
 msg_info "Setting up ${APPLICATION}"
@@ -76,6 +79,7 @@ WEB_DIST_DIR=/opt/pbo/apps/web/dist
 PBO_AGENT_SOURCE_DIR=/opt/pbo/apps/agent
 PBO_TLS_CERT_FILE=/etc/pbo/tls/cert.pem
 ${PBO_BACKUP_MODE:+PBO_BACKUP_MODE=${PBO_BACKUP_MODE}}
+${PBO_CHANNEL:+PBO_CHANNEL=${PBO_CHANNEL}}
 EOF
 chmod 0600 /etc/pbo/pbo.env
 msg_ok "Set up ${APPLICATION}"

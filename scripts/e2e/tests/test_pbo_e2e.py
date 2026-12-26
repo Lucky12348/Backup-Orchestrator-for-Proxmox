@@ -217,7 +217,7 @@ class Arguments(Case):
                 e2e.parse_only(text, range(1, 15))
 
     def test_the_scenarios_of_the_request_are_there(self):
-        self.assertEqual(sorted(e2e.SCENARIOS), list(range(1, 26)))
+        self.assertEqual(sorted(e2e.SCENARIOS), list(range(1, 28)))
         with self.assertRaises(ValueError):
             e2e.scenario(3, "again")(lambda bench: None)
 
@@ -434,6 +434,202 @@ class Playing(Case):
             bench.wait("the disk", down, 0.02, every=0.01)
 
 
+class Restarts(Case):
+    """Scenarios 9 and 19: PBO is restarted while Proxmox works. `ends` are the ends
+    of the tasks, one for each try; PBO always stops at 1000."""
+
+    def play(self, number, ends, *, status="success", left=()):
+        bench, followed = self.bench(), []
+        ends = iter(ends)
+        lines = {9: "PBO restarted: the copy goes on", 19: "PBO follows it again"}
+        restoration = {"status": "done", "commands": list(left), "clean_pending": False}
+        run = {"status": status, "current_step": "x", "machines": [{"status": "done"}], "restoration": restoration}
+        copies = [["old"]]
+        removed = []
+
+        def tasks(*_args):
+            end = next(ends)
+            followed.append(end > 1000)
+            return [{"status": "OK", "endtime": end}]
+
+        def started(*_args, **_options):
+            copies[0] = [*copies[0], "new"]
+            return 7
+
+        def remove(name):
+            removed.append(name)
+            copies[0].remove(name)
+
+        fakes = dict(
+            machine=lambda: "vm/990", mount=lambda: None, copies=lambda guest=None: list(copies[0]), verified=lambda guest=None: ["old"], need_copies=lambda guests: None,
+            interruptible=started, interruptible_restore=lambda copy, vmid, written: 7, restart_pbo=lambda: 1000, follow=lambda run_id, timeout=0: run, tasks=tasks,
+            check_no_debris=lambda: None, lock_of=lambda guest: None, remove_copy=remove, refresh_contents=lambda: None, content=lambda guest: "sum",
+            spare=lambda name, kind: 995, check_stopped=lambda guest: None, volumes=lambda vmid: ["one"], _forget_restore=removed.append, settle=lambda: None,
+            journal=lambda run_id: [lines[number]] if followed[-1] else [],
+        )  # fmt: skip
+        with mock.patch.multiple(bench, **fakes), mock.patch.object(e2e, "journals", return_value=[]):
+            return e2e.play(bench, [number])[0], removed
+
+    def test_the_task_outlives_pbo(self):
+        for number, tidied in ((9, []), (19, [995])):
+            with self.subTest(number):
+                result, removed = self.play(number, [1001])
+                self.assertEqual((result.status, result.observed, removed), ("PASS", "", tidied))
+
+    def test_the_task_ends_first_then_the_next_one_does_not(self):
+        """Also within the same second: nobody knows which came first."""
+        for number, tidied in ((9, ["new", "new"]), (19, [995] * 3)):
+            with self.subTest(number):
+                result, removed = self.play(number, [998, 1000, 1060])
+                self.assertEqual((result.status, result.observed, removed), ("PASS", "", tidied))
+
+    def test_three_tries_that_prove_nothing_are_a_skip(self):
+        for number, tidied in ((9, "new"), (19, 995)):
+            with self.subTest(number):
+                result, removed = self.play(number, [998] * 3)
+                self.assertEqual((result.status, removed), ("SKIP", [tidied] * 3))
+                self.assertIn("ended before PBO had stopped", result.reason)
+
+    def test_a_wrong_result_fails_even_when_there_was_nothing_to_take_over(self):
+        self.assertEqual(self.play(9, [998], status="failed")[0].status, "FAIL")
+        self.assertEqual(self.play(19, [998], status="failed")[0].status, "FAIL")
+        result, removed = self.play(19, [998], left=["qm destroy 995"])
+        self.assertEqual((result.status, removed), ("FAIL", [995]))
+
+    def test_the_moment_pbo_stopped_is_the_one_of_systemd(self):
+        shown = {"text": ""}
+        bench = self.bench(FakeApi(answers={"/system/about": {"version": "x"}}), lambda *args: subprocess.CompletedProcess(args, 0, shown["text"] if "show" in args else ""))
+        shown["text"] = f"@{int(e2e.time.time())}\n"
+        self.assertEqual(f"@{bench.restart_pbo()}\n", shown["text"])
+        for text in ("", "@12\n", "n/a"):  # nothing, or another stop: never guessed
+            shown["text"] = text
+            with self.subTest(text), self.assertRaises(e2e.CheckFailed):
+                bench.restart_pbo()
+
+
+class PbsMode(Case):
+    """Scenarios 26 and 27: what they add to Proxmox goes, and nothing else."""
+
+    def proxmox(self, **present):
+        """`present`: what exists, by the names of ACCESS."""
+        known, removed = dict.fromkeys(e2e.ACCESS, False) | present, []
+        gone = {("pvesm", "remove"): "storage", ("pveum", "user", "token", "remove"): "token", ("pveum", "user", "delete"): "user", ("pveum", "role", "delete"): "role"}
+
+        def command(*args):
+            text = ""
+            for words, what in gone.items():
+                if args[: len(words)] == words:
+                    known[what] = False
+                    removed.append(what)
+            if args[:2] == ("pct", "config"):
+                return subprocess.CompletedProcess(args, 0, f"hostname: {self.names[args[2]]}") if args[2] in self.names else subprocess.CompletedProcess(args, 2, "")
+            if args[:2] == ("pct", "destroy"):
+                removed.append(self.names.pop(args[2]))
+            if args[:2] == ("pvesh", "get"):
+                if args[2] == f"/storage/{e2e.PBS_STORAGE}":
+                    text = json.dumps(self.stored)
+                elif args[2].endswith("/tasks"):
+                    text = json.dumps(self.active)
+                else:
+                    text = json.dumps([{key: name} for what, (path, key, name) in e2e.ACCESS.items() if path == args[2] and known[what]] + [{"storage": "pbs-test", "userid": "root@pam", "roleid": "PBO", "tokenid": "other"}])
+            if args[:2] == ("pvesh", "delete"):
+                self.active = [task for task in self.active if not args[2].endswith(task["upid"])]
+                removed.append(args[2].rpartition("/")[2])
+            return subprocess.CompletedProcess(args, 0, text)
+
+        self.names, self.active, self.stored = {}, [], {"type": "pbs", "datastore": e2e.PBS_DATASTORE}
+        return self.bench(command=command), removed
+
+    def test_everything_goes_in_order_and_only_our_tasks_are_stopped(self):
+        bench, removed = self.proxmox(storage=True, token=True, user=True, role=True)
+        self.names = {"994": "pbo-e2e-pbs", "995": "pbo-e2e-install"}
+        bench.state.set("guests", {"994": {"kind": "ct", "name": "pbo-e2e-pbs"}, "995": {"kind": "ct", "name": "pbo-e2e-install"}})
+        bench.state.set("access", ["role", "user", "token", "storage"])
+        self.active = [{"upid": "UPID:ours", "user": f"{e2e.PVE_USER}!pbo"}, {"upid": "UPID:theirs", "user": "root@pam"}]
+        with mock.patch.multiple(bench, mounted=lambda: None):
+            self.assertEqual(bench.cleanup(), [])
+        self.assertEqual(removed, ["pbo-e2e-install", "UPID:ours", "storage", "token", "user", "role", "pbo-e2e-pbs"])
+        self.assertEqual(e2e.State(self.folder / "state.json").leftovers(), [])
+        # Neither the PBO under test nor its disk was used: they are not touched.
+        self.assertEqual(bench.api.calls, [])
+
+    def test_a_name_already_there_is_never_taken_nor_removed(self):
+        for what in e2e.ACCESS:
+            bench, removed = self.proxmox(**dict.fromkeys(e2e.ACCESS, True))
+            with self.subTest(what):
+                with self.assertRaisesRegex(RuntimeError, "already exists"):
+                    bench.add_access(what, "pveum", "create")
+                with self.assertRaisesRegex(RuntimeError, "left alone"):
+                    bench.remove_access(what)
+                self.assertEqual((bench.state["access"], removed, bench.pbs_steps()), ([], [], []))
+
+    def test_written_down_before_it_is_created(self):
+        seen = []
+
+        def command(*args):
+            if args[0] == "create":
+                seen.append(json.loads((self.folder / "state.json").read_text())["access"])
+                raise RuntimeError("cut")
+            return subprocess.CompletedProcess(args, 0, "[]")
+
+        bench = self.bench(command=command)
+        with self.assertRaisesRegex(RuntimeError, "cut"):
+            bench.add_access("role", "create")
+        self.assertEqual((seen, bench.state["access"], bench.state.leftovers()), ([["role"]], ["role"], ["access"]))
+        bench.remove_access("role")  # it was never created: only forgotten
+        self.assertEqual(bench.state["access"], [])
+
+    def test_a_storage_that_became_another_one_stays_and_the_report_says_it(self):
+        bench, removed = self.proxmox(storage=True)
+        bench.state.set("access", ["storage"])
+        self.stored["datastore"] = "customers"
+        with mock.patch.multiple(bench, mounted=lambda: None):
+            problems = bench.cleanup()
+        self.assertEqual((len(problems), removed, bench.state["access"]), (1, [], ["storage"]))
+        self.assertIn("left alone", problems[0])
+
+    def test_the_documented_privileges(self):
+        text = (SOURCE.parents[2] / "docs" / "PERMISSIONS.md").read_text(encoding="utf-8")
+        found = e2e.documented_privileges(text)
+        self.assertEqual(len(found.split(",")), 9)
+        with self.assertRaises(e2e.CheckFailed):  # two lists that differ: which one is right?
+            e2e.documented_privileges(text.replace(f'role add PBO --privs "{found}"', 'role add PBO --privs "Sys.Audit"'))
+
+    def test_one_chunk_is_damaged(self):
+        store, backup = self.folder / "store", "ct/990/2026-01-02T03:04:05Z".replace(":", "-")
+        digests = [hashlib.sha256(bytes([number])).digest() for number in range(3)]
+        for number, digest in enumerate(digests):
+            path = store / ".chunks" / digest.hex()[:4] / digest.hex()
+            path.parent.mkdir(parents=True)
+            path.write_bytes(bytes([number]) * (100 + number))
+        (store / backup).mkdir(parents=True)
+        (store / backup / "root.pxar.didx").write_bytes(bytes(4096) + b"".join(bytes(8) + digest for digest in digests))
+        (store / backup / "catalog.pcat1.didx").write_bytes(bytes(4096))
+        done = subprocess.run([sys.executable, "-I", "-c", e2e.DAMAGE, str(store), backup], check=True, capture_output=True, text=True)
+        self.assertEqual(done.stdout.strip(), digests[2].hex())
+        contents = [(store / ".chunks" / digest.hex()[:4] / digest.hex()).read_bytes() for digest in digests]
+        self.assertEqual(contents[:2], [bytes([0]) * 100, bytes([1]) * 101])
+        self.assertEqual((len(contents[2]), contents[2].count(253)), (102, 16))
+
+    def test_a_secret_made_on_the_way_is_hidden(self):
+        made = self.bench().new_secret()
+        self.console.say(f"--password {made}")
+        self.assertNotIn(made, self.out.getvalue())
+        self.assertNotIn(made, repr(e2e.NewPbs(994, "192.0.2.7", "ab", made, "e2e@pbs!pve", made)))
+
+    def test_a_pbs_mode_that_cannot_be_built_is_not_tried_twice(self):
+        bench, tries = self.bench(), []
+
+        def small():
+            tries.append(1)
+            raise e2e.Skip("not enough memory")
+
+        with mock.patch.multiple(bench, _build_pbs_mode=small, others=dict), mock.patch.object(e2e, "journals", return_value=[]):
+            results = e2e.play(bench, [26, 27])
+        self.assertEqual([(item.status, item.reason) for item in results], [("SKIP", "not enough memory")] * 2)
+        self.assertEqual(len(tries), 1)
+
+
 class NewInstallation(Case):
     """Scenario 24: what decides whether a new PBO can be installed here."""
 
@@ -481,6 +677,12 @@ class NewInstallation(Case):
             with self.subTest(reason), self.assertRaisesRegex(e2e.Skip, reason):
                 self.room(*values)
 
+    def test_the_pbs_mode_needs_room_for_both_containers(self):
+        debian = ["debian-13-standard_13.1-2_amd64.tar.zst"]
+        for memory, free, reason in ((3000, 40, "memory: 3000 MiB available, 3328 needed"), (4096, 20, "room on local-lvm: 20 GiB free, 23 needed")):
+            with self.subTest(reason), self.assertRaisesRegex(e2e.Skip, reason):
+                self.room(memory, free, debian, use=lambda bench: bench._build_pbs_mode())
+
 
 class FakeReleases(Case):
     """Scenario 25: the releases are made by the real script, from a small PBO."""
@@ -526,7 +728,7 @@ class FakeReleases(Case):
 
 
 class Report(Case):
-    def results(self, status, count=25):
+    def results(self, status, count=27):
         return [e2e.Result(number, "A title " * 5, status, 61, "a reason", "e" * 500, "o\n@@USB plug b" * 90, [f"line {i} " + "x" * 400 for i in range(10)]) for number in range(1, count + 1)]
 
     def test_never_more_than_forty_lines(self):
