@@ -4,15 +4,18 @@ import { useCallback, useEffect, useState } from "react";
 import { CheckCheck, Inbox as InboxIcon, Loader2 } from "lucide-react";
 import { useNavigate } from "react-router-dom";
 
-import { getInbox, getInboxCounts, markInboxRead, recordInboxToast, type InboxCounts, type InboxFilter, type InboxItem } from "../api";
+import { getInbox, getInboxCounts, ignoreUpdate, markInboxRead, recordInboxToast, type InboxCounts, type InboxFilter, type InboxItem } from "../api";
 import { cn } from "../components/ui/utils";
 import type { Language, TranslationDictionary } from "../i18n";
 import { Popover } from "../ui/Popover";
+import { useErrorToast } from "../ui/toast";
 import type { Toast } from "../ui/toastStore";
 import { useNow } from "../ui/useNow";
 import { useEvents } from "../useEvents";
 import { DiskMark } from "../views/disks/DiskTag";
 import { fill, formatWhen } from "../views/format";
+import { canIgnore } from "../views/updates/updateModel";
+import { useUpdates } from "../views/updates/UpdateProvider";
 import { badgeText, INBOX_FILTERS, levelTone } from "./inboxModel";
 
 const POLL_MS = 60_000;
@@ -94,6 +97,18 @@ export function InboxButton({ t, language }: { t: TranslationDictionary; languag
   async function readAll() {
     setCounts(await markInboxRead());
     setItems((current) => current?.map((item) => ({ ...item, read: true })) ?? null);
+  }
+
+  const { overview, set: setUpdates } = useUpdates();
+  const toastError = useErrorToast(t);
+  async function ignore() {
+    if (!overview?.available) return;
+    try {
+      setUpdates(await ignoreUpdate(overview.available.version)); // its line goes with the inbox.updated event
+      await load();
+    } catch (error) {
+      toastError(error);
+    }
   }
 
   const badge = badgeText(counts.unread);
@@ -194,6 +209,16 @@ export function InboxButton({ t, language }: { t: TranslationDictionary; languag
                         </span>
                       </span>
                     </button>
+                    {canIgnore(item, overview) ? (
+                      <button
+                        type="button"
+                        onClick={() => void ignore()}
+                        className="border-0 bg-transparent px-4 pb-3 pl-9 text-left text-[13px] text-accent-text hover:underline"
+                        data-update-ignore
+                      >
+                        {t.updates.ignore}
+                      </button>
+                    ) : null}
                   </li>
                 ))}
               </ul>

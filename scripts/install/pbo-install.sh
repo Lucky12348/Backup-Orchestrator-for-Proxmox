@@ -20,20 +20,36 @@ set -Eeuo pipefail
 # in locale C / SQL_ASCII and psycopg would get bytes instead of str.
 export LANG=C.UTF-8 LC_ALL=C.UTF-8
 
-PBO_REPO="${PBO_REPO:-Lucky12348/Backup-Orchestrator-for-Proxmox}"
+PBO_DEFAULT_REPO="Lucky12348/Backup-Orchestrator-for-Proxmox"
+PBO_REPO="${PBO_REPO:-${PBO_DEFAULT_REPO}}"
 PBO_DIR="${PBO_DIR:-/opt/pbo}"
-PBO_ETC="/etc/pbo"
+PBO_ETC="${PBO_ETC:-/etc/pbo}"
 PBO_ENV="${PBO_ETC}/pbo.env"
 PBO_TLS="${PBO_ETC}/tls"
 PBO_USER="pbo"
 PBO_DB="pbo"
+PBO_SYSTEMD_DIR="${PBO_SYSTEMD_DIR:-/etc/systemd/system}"
+PBO_BIN_DIR="${PBO_BIN_DIR:-/usr/local/bin}"
+# The port chosen at the installation is only written in the unit: `update` keeps it.
+PBO_PORT="${PBO_PORT:-$(sed -n 's/^ExecStart=.* --port \([0-9]\{1,5\}\) .*/\1/p' "${PBO_SYSTEMD_DIR}/pbo.service" 2>/dev/null || true)}"
 PBO_PORT="${PBO_PORT:-443}"
 PBO_NODE_MAJOR="${PBO_NODE_MAJOR:-22}"
-PBO_BACKUP_DIR="/var/backups/pbo"
+PBO_BACKUP_DIR="${PBO_BACKUP_DIR:-/var/backups/pbo}"
+# Settings of root for the updates; `pbo` can read them, never write them.
+PBO_UPDATE_CONF="${PBO_ETC}/update.conf"
+# State and journal of the updates: written by root only, read by `pbo`.
+PBO_UPDATE_DIR="${PBO_UPDATE_DIR:-/var/lib/pbo-update}"
+# Data of PBO (StateDirectory of pbo.service). `pbo` controls it: root only ever
+# deletes the update request there, by name.
+PBO_DATA_DIR="${PBO_DATA_DIR:-/var/lib/pbo}"
 
 PBO_REF=""
 PBO_TARBALL=""
 PBO_SOURCE_VERSION=""
+# Where the releases are read instead of GitHub (RELEASES_URL of update.conf).
+PBO_RELEASES_URL="${PBO_RELEASES_URL:-}"
+# Why the last pbo_die stopped, as a code for the web UI.
+PBO_ERROR_CODE=""
 
 pbo_info() { echo -e "\e[1;34m==>\e[0m $*"; }
 pbo_ok() { echo -e "\e[1;32m ok\e[0m $*"; }
@@ -41,6 +57,13 @@ pbo_warn() { echo -e "\e[1;33mWARN\e[0m $*" >&2; }
 pbo_die() {
   echo -e "\e[1;31mERROR\e[0m $*" >&2
   exit 1
+}
+# The same with a code, for the web UI (pbo-update.sh).
+pbo_stop() {
+  # shellcheck disable=SC2034
+  PBO_ERROR_CODE="$1"
+  shift
+  pbo_die "$@"
 }
 
 pbo_require_root() {
@@ -69,6 +92,57 @@ pbo_install_packages() {
 
 # --- Sources -----------------------------------------------------------------------
 
+# Settings of root: REPO=owner/name and RELEASES_URL=http(s)://…, one per line.
+# Read, never executed.
+pbo_read_update_conf() {
+  local key value
+  [[ -f "${PBO_UPDATE_CONF}" ]] || return 0
+  if [[ "$(stat -c %u "${PBO_UPDATE_CONF}")" != "${EUID}" || -n "$(find "${PBO_UPDATE_CONF}" -perm /022)" ]]; then
+    pbo_stop conf_unsafe "${PBO_UPDATE_CONF} must belong to root and be writable by root only."
+  fi
+  while IFS='=' read -r key value || [[ -n "${key}" ]]; do
+    value="${value%$'\r'}"
+    case "${key}" in
+      REPO)
+        [[ "${value}" =~ ^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$ ]] || pbo_die "REPO is not valid in ${PBO_UPDATE_CONF}"
+        PBO_REPO="${value}"
+        ;;
+      RELEASES_URL)
+        [[ -z "${value}" || "${value}" =~ ^https?://[A-Za-z0-9.:/_-]+$ ]] || pbo_die "RELEASES_URL is not valid in ${PBO_UPDATE_CONF}"
+        PBO_RELEASES_URL="${value%/}"
+        ;;
+    esac
+  done <"${PBO_UPDATE_CONF}"
+}
+
+pbo_write_update_conf() {
+  local repo="# REPO=${PBO_DEFAULT_REPO}"
+  [[ -f "${PBO_UPDATE_CONF}" ]] && return
+  [[ "${PBO_REPO}" == "${PBO_DEFAULT_REPO}" ]] || repo="REPO=${PBO_REPO}"
+  cat >"${PBO_UPDATE_CONF}" <<EOF
+# Proxmox Backup Orchestrator - where the updates come from. For root only.
+# The GitHub repository of the releases:
+${repo}
+# Another server instead of GitHub (tests): <url>/releases and
+# <url>/download/<tag>/<file> must answer like GitHub.
+# RELEASES_URL=
+EOF
+  chmod 0644 "${PBO_UPDATE_CONF}"
+}
+
+# List of the releases, as GitHub gives it.
+pbo_releases_json() {
+  local url="https://api.github.com/repos/${PBO_REPO}/releases?per_page=50"
+  [[ -z "${PBO_RELEASES_URL}" ]] || url="${PBO_RELEASES_URL}/releases"
+  curl -fsSL --connect-timeout 20 --max-time 60 "${url}"
+}
+
+pbo_asset_url() {
+  local base="https://github.com/${PBO_REPO}/releases/download"
+  [[ -z "${PBO_RELEASES_URL}" ]] || base="${PBO_RELEASES_URL}/download"
+  echo "${base}/$1/pbo-${1#v}.tar.gz"
+}
+
 pbo_latest_release() {
   curl -fsSL "https://api.github.com/repos/${PBO_REPO}/releases/latest" |
     python3 -c 'import json, sys; print(json.load(sys.stdin)["tag_name"])'
@@ -89,29 +163,35 @@ pbo_resolve_ref() {
 
 # Fetch the sources into $1 (must not exist). Sets PBO_SOURCE_VERSION.
 pbo_fetch_source() {
-  local dest="$1" work version asset
-  work="$(mktemp -d)"
-  mkdir -p "${dest}"
+  local dest="$1" work asset sum status
+  work="${dest}.download"
+  rm -rf "${work}"
+  mkdir -p "${dest}" "${work}"
   if [[ -n "${PBO_TARBALL}" ]]; then
     pbo_info "Extracting ${PBO_TARBALL}"
     tar -xzf "${PBO_TARBALL}" -C "${dest}" --strip-components=1 --no-same-owner
     PBO_SOURCE_VERSION="local-$(date +%Y%m%d%H%M%S)"
   else
     # A release tag provides a pre-built web UI (apps/web/dist) in its asset.
-    version="${PBO_REF#v}"
-    asset="https://github.com/${PBO_REPO}/releases/download/${PBO_REF}/pbo-${version}.tar.gz"
-    if curl -fsSL -o "${work}/pbo.tar.gz" "${asset}" 2>/dev/null; then
+    asset="$(pbo_asset_url "${PBO_REF}")"
+    status="$(curl -sSL --connect-timeout 20 -w '%{http_code}' -o "${work}/pbo.tar.gz" "${asset}")" || status="000"
+    if [[ "${status}" == "200" ]]; then
       pbo_info "Release ${PBO_REF}"
-      if curl -fsSL -o "${work}/pbo.tar.gz.sha256" "${asset}.sha256" 2>/dev/null; then
-        (cd "${work}" && sed "s#  .*#  pbo.tar.gz#" pbo.tar.gz.sha256 | sha256sum -c --quiet -) ||
-          pbo_die "checksum mismatch for ${asset}"
+      # No checksum, no installation.
+      if ! curl -fsSL --connect-timeout 20 -o "${work}/pbo.tar.gz.sha256" "${asset}.sha256"; then
+        pbo_stop checksum_missing "the checksum of ${PBO_REF} cannot be downloaded (${asset}.sha256): nothing was installed."
+      fi
+      sum="$(awk 'NR == 1 {print $1}' "${work}/pbo.tar.gz.sha256")"
+      if [[ ! "${sum}" =~ ^[0-9a-f]{64}$ || "$(sha256sum <"${work}/pbo.tar.gz" | cut -d' ' -f1)" != "${sum}" ]]; then
+        pbo_stop checksum_mismatch "the checksum of ${PBO_REF} does not match the downloaded file: nothing was installed."
       fi
       tar -xzf "${work}/pbo.tar.gz" -C "${dest}" --strip-components=1 --no-same-owner
       PBO_RELEASE=1
       PBO_SOURCE_VERSION="${PBO_REF}"
     else
-      if [[ "${PBO_RELEASE:-0}" == "1" ]]; then
-        pbo_die "release asset not found: ${asset}"
+      # Only a branch, or a tag without a release, is built from its sources.
+      if [[ "${PBO_RELEASE:-0}" == "1" || "${status}" != "404" ]]; then
+        pbo_stop download_failed "cannot download ${asset} (answer ${status})"
       fi
       pbo_info "Cloning ${PBO_REPO} @ ${PBO_REF} (not a release: the web UI is built here)"
       git clone --quiet --depth 1 --branch "${PBO_REF}" "https://github.com/${PBO_REPO}.git" "${dest}" ||
@@ -305,12 +385,15 @@ pbo_cert_fingerprint() {
 }
 
 pbo_write_service() {
-  cat >/etc/systemd/system/pbo.service <<EOF
+  cat >"${PBO_SYSTEMD_DIR}/pbo.service" <<EOF
 [Unit]
 Description=Proxmox Backup Orchestrator (web UI + API)
 Wants=network-online.target
 After=network-online.target postgresql.service
 Requires=postgresql.service
+# Set while an update replaces the code and the database: after a power cut PBO
+# waits for pbo-update-recover.service instead of starting half updated.
+ConditionPathExists=!${PBO_UPDATE_DIR}/hold
 
 [Service]
 Type=simple
@@ -357,10 +440,70 @@ EOF
   systemctl daemon-reload
 }
 
+# `pbo-update`, and what lets the web UI ask for it (docs/SECURITY.md). Also
+# called by the `update` of older versions: this is how they get the units.
 pbo_install_update_command() {
-  install -m 0755 "${PBO_DIR}/scripts/install/pbo-update.sh" /usr/local/bin/pbo-update
-  # community-scripts convention: `update` inside the container.
-  ln -sf /usr/local/bin/pbo-update /usr/bin/update
+  install -m 0755 "${PBO_DIR}/scripts/install/pbo-update.sh" "${PBO_BIN_DIR}/pbo-update"
+  # community-scripts convention: `update` inside the container. Theirs is a file
+  # of its own (scripts/community): it is kept.
+  if [[ "${PBO_UPDATE_LINK:-1}" == "1" && (-L /usr/bin/update || ! -e /usr/bin/update) ]]; then
+    ln -sf "${PBO_BIN_DIR}/pbo-update" /usr/bin/update
+  fi
+  pbo_write_update_conf
+  pbo_write_update_units
+}
+
+pbo_prepare_update_dir() {
+  install -d -m 0750 -o root -g "${PBO_USER}" "${PBO_UPDATE_DIR}"
+}
+
+# `pbo` asks by creating ONE file in its own directory; root reads nothing in it.
+pbo_write_update_units() {
+  pbo_prepare_update_dir
+  cat >"${PBO_SYSTEMD_DIR}/pbo-update.path" <<EOF
+[Unit]
+Description=Update asked from the web UI of Proxmox Backup Orchestrator
+
+[Path]
+PathExists=${PBO_DATA_DIR}/update-request
+
+[Install]
+WantedBy=multi-user.target
+EOF
+  cat >"${PBO_SYSTEMD_DIR}/pbo-update.service" <<EOF
+[Unit]
+Description=Proxmox Backup Orchestrator: install the latest release
+Wants=network-online.target
+After=network-online.target postgresql.service
+# Killed before it could put the previous version back.
+OnFailure=pbo-update-recover.service
+
+[Service]
+Type=oneshot
+Environment=HOME=/root
+ExecStart=${PBO_BIN_DIR}/pbo-update --requested
+# Stopped in the middle (container shutdown): time to put the previous version back.
+TimeoutStopSec=15min
+EOF
+  cat >"${PBO_SYSTEMD_DIR}/pbo-update-recover.service" <<EOF
+[Unit]
+Description=Proxmox Backup Orchestrator: finish an interrupted update
+Wants=network-online.target
+After=network-online.target postgresql.service pbo.service
+ConditionPathExists=${PBO_UPDATE_DIR}/state
+
+[Service]
+Type=oneshot
+Environment=HOME=/root
+ExecStart=${PBO_BIN_DIR}/pbo-update --recover
+TimeoutStopSec=15min
+
+[Install]
+WantedBy=multi-user.target
+EOF
+  systemctl daemon-reload
+  systemctl enable --quiet pbo-update-recover.service
+  systemctl enable --quiet --now pbo-update.path
 }
 
 pbo_wait_healthy() {

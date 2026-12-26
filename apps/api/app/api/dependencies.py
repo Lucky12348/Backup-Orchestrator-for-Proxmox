@@ -5,6 +5,7 @@ from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
 from app.db.session import get_db
+from app.services import update_gate
 from app.services.engines import BackupModeNotAvailable, get_engine
 
 
@@ -23,5 +24,11 @@ def _direct_only() -> None:
         raise BackupModeNotAvailable(get_settings().backup_mode)
 
 
+def _not_during_update(db: DbSession) -> None:
+    update_gate.assert_open(db)
+
+
+# Short work on a disk that leaves no run behind it.
+NotDuringUpdate = Depends(_not_during_update)
 PbsOnly = Depends(_pbs_only)
 DirectOnly = Depends(_direct_only)

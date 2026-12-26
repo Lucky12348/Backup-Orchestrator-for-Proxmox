@@ -400,7 +400,7 @@ def test_about_compares_release_versions():
     assert update_available("v0.3.0", "v0.4.1") is True
     assert update_available("v0.4.1", "v0.4.1") is False
     assert update_available("main@1a2b3c", "v0.4.1") is None
-    assert latest_release(refresh=True, fetch=lambda: {"tag_name": "v1.2.3", "html_url": "https://x"})["version"] == "v1.2.3"
+    assert latest_release(refresh=True, fetch=lambda: [{"tag_name": "v1.2.3", "html_url": "https://x"}])["version"] == "v1.2.3"
     assert latest_release(refresh=True, fetch=lambda: (_ for _ in ()).throw(OSError("offline"))) is None
 
 

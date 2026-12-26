@@ -23,5 +23,16 @@ To check before submitting:
 - `logo`: a dedicated icon (selfh.st) instead of the generic Proxmox one.
 - The release asset `pbo-<version>.tar.gz` (see `.github/workflows/release.yml`)
   must exist: `fetch_and_deploy_gh_release ... "prebuild"` downloads it.
-- `update_script` mirrors `scripts/install/pbo-update.sh` but without its
-  automatic rollback; the reference installer stays `scripts/install/`.
+- `update_script` runs the updater shipped with PBO
+  (`/usr/local/bin/pbo-update`), so both installs have the same guarantees:
+  mandatory checksum, room checked first, one update at a time, never during a
+  backup, automatic rollback, restart after a power cut. The unit of the service
+  is also written by the shipped functions. Nothing is duplicated.
+- What differs from the reference install: `/usr/bin/update` stays the file of
+  community-scripts, which downloads their `ct/pbo.sh` and then calls
+  `pbo-update`; the packages of the system are updated by their helpers.
+- To discuss with their maintainers: their guide (`AGENTS.md` of DevScripts, read
+  on 2026-12-26) asks for their own helpers (`fetch_and_deploy_gh_release`,
+  `create_backup`), no service user and no script run from another one. These
+  helpers have no database rollback, and the "Update" button needs the `pbo`
+  user: PBO keeps its own updater. They may refuse it.

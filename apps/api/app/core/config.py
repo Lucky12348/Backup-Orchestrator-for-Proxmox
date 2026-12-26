@@ -114,6 +114,12 @@ class Settings:
     rotation_stale_days: int = 30
     # Agents are updated to the build this app ships (services/agent_updates.py).
     auto_update_agents: bool = True
+    # Updates of PBO itself (services/app_updates.py). `update` reads the channel
+    # in the database too. Day: any | mon … sun; time: HH:MM in PBO's time zone.
+    update_channel: str = "stable"
+    auto_update_app: bool = False
+    auto_update_day: str = "any"
+    auto_update_time: str = "04:00"
     # Smaller disks are rejected automatically (approval still possible, Phase 5g).
     min_disk_size_gib: int = 32
     pve_api_url: str = ""

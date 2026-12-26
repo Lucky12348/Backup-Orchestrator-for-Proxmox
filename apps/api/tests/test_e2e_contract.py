@@ -390,6 +390,58 @@ def test_the_archive_and_the_version_routes_exist(bench, tmp_path):
         assert "error" in json.load(archive.extractfile("runs/12345.json"))
 
 
+def test_updates_asked_from_pbo(client, session_factory, secret_key, monkeypatch, tmp_path):  # noqa: F811
+    """Scenario 25, without its container: root is played here, the API is real."""
+    from app.core.config import set_settings_overlay_loader
+    from app.services import about, app_updates, settings_service
+
+    settings_service.activate_settings_store(session_factory)
+    pbo = SimpleNamespace(installed="v0.0.1", tag="", kind="", starts=1)
+    results = {
+        "good": ("success", "", ""),
+        "broken": ("rolled_back", "not_healthy", "the new version does not answer (/health)"),
+        "wrong-sum": ("failed", "checksum_mismatch", "the checksum does not match"),
+        "no-sum": ("failed", "checksum_missing", "the checksum cannot be downloaded"),
+    }
+    request = tmp_path / "update-request"
+    monkeypatch.setattr(app_updates, "UPDATE_DIR", tmp_path)
+    monkeypatch.setattr(app_updates, "PATH_UNIT", tmp_path)
+    monkeypatch.setattr(app_updates, "_request_file", lambda: request)
+    monkeypatch.setattr(about, "installed_version", lambda: pbo.installed)
+    release = lambda refresh=False: {"version": pbo.tag, "url": "", "published_at": None, "prerelease": False, "notes": "", "notes_truncated": False}  # noqa: E731
+    monkeypatch.setattr(about, "latest_release", release)
+
+    class Updated(WebApi):
+        def get(self, path):
+            if request.exists():
+                request.unlink()
+                state, code, message = results[pbo.kind]
+                old, pbo.installed = pbo.installed, pbo.tag if state == "success" else pbo.installed
+                pbo.starts += pbo.kind in ("good", "broken")
+                report = {"state": state, "from": old, "to": pbo.tag, "code": code, "message": message, "started_at": e2e.datetime.now(e2e.timezone.utc).isoformat()}
+                (tmp_path / "status.json").write_text(json.dumps(report), encoding="utf-8")
+            with session_factory() as db:
+                app_updates.tick(db)
+            return super().get(path)
+
+    new = Updated(client)
+    new.username, new.password = "e2e", "correct horse battery"
+    bench = e2e.Scenarios({}, new, e2e.State(tmp_path / "state.json"), e2e.Console(e2e.Redactor()), SimpleNamespace(), threading.Event(), lambda *args, **options: None)
+    destroyed = []
+    monkeypatch.setattr(bench, "install_pbo", lambda: (995, new))
+    monkeypatch.setattr(bench, "serve_releases", lambda vmid: None)
+    monkeypatch.setattr(bench, "publish", lambda vmid, tag, kind, schema: pbo.__dict__.update(tag=tag, kind=kind))
+    monkeypatch.setattr(bench, "update_facts", lambda vmid: {"active": "active", "start": str(pbo.starts), "code": pbo.installed, "schema": "1", "left": ""})
+    monkeypatch.setattr(bench, "update_journal", lambda vmid: "")
+    monkeypatch.setattr(bench, "destroy_guest", destroyed.append)
+    try:
+        result = e2e.play(bench, [25])[0]
+    finally:
+        set_settings_overlay_loader(None)
+    assert (result.status, result.expected, result.observed) == ("PASS", "", "")
+    assert destroyed == [995]
+
+
 def test_a_new_installation(client, session_factory, secret_key, monkeypatch, tmp_path):  # noqa: F811
     """Scenario 24, without its container: a PBO nobody has opened yet."""
     from app.core.config import set_settings_overlay_loader

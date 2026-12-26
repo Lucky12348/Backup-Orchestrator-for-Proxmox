@@ -278,6 +278,52 @@ nft list ruleset
 
 Adjust SSH and PBS UI/API access for your management network before enabling a default-drop policy.
 
+## Updates asked from the web UI
+
+PBO runs as the user `pbo`, without any way to become root: `NoNewPrivileges`,
+`ProtectSystem=strict`, no sudo, no polkit rule. The **Update** button does not change
+this. It is a doorbell:
+
+```text
+pbo                                         root
+/var/lib/pbo/update-request  (created) ---> pbo-update.path -> pbo-update.service
+                                              = pbo-update --requested
+/var/lib/pbo-update/  (read only)  <-------- status.json, update.log
+```
+
+**What the door allows.** Whoever controls the `pbo` user can make root install the
+latest official release of the configured repository, at a moment of their choice. That
+is all: PBO stops for the time of an update.
+
+**What it does not allow.**
+
+- *Choosing the version, the address or an option.* Root reads nothing in the request:
+  only its existence counts. The repository and the server come from
+  `/etc/pbo/update.conf`; the file is refused if anybody but root owns it or can write to it.
+- *Going back to an older version*, or cutting a backup PBO declares: the request has
+  no option.
+- *Making root write somewhere else.* Root never writes in `/var/lib/pbo`, which `pbo`
+  controls. It only deletes `update-request` there, without following a link. The state
+  and the journal are in a directory of root; each file is replaced in one move.
+- *Installing a file changed on its way*: HTTPS, and the SHA-256 published with the
+  release is mandatory. It comes from the same place as the release: it protects from a
+  damaged download, not from a stolen GitHub account. The releases are not signed.
+
+**What to know.**
+
+- The channel (`stable` or `beta`) is a setting of PBO, so root reads it in the
+  database. Anything but `beta` means `stable`. A compromised PBO could at most get the
+  latest official preview.
+- PBO itself says whether an operation runs. A compromised PBO can lie about it, but it
+  can already stop its own backups.
+- PBO has one account, its administrator. Any open session of PBO can ask for an
+  update; the UI asks for a confirmation.
+- The new version runs as root for its own `scripts/install/*.sh` and its migrations, as
+  with `update` by hand: trust in the repository is the same.
+- To close the door: `systemctl disable --now pbo-update.path`, then
+  `rm /etc/systemd/system/pbo-update.path` so that the UI shows the command instead of
+  the button. The next `update` by hand puts it back.
+
 ## Secrets Backup
 
 Back up these files securely:

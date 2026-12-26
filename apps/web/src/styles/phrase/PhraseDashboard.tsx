@@ -26,7 +26,7 @@ import { useReadyDisk } from "../../views/disks/useReadyDisk";
 import { useStaleDays } from "../../views/disks/useStaleDays";
 import { fill, formatTime, serverDate } from "../../views/format";
 import { daysSince } from "../../views/resources/matrixModel";
-import { phrase, type PhraseAction, type PhraseData } from "./phraseModel";
+import { longestPiece, phrase, unbroken, type PhraseAction, type PhraseData } from "./phraseModel";
 import { phraseText } from "./text";
 
 /** Dashboard of "phrase": one sentence says the state, the colour says the same. */
@@ -63,7 +63,7 @@ export function PhraseDashboard(props: DashboardViewProps) {
   };
   const said = phrase(data, language);
   // The longest word decides how large the sentence can be on a narrow screen.
-  const word = Math.max(...said.title.split(/[\s-]+/).map((part) => part.length));
+  const word = longestPiece(said.title);
 
   const upcoming = props.events
     .filter((event) => event.enabled)
@@ -76,11 +76,11 @@ export function PhraseDashboard(props: DashboardViewProps) {
     <div className="ph-home" data-flat={said.tone}>
       <section className="ph-flat">
         <h1 style={{ "--word": word } as CSSProperties} data-size={said.title.length <= 34 ? "l" : said.title.length <= 58 ? "m" : "s"}>
-          {said.title}
+          {unbroken(said.title)}
         </h1>
         <div className="ph-said">
           {active ? <Progress active={active} language={language} t={t} /> : null}
-          {said.detail ? <p>{said.detail}</p> : null}
+          {said.detail ? <p>{unbroken(said.detail)}</p> : null}
           <div className="ph-actions">
             {said.actions.map((action, index) => (
               <SaidAction key={action.key + index} action={action} first={index === 0} active={active} t={t} />
@@ -193,13 +193,13 @@ function Progress({ active, language, t }: { active: ActiveRun; language: Langua
       </div>
       <p className="ph-bar-facts">
         <b>{label}</b>
-        <span>{[active.machine, facts].filter(Boolean).join(", ")}</span>
+        <span>{unbroken([active.machine, facts].filter(Boolean).join(", "))}</span>
       </p>
       {active.rows.length + active.pending > 0 ? (
         <ul>
           {active.rows.map((row) => (
             <li key={row.group} data-resource={row.state}>
-              <span>{active.machineOf(row)}</span>
+              <span>{unbroken(active.machineOf(row))}</span>
               <span>{shortFacts(row, t, language)}</span>
             </li>
           ))}
@@ -220,13 +220,13 @@ function dayLabel(iso: string, now: Date, language: Language, text: { today: str
   return label.charAt(0).toUpperCase() + label.slice(1);
 }
 
-function Line({ first, title, second, action, name, tone }: { first: ReactNode; title: ReactNode; second?: ReactNode; action: ReactNode; name: string; tone?: "err" }) {
+function Line({ first, title, second, action, name, tone }: { first: ReactNode; title: string; second?: string | null; action: ReactNode; name: string; tone?: "err" }) {
   return (
     <li className="ph-line" data-todo={name}>
       <span className="ph-when">{first}</span>
       <span className="ph-what">
-        <b data-tone={tone}>{title}</b>
-        {second ? <span>{second}</span> : null}
+        <b data-tone={tone}>{unbroken(title)}</b>
+        {second ? <span>{unbroken(second)}</span> : null}
       </span>
       <span className="ph-line-action">{action}</span>
     </li>
@@ -263,7 +263,7 @@ function RunLine({ run, tone, now, language, t }: { run: ExternalBackupRun; tone
       <span className="ph-what">
         <b data-tone={tone === "err" ? "err" : undefined}>
           {disk ? <span data-disk-color={diskColor(disk.color) ?? "none"} data-disk-swatch="dot" /> : null}
-          {tone === "err" ? fill(text.failed, { what }) : tone === "off" ? fill(text.cancelled, { what }) : what}
+          {unbroken(tone === "err" ? fill(text.failed, { what }) : tone === "off" ? fill(text.cancelled, { what }) : what)}
         </b>
         <span>{tone === "run" ? t.dashboardV2.inProgress : [machines, formatDuration(seconds, language)].filter(Boolean).join(", ")}</span>
       </span>

@@ -111,6 +111,9 @@
   .pbo-card { box-shadow: none; }
   button.bg-accent, a.bg-accent { border-radius: 999px; padding-inline: 18px; }
 
+  /* The days of the small calendar are discs, not wide buttons. */
+  button[data-day] { justify-self: center; width: 26px; padding: 0; }
+
   [data-disk-swatch] { background: var(--disk); }
   [data-disk-swatch] > svg { color: #fff; }
   /* A straight edge for the marks at the left of a line. */

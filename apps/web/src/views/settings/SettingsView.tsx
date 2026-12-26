@@ -19,10 +19,13 @@ import { STYLES } from "../../styles/registry";
 import { useUiStyle } from "../../styles/StyleProvider";
 import { UI_STYLES } from "../../styles/styleModel";
 import { fill } from "../format";
+import { UpdateField } from "../updates/UpdateField";
+import { useUpdates } from "../updates/UpdateProvider";
 import {
   HISTORY_DAYS,
   LOG_DAYS,
   SECTIONS,
+  UPDATE_DAYS,
   activeSection,
   changed,
   retentionPolicy,
@@ -188,10 +191,11 @@ export function SettingsView({ language, t }: { language: Language; t: Translati
   const [about, setAbout] = useState<AboutInfo | null>(null);
   const [aboutBusy, setAboutBusy] = useState(false);
   const zones = useMemo(() => supportedTimeZones(), []);
+  const { overview, refresh: refreshUpdates } = useUpdates();
   const [active, goTo] = useScrollSpy(saved !== null);
 
   async function load() {
-    const values = valuesOf(await getSettingsGroups(["general", "appearance", "backups", "retention", "agents"]));
+    const values = valuesOf(await getSettingsGroups(["general", "appearance", "backups", "retention", "agents", "updates"]));
     setSaved(values);
     setDraft(values);
   }
@@ -236,6 +240,7 @@ export function SettingsView({ language, t }: { language: Language; t: Translati
       }
       if (section === "general" || section === "appearance" || section === "backups") await appearance.reload();
       await load();
+      if (section === "updates") await refreshUpdates(true); // another channel, another version
       toast({ tone: "success", title: fill(text.sectionSaved, { section: text.sections[section] }) });
     } catch (error) {
       toastError(error);
@@ -247,7 +252,10 @@ export function SettingsView({ language, t }: { language: Language; t: Translati
   async function refreshAbout() {
     setAboutBusy(true);
     try {
-      setAbout(await getAbout(true));
+      // Both ask GitHub: one after the other, the second reads what the first got.
+      const next = await getAbout(true);
+      setAbout(next);
+      await refreshUpdates();
     } finally {
       setAboutBusy(false);
     }
@@ -281,12 +289,15 @@ export function SettingsView({ language, t }: { language: Language; t: Translati
     );
   };
   const prefs = prefsFromValues(draft);
+  // One source for the state and the button below it.
+  const offered = overview ? { update_available: overview.update_available, version: overview.available?.version } : { update_available: about?.update_available ?? null, version: about?.latest?.version };
   const dirtySections = saved
     ? SECTIONS.filter((key) => key !== "about" && (Object.keys(changed(key, saved, draft)).length > 0 || (key === "general" && lang !== auth.language)))
     : [];
   const general = sectionErrors("general", draft);
   const backups = sectionErrors("backups", draft);
   const retention = sectionErrors("retention", draft);
+  const updates = sectionErrors("updates", draft);
 
   return (
     // B57: centred, a readable width; sticky section menu on the left (lg+),
@@ -498,6 +509,34 @@ export function SettingsView({ language, t }: { language: Language; t: Translati
             {footer("agents")}
           </section>
 
+          <section id="settings-updates" className={card} aria-labelledby="settings-updates-title" data-section="updates">
+            <h2 id="settings-updates-title" className="m-0 text-[15px] font-semibold">{text.sections.updates}</h2>
+            <Field label={t.updates.settings.channel} help={t.updates.settings.channelHelp}>
+              <Choice value={draft.UPDATE_CHANNEL === "beta" ? "beta" : "stable"} options={["stable", "beta"] as const} labels={t.updates.settings.channels} onChange={(value) => set("UPDATE_CHANNEL", value)} name={t.updates.settings.channel} />
+            </Field>
+            <Field label={t.updates.settings.auto} help={t.updates.settings.autoHelp}>
+              <label className="flex items-center gap-2 pt-1.5 text-[13px] text-fg">
+                <input type="checkbox" className="m-0 h-4 w-4 accent-accent" checked={draft.AUTO_UPDATE_APP === true} onChange={(event) => set("AUTO_UPDATE_APP", event.target.checked)} />
+                {t.updates.settings.autoOn}
+              </label>
+            </Field>
+            {draft.AUTO_UPDATE_APP === true ? (
+              <Field label={t.updates.settings.when} help={fill(t.updates.settings.zone, { zone: String(saved.TIMEZONE ?? "") })} error={errorText(updates.AUTO_UPDATE_TIME)}>
+                <div className="flex flex-wrap gap-3">
+                  <select className={input} aria-label={t.updates.settings.when} value={String(draft.AUTO_UPDATE_DAY ?? "any")} onChange={(event) => set("AUTO_UPDATE_DAY", event.target.value)}>
+                    {UPDATE_DAYS.map((day) => (
+                      <option key={day} value={day}>
+                        {t.updates.settings.days[day]}
+                      </option>
+                    ))}
+                  </select>
+                  <input type="time" className={input} aria-label={t.updates.settings.time} value={String(draft.AUTO_UPDATE_TIME ?? "")} onChange={(event) => set("AUTO_UPDATE_TIME", event.target.value)} />
+                </div>
+              </Field>
+            ) : null}
+            {footer("updates")}
+          </section>
+
           <section id="settings-about" className={card} aria-labelledby="settings-about-title" data-section="about">
             <div className="flex items-center gap-3">
               <h2 id="settings-about-title" className="m-0 flex-1 text-[15px] font-semibold">{text.sections.about}</h2>
@@ -511,19 +550,15 @@ export function SettingsView({ language, t }: { language: Language; t: Translati
                 <Field label={text.version}>
                   <div className="flex flex-wrap items-center gap-3 pt-1.5 text-[13px]">
                     <span className="font-medium text-fg" data-version>{about.version}</span>
-                    {about.update_available === true && about.latest ? (
-                      <StatusDot tone="warn">{fill(text.updateAvailable, { version: about.latest.version })}</StatusDot>
-                    ) : about.update_available === false ? (
+                    {offered.update_available === true && offered.version ? (
+                      <StatusDot tone="warn">{fill(text.updateAvailable, { version: offered.version })}</StatusDot>
+                    ) : offered.update_available === false ? (
                       <StatusDot tone="ok">{text.upToDate}</StatusDot>
                     ) : (
                       <StatusDot tone="off">{text.updateUnknown}</StatusDot>
                     )}
                   </div>
-                  {about.update_available ? (
-                    <span className="text-xs text-faint">
-                      {text.updateHow} <code className="font-mono text-fg">{about.update_command}</code>
-                    </span>
-                  ) : null}
+                  {overview ? <UpdateField overview={overview} language={language} t={t} /> : null}
                 </Field>
                 <Field label={text.backupMode} help={text.backupModeHelp}>
                   <span className="pt-1.5 text-[13px] text-fg" data-backup-mode={about.backup_mode}>{text.backupModes[about.backup_mode]}</span>

@@ -146,6 +146,10 @@ jobs:
       - name: Concurrent first load
         run: python -m pytest -q tests/test_first_load.py
 
+      # A backup that starts while an update closes the gate: two real sessions.
+      - name: Update gate
+        run: python -m pytest -q tests/test_app_updates.py
+
   web:
     name: web (build + tests)
     runs-on: ubuntu-latest
@@ -190,6 +194,10 @@ jobs:
 
       - name: Agent installer tests (bash)
         run: bash scripts/ci/test-agent-install.sh
+
+      # Every step of an update failing, then cut, one at a time (fake commands).
+      - name: Update script tests (bash)
+        run: bash scripts/ci/test-update.sh
 
       # root: the script checks that its files belong to root.
       - name: End-to-end bench, host script tests (bash)

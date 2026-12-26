@@ -60,6 +60,7 @@ export function Timeline({ runs, rotation, now, language, t }: { runs: ExternalB
     if (box) box.scrollLeft = box.scrollWidth;
   }, [items]);
   const failure = [...marks].reverse().find((mark) => mark.item.status === "failed" && mark.item.backup_run_id);
+  const missed = [...marks].reverse().find((mark) => mark.kind === "missed");
   const next = rotation
     ? fill(text.next, {
         day: new Intl.DateTimeFormat(locale(language), daysSince(now, new Date(rotation.at)) < 7 ? { weekday: "long" } : { day: "numeric", month: "long" }).format(new Date(rotation.at)),
@@ -83,6 +84,14 @@ export function Timeline({ runs, rotation, now, language, t }: { runs: ExternalB
             <button type="button" className="mx-link" onClick={() => openRunModal(failure.item.backup_run_id!)}>
               {text.see}
             </button>
+          </span>
+        ) : null}
+        {missed ? (
+          <span className="mx-failure">
+            {fill(text.missed, { date: dayOf(missed.item.starts_at, language), disk: missed.item.disk_label ?? "" })}{" "}
+            <Link to="/planning" className="mx-link">
+              {text.see}
+            </Link>
           </span>
         ) : null}
       </header>

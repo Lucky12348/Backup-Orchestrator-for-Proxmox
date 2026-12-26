@@ -54,6 +54,10 @@ def _every_hook(disk):
     notifications.integration_unreachable("pve", "https://10.0.0.2:8006")
     notifications.integration_unreachable("pbs", "https://pbs.lan:8007")
     notifications.guest_agent_missing()
+    notifications.app_update_available("v1.1.0")
+    notifications.app_updated("v1.1.0")
+    notifications.app_update_failed(1, "v1.1.0", "v1.0.0", "rolled_back")
+    notifications.app_update_failed(2, None, "v1.0.0", "failed")
 
 
 @pytest.fixture

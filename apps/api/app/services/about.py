@@ -3,12 +3,14 @@ newer release exists.
 
 The installed version is the `VERSION` file the installer / `update` writes at
 the root of the install ("v0.3.0", "main@1a2b3c4", "local-…"). The latest
-release is asked to GitHub (same source as `update`), at most every 6 hours;
-any failure just says "unknown" — the page never depends on the Internet.
+release of the chosen channel is asked to the source of `update` (GitHub, or
+what root wrote in /etc/pbo/update.conf), at most every 6 hours; any failure just
+says "unknown" — the page never depends on the Internet.
 """
 
 from __future__ import annotations
 
+import os
 import re
 import threading
 import time
@@ -19,6 +21,7 @@ import httpx
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.core import versions
 from app.core.config import get_settings
 from app.models import RegisteredAgent
 
@@ -29,7 +32,10 @@ LINKS = {
     "docs": f"https://github.com/{REPOSITORY}/tree/main/docs",
 }
 CACHE_SECONDS = 6 * 3600
-_cache: dict[str, Any] = {"at": 0.0, "value": None}
+RETRY_SECONDS = 15 * 60  # after a failure
+NOTES_LIMIT = 4000
+UPDATE_CONF = Path(os.getenv("PBO_UPDATE_CONF", "/etc/pbo/update.conf"))
+_cache: dict[str, Any] = {"at": 0.0, "value": None, "source": None}
 _lock = threading.Lock()
 
 
@@ -43,35 +49,77 @@ def installed_version() -> str:
     return "dev"
 
 
-def _numbers(version: str) -> tuple[int, ...] | None:
-    match = re.match(r"^v?(\d+)\.(\d+)\.(\d+)", version or "")
-    return tuple(int(part) for part in match.groups()) if match else None
-
-
 def update_available(installed: str, latest: str | None) -> bool | None:
     """True / False when both are release versions, None otherwise (a branch install)."""
-    mine, theirs = _numbers(installed), _numbers(latest or "")
-    if mine is None or theirs is None:
-        return None
-    return theirs > mine
+    order = versions.compare(latest, installed)
+    return None if order is None else order > 0
+
+
+def releases_url() -> str:
+    """The list `update` reads too: same file, same rules (pbo_read_update_conf)."""
+    repository, base = REPOSITORY, ""
+    try:
+        lines = UPDATE_CONF.read_text(encoding="utf-8").splitlines()
+    except (OSError, ValueError):
+        lines = []
+    for line in lines:
+        key, _, value = line.partition("=")
+        if key == "REPO" and re.fullmatch(r"[A-Za-z0-9._-]+/[A-Za-z0-9._-]+", value):
+            repository = value
+        elif key == "RELEASES_URL" and re.fullmatch(r"https?://[A-Za-z0-9.:/_-]+", value):
+            base = value.rstrip("/")
+    return f"{base}/releases" if base else f"https://api.github.com/repos/{repository}/releases?per_page=50"
+
+
+def plain_notes(text: Any) -> tuple[str, bool]:
+    """Release notes as plain text (no HTML, no image, no link target), and
+    whether they were cut. The UI shows them as text only."""
+    clean = re.sub(r"<!--.*?-->", "", str(text or ""), flags=re.DOTALL)
+    clean = re.sub(r"!\[([^\]]*)\]\([^)]*\)", r"\1", clean)
+    clean = re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", clean)
+    clean = re.sub(r"</?[A-Za-z][^>]*>", "", clean)
+    clean = "".join(char for char in clean.replace("\r\n", "\n") if char == "\n" or char.isprintable())
+    clean = re.sub(r"\n{3,}", "\n\n", clean).strip()
+    if len(clean) <= NOTES_LIMIT:
+        return clean, False
+    return clean[:NOTES_LIMIT].rsplit("\n", 1)[0].rstrip(), True
+
+
+def _https(url: Any) -> str:
+    return url if isinstance(url, str) and url.startswith("https://") else LINKS["releases"]
 
 
 def latest_release(*, refresh: bool = False, fetch: Any = None) -> dict[str, Any] | None:
+    """The newest release of the channel. None: not known."""
+    channel = get_settings().update_channel
+    source = (releases_url(), channel)
     with _lock:
-        if not refresh and _cache["value"] is not None and time.monotonic() - _cache["at"] < CACHE_SECONDS:
+        kept = CACHE_SECONDS if _cache["value"] is not None else RETRY_SECONDS
+        if not refresh and _cache["source"] == source and time.monotonic() - _cache["at"] < kept:
             return _cache["value"]
+    value = None
     try:
         if fetch is not None:
             data = fetch()
         else:
-            response = httpx.get(f"https://api.github.com/repos/{REPOSITORY}/releases/latest", timeout=5, headers={"Accept": "application/vnd.github+json"})
+            response = httpx.get(source[0], timeout=5, headers={"Accept": "application/vnd.github+json"})
             response.raise_for_status()
             data = response.json()
-        value = {"version": str(data.get("tag_name") or ""), "url": str(data.get("html_url") or LINKS["releases"]), "published_at": data.get("published_at")}
+        release = versions.pick(data, channel)
+        if release is not None:
+            notes, cut = plain_notes(release.get("body"))
+            value = {
+                "version": release["tag_name"],
+                "url": _https(release.get("html_url")),
+                "published_at": release.get("published_at"),
+                "prerelease": versions.is_preview(release["tag_name"]),
+                "notes": notes,
+                "notes_truncated": cut,
+            }
     except Exception:  # noqa: BLE001 — offline, rate-limited… the page stays usable
         value = None
     with _lock:
-        _cache.update(at=time.monotonic(), value=value)
+        _cache.update(at=time.monotonic(), value=value, source=source)
     return value
 
 

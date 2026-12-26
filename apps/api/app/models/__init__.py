@@ -2,6 +2,7 @@ from app.models.activity_event import ActivityEvent
 from app.models.agent_heartbeat import AgentHeartbeat
 from app.models.agent_update import AgentUpdate
 from app.models.app_setting import AppSetting
+from app.models.app_update import AppUpdate
 from app.models.asset_ignore import AssetIgnore
 from app.models.backup_run import BackupRun, BackupRunStatus
 from app.models.direct_copy import DirectCopy
@@ -36,6 +37,7 @@ __all__ = [
     "AgentHeartbeat",
     "AgentUpdate",
     "AppSetting",
+    "AppUpdate",
     "AssetIgnore",
     "BackupRun",
     "BackupRunStatus",

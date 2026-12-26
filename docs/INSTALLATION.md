@@ -327,19 +327,67 @@ installer says the rule is not active yet. Details:
 
 ## 5. Updates
 
+### From PBO
+
+When a new version is published, the inbox says so. **Settings › About** shows what
+changes, with an **Update** button. PBO stops for a few minutes, a screen follows the
+steps, then the page reloads. If the new version does not start, the previous one and
+its database come back, and the screen says why.
+
+- A backup, a verification, a restore, an eject or a disk preparation is never cut. If
+  one runs, choose "Install as soon as it is over": nothing else starts meanwhile, the
+  update waits, and it can be cancelled until it starts.
+- A planned backup that falls during the update starts right after it.
+- **Settings › Updates** can install the new versions alone, at a chosen day and time
+  (off by default): only when nothing runs and no backup is planned within two hours.
+  A major version (1.x to 2.x) is only announced, and a version that failed is not
+  tried again alone.
+- Channel: `stable`, or `beta` to also get the previews. Going back from a preview to an
+  older stable version is not possible: PBO waits for a newer one.
+
+**An installation older than this feature shows a command instead of the button**: run
+`update` once inside the container. It installs what the button needs.
+
+### By hand
+
 Inside the LXC:
 
 ```bash
-update                 # latest release
-update --ref v1.2.0    # a given tag (or a branch)
+update                    # latest release of the channel
+update --ref v1.2.0       # a given tag (or a branch: the web UI is built there)
+update --recover          # finish or undo an update that was cut
 ```
 
-`update` (= `/usr/local/bin/pbo-update`, from `scripts/install/pbo-update.sh`)
-dumps the database to `/var/backups/pbo/` (5 kept), fetches the new version
-into `/opt/pbo.new`, stops the service, swaps directories (previous code kept
-in `/opt/pbo.previous`), rebuilds the Python environment, runs the migrations,
-restarts and waits for `/health`. If migrations or `/health` fail, the
-previous code **and** the database dump are restored automatically.
+`update` (= `/usr/local/bin/pbo-update`, from `scripts/install/pbo-update.sh`):
+
+1. checks the version, the room on the disk and that nothing runs;
+2. downloads the release into `/opt/pbo.new` and checks its SHA-256. A release without
+   its checksum is refused;
+3. closes PBO to new operations, checks again that nothing runs, then stops it;
+4. dumps the database to `/var/backups/pbo/` (5 kept);
+5. swaps the directories (previous code in `/opt/pbo.previous`), rebuilds the Python
+   environment, runs the migrations, writes the systemd units;
+6. starts PBO and waits for `/health`.
+
+Before step 3 a failure changes nothing. From step 3 on, any failure puts back the
+previous code, and the database once the migrations have begun: it is restored beside
+the present one, which is replaced only by a complete copy.
+
+It refuses, with the reason:
+
+| Refusal | To accept it all the same |
+|---|---|
+| an operation is running | `--even-if-busy`: **the operation is cut** (`--force` does not do this) |
+| the version is older, or older than the database | `--allow-downgrade`: PBO may not start, the migrations do not go back |
+| already on this version | `--force` |
+| not enough room | nothing: free some room |
+| another update is running | nothing: wait for it |
+
+**Power cut in the middle**: at the next start, `pbo-update-recover.service` finishes or
+undoes the update, and PBO starts after it. `update` by hand does the same first.
+
+Where the releases come from is in `/etc/pbo/update.conf`, for root only: `REPO`
+(GitHub `owner/name`) and `RELEASES_URL` (another server, for tests).
 
 The host agent then updates itself to the agent shipped with the new version
 (see below). The output of `update` ends with what happened to each agent.
@@ -449,6 +497,9 @@ journalctl -u pbo-agent-report.service -n 50
   `proxy_buffering off;` — the app also sends `X-Accel-Buffering: no`) and
   keep read timeouts above 15 s (heartbeat interval). Without the stream the UI
   falls back to polling.
+- **PBO does not come back after an update**: in the container,
+  `journalctl -u pbo-update.service -u pbo.service -n 100 --no-pager` and
+  `/var/lib/pbo-update/update.log`, then `update --recover`.
 - **Login loops back to the login page**: the session cookie is `Secure`; use
   `https://`.
 
@@ -459,6 +510,8 @@ journalctl -u pbo-agent-report.service -n 50
 | `/opt/pbo` | code (`VERSION`, `apps/`, `scripts/`), Python env `.venv` |
 | `/etc/pbo/pbo.env` | bootstrap settings (0600). **Never change `AUTH_SECRET_KEY`**: it encrypts the secrets stored in the database. |
 | `/etc/pbo/tls/` | app certificate and key |
+| `/etc/pbo/update.conf` | where the updates come from; root only |
+| `/var/lib/pbo-update/` | state and journal of the updates; written by root, read by PBO |
 | `/var/backups/pbo/` | database dumps made by `update` |
 | `/opt/pbo-agent`, `/etc/pbo-agent/` | host agent code, venv, `agent.env`, certificate |
 

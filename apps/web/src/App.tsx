@@ -19,6 +19,8 @@ import { PlanningView } from "./views/planning/PlanningView";
 import { IntegrationsView } from "./views/integrations/IntegrationsView";
 import { NotificationsView } from "./views/notifications/NotificationsView";
 import { SettingsView } from "./views/settings/SettingsView";
+import { UpdateProvider } from "./views/updates/UpdateProvider";
+import { UpdateScreen } from "./views/updates/UpdateScreen";
 import { CommandsProvider } from "./views/commands";
 import { RestoreDialog } from "./views/restore/RestoreDialog";
 import type { RestoreTarget } from "./views/restore/restoreModel";
@@ -172,6 +174,7 @@ function AuthenticatedApp() {
   const machineActions = { jobs: data.proxmoxBackupJobs, onIgnore: mutateAssetIgnore, onJobSelection: mutateBackupJobSelection };
   return (
     <BackupModeProvider value={mode}>
+      <UpdateProvider>
       {/* Around the shell: the run window (in the shell) starts commands too. */}
       <CommandsProvider value={{ backup: handleExternalBackupRequest, eject: handleDiskEjectRequest, direct: (request, disk) => setDirectDialog({ request, diskId: disk.id }), restore: setRestoreTarget, refresh }}>
       <AppShellV2 language={language} onLanguageChange={handleLanguageChange} t={t} disks={data.disks} vms={data.vms} status={{
@@ -183,6 +186,7 @@ function AuthenticatedApp() {
       }}>
         {/* B26: no global banner, every notice is a toast. */}
         <ConnectionToast t={t} />
+        <UpdateScreen t={t} />
         <NoticeToasts notices={notices} onShown={dismissNotice} t={t} />
 
         {/* B55: ⌘K, inside the commands (back up / eject a disk from the palette). */}
@@ -316,6 +320,7 @@ function AuthenticatedApp() {
       />
       </AppShellV2>
       </CommandsProvider>
+      </UpdateProvider>
     </BackupModeProvider>
   );
 }

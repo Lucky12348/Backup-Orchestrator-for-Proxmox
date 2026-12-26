@@ -1,5 +1,5 @@
-export type SectionKey = "general" | "appearance" | "backups" | "retention" | "agents" | "about";
-export const SECTIONS: SectionKey[] = ["general", "appearance", "backups", "retention", "agents", "about"];
+export type SectionKey = "general" | "appearance" | "backups" | "retention" | "agents" | "updates" | "about";
+export const SECTIONS: SectionKey[] = ["general", "appearance", "backups", "retention", "agents", "updates", "about"];
 
 /** Setting keys saved by each section (one PATCH per section). */
 export const SECTION_KEYS: Record<Exclude<SectionKey, "about">, string[]> = {
@@ -16,7 +16,10 @@ export const SECTION_KEYS: Record<Exclude<SectionKey, "about">, string[]> = {
   ],
   retention: ["RUN_HISTORY_MODE", "RUN_HISTORY_DAYS", "RUN_HISTORY_KEEP_PER_DISK", "RUN_LOG_DETAIL_DAYS"],
   agents: ["AUTO_UPDATE_AGENTS"],
+  updates: ["UPDATE_CHANNEL", "AUTO_UPDATE_APP", "AUTO_UPDATE_DAY", "AUTO_UPDATE_TIME"],
 };
+
+export const UPDATE_DAYS = ["any", "mon", "tue", "wed", "thu", "fri", "sat", "sun"] as const;
 
 export const HISTORY_DAYS = [30, 90, 180, 365];
 /** "Detailed journals": 0 = keep them as long as the run. */
@@ -55,6 +58,7 @@ export function sectionErrors(section: Exclude<SectionKey, "about">, draft: Valu
     range("ROTATION_STALE_DAYS", 1, 365);
     range("MIN_DISK_SIZE_GIB", 1, 65536);
   }
+  if (section === "updates" && !/^([01]\d|2[0-3]):[0-5]\d$/.test(String(draft.AUTO_UPDATE_TIME ?? ""))) errors.AUTO_UPDATE_TIME = "time";
   if (section === "retention" && draft.RUN_HISTORY_MODE === "per_disk") range("RUN_HISTORY_KEEP_PER_DISK", 1, 10000);
   return errors;
 }

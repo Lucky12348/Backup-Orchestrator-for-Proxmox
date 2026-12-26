@@ -39,7 +39,7 @@ from sqlalchemy.orm import Session
 from app.core.security import SecretDecryptionError, decrypt_value, encrypt_value
 from app.db.session import SessionLocal
 from app.models import ActivityEvent, BackupRunStatus, DirectDisk, ExternalBackupRun, ExternalDisk
-from app.services import direct_storage, disk_events, notifications
+from app.services import direct_storage, disk_events, notifications, update_gate
 from app.services.direct_storage import StorageError
 from app.services.host_agent import HostAgentError, get_host_agent_client
 
@@ -183,6 +183,7 @@ def _end(disk_id: int) -> None:
 def _asked(db: Session, disk: ExternalDisk, kind: str) -> Iterator[DirectDisk]:
     """An operation the operator asks for. The block does what can be refused at
     once: a refusal leaves no trace on the disk, else the thread starts."""
+    update_gate.assert_open(db)
     before = disk.direct.operation if disk.direct is not None else None
     row = _begin(db, disk, kind)
     try:
@@ -544,6 +545,7 @@ def eject(db: Session, disk_id: int) -> ExternalDisk:
         raise DirectFailure("disk_not_connected", "The disk is not plugged in.")
     _refuse_vzdump(disk)
     name = str(_state(disk, None)["id"])
+    update_gate.assert_open(db)
     row = _begin(db, disk, "eject")
     try:
         run = _create_eject_activity(db, disk, name, f"{MOUNT_ROOT}/{name}")
@@ -702,6 +704,8 @@ def pulled(db: Session, disk: ExternalDisk) -> None:
 
 
 def _clean(db: Session, disk: ExternalDisk) -> None:
+    if update_gate.current(db) is not None:
+        return  # done after the update
     try:
         _begin(db, disk, "clean")
     except DirectFailure:

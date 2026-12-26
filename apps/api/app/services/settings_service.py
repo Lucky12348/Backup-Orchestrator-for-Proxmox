@@ -91,6 +91,11 @@ SETTING_SPECS: tuple[SettingSpec, ...] = (
     _spec("EXTERNAL_BACKUP_CALLBACK_BASE_URL", str, "agents"),
     _spec("AGENT_STALE_AFTER_MINUTES", int, "agents"),
     _spec("AUTO_UPDATE_AGENTS", bool, "agents"),
+    # Updates of PBO itself
+    _spec("UPDATE_CHANNEL", str, "updates", choices=("stable", "beta")),
+    _spec("AUTO_UPDATE_APP", bool, "updates"),
+    _spec("AUTO_UPDATE_DAY", str, "updates", choices=("any", "mon", "tue", "wed", "thu", "fri", "sat", "sun")),
+    _spec("AUTO_UPDATE_TIME", str, "updates"),
     SettingSpec("AGENT_LOOP_DATASTORE_SIZE_GB", "external_loop_datastore_size_gb", int, "agents"),
     # General (Phase 5j)
     _spec("UI_DATE_FORMAT", str, "general", choices=("auto", "dmy", "mdy", "ymd")),
@@ -172,6 +177,8 @@ def coerce_value(spec: SettingSpec, raw: Any) -> Any:
         raise SettingValidationError(f"{spec.key}: must be between 1 and 65536")
     if spec.key == "PUBLIC_URL" and value and not re.match(r"^https?://[^\s/]+(/[^\s]*)?$", value):
         raise SettingValidationError(f"{spec.key}: must be an http(s) URL")
+    if spec.key == "AUTO_UPDATE_TIME" and not re.fullmatch(r"([01][0-9]|2[0-3]):[0-5][0-9]", value):
+        raise SettingValidationError(f"{spec.key}: must be a time (HH:MM)")
     if spec.key == "RUN_HISTORY_DAYS" and value not in RUN_HISTORY_DAY_CHOICES:
         raise SettingValidationError(f"{spec.key}: must be one of {', '.join(map(str, RUN_HISTORY_DAY_CHOICES))}")
     if spec.key == "RUN_HISTORY_KEEP_PER_DISK" and not 1 <= value <= 10000:

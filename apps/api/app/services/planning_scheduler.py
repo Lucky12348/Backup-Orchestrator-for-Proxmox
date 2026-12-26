@@ -21,7 +21,7 @@ from app.models import (
 from app.models.scheduled_backup import BACKUPS_NOT_AVAILABLE, WITHDRAWN_RUN
 from app.models.app_setting import AppSetting
 from app.services import recurrence
-from app.services import notifications
+from app.services import notifications, update_gate
 from app.services.disk_identity import (
     disk_matches_serial,
     serial_aliases,
@@ -319,7 +319,7 @@ def _handle_disk_detected(db: Session, disk: ExternalDisk, current_time: datetim
         event = db.get(ScheduledBackupEvent, run.event_id)
         if event is None or not event.enabled or event.deleted_at is not None or not _disk_matches_event_serial(disk, run_disk_serial(event, run)):
             continue
-        if not (run.window_starts_at <= current_time <= run.window_ends_at):
+        if not (run.window_starts_at <= current_time <= update_gate.extended_deadline(db, run.window_starts_at, run.window_ends_at, current_time)):
             continue
         if run.disk_seen_at is None:
             run.disk_seen_at = current_time
@@ -335,7 +335,7 @@ def confirm_planning_run(db: Session, run_id: int) -> ScheduledBackupRun:
     now = datetime.utcnow()
     if run.status != ScheduledBackupRunStatus.WAITING_FOR_CONFIRMATION:
         raise ValueError("Run is not waiting for confirmation.")
-    if now > run.window_ends_at:
+    if now > update_gate.extended_deadline(db, run.window_starts_at, run.window_ends_at, now):
         run.status = ScheduledBackupRunStatus.CANCELLED
         run.finished_at = now
         run.error = "Confirmation arrived after the planned window."
@@ -443,7 +443,8 @@ def _process_run(db: Session, event: ScheduledBackupEvent, run: ScheduledBackupR
         )
         run.reminder_sent_at = now
 
-    if now > run.window_ends_at and _can_mark_missed(run):
+    late = now > update_gate.extended_deadline(db, run.window_starts_at, run.window_ends_at, now)
+    if late and _can_mark_missed(run):
         run.status = ScheduledBackupRunStatus.MISSED
         run.finished_at = now
         run.error = "Planned window expired."
@@ -453,7 +454,7 @@ def _process_run(db: Session, event: ScheduledBackupEvent, run: ScheduledBackupR
         notifications.rotation_missed(_disk_for_serial(db, serial), event.title, disk_label=_serial_label(db, serial), occurrence=str(run.id))
         db.add_all([event, run])
         return
-    if now > run.window_ends_at:
+    if late:
         run.updated_at = now
         db.add(run)
         return
@@ -537,6 +538,13 @@ def _start_run(
         if getattr(exc, "status_code", None) == 409 and code in {"disk_ejected", "disk_not_connected", "disk_not_present", "disk_not_present_reactivable"}:
             # Ejected (B25) or unplugged: wait for the disk to be plugged (again).
             run.status = ScheduledBackupRunStatus.WAITING_FOR_DISK
+            run.updated_at = now
+            db.add(run)
+            return
+        if getattr(exc, "status_code", None) == 409 and code == update_gate.CODE:
+            # Starts once the update is over: its window is extended by that time.
+            run.status = ScheduledBackupRunStatus.PENDING
+            run.error = "PBO is being updated."
             run.updated_at = now
             db.add(run)
             return

@@ -60,7 +60,12 @@ export function filterResources<T extends VmLike>(vms: readonly T[], filters: Re
     .filter((vm) => !filters.protection || protectionOf(vm) === filters.protection)
     .filter((vm) => !filters.node || vm.node_name === filters.node)
     .filter((vm) => !needle || compact(vm.name).includes(needle) || compact(vm.external_id).includes(needle))
-    .sort((a, b) => (vmid(a) ?? 0) - (vmid(b) ?? 0) || a.name.localeCompare(b.name));
+    .sort(byNumber);
+}
+
+/** The order of the machines, wherever they are listed. */
+export function byNumber(a: VmLike, b: VmLike): number {
+  return (vmid(a) ?? 0) - (vmid(b) ?? 0) || a.name.localeCompare(b.name);
 }
 
 export function protectionCounts(vms: readonly VmLike[]): Record<Protection, number> {

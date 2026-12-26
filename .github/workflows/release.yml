@@ -54,7 +54,13 @@ jobs:
           set -euo pipefail
           tag="${GITHUB_REF_NAME}"
           asset="${{ steps.assemble.outputs.asset }}"
-          if ! gh release view "${tag}" >/dev/null 2>&1; then
-            gh release create "${tag}" --title "${tag}" --generate-notes
+          # v1.2.0-beta.1 is a preview: the latest stable release stays "latest".
+          options=()
+          case "${tag}" in *-*) options=(--prerelease --latest=false) ;; esac
+          if gh release view "${tag}" >/dev/null 2>&1; then
+            gh release upload "${tag}" "${asset}" "${asset}.sha256" --clobber
+          else
+            # In one command: a release is never visible without its archive and
+            # its checksum, which `update` requires.
+            gh release create "${tag}" "${asset}" "${asset}.sha256" --title "${tag}" --generate-notes "${options[@]}"
           fi
-          gh release upload "${tag}" "${asset}" "${asset}.sha256" --clobber

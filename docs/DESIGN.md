@@ -190,6 +190,9 @@ shared page.
 | `--ph-fail` | failure | `#C8271A` | `#7A1B12` |
 | `--ph-idle` | not known, nothing yet | `#E6E3EB` | `#2B2735` |
 
+Names: `unbroken()` (`phraseModel.ts`) keeps the name of a machine or a disk on one line
+at its hyphen; a name of more than 22 letters may still be cut.
+
 ## Style "classic"
 
 Sober and dense: neutral greys, one accent, little decoration. Its look does not

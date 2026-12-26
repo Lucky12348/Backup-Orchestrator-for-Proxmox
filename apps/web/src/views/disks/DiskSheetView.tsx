@@ -278,7 +278,7 @@ function SheetHeader({
         {indicators.map((item) => (
           <div key={item.key} className="flex min-w-0 flex-col gap-0.5" data-indicator={item.key}>
             <dt className="text-xs text-faint">{item.label}</dt>
-            <dd className={cn("m-0 truncate text-[14px] font-medium", item.tone ?? "text-fg")}>{item.value}</dd>
+            <dd className={cn("m-0 truncate text-[14px] font-medium max-md:whitespace-normal", item.tone ?? "text-fg")}>{item.value}</dd>
           </div>
         ))}
       </dl>
@@ -386,10 +386,10 @@ export function ContentsCard({ disk, t, language, initial }: { disk: ExternalDis
             <thead>
               <tr className="border-0 border-b border-solid border-border text-left text-[13px] text-muted">
                 <th className="py-1.5 font-medium">{text.col.guest}</th>
-                <th className="py-1.5 text-right font-medium">{text.col.versions}</th>
+                <th className="py-1.5 text-right font-medium max-md:pl-4">{text.col.versions}</th>
                 <th className="py-1.5 pl-4 font-medium">{text.col.oldest}</th>
-                <th className="py-1.5 font-medium">{text.col.newest}</th>
-                <th className="py-1.5 text-right font-medium">{text.col.size}</th>
+                <th className="py-1.5 font-medium max-md:pl-4">{text.col.newest}</th>
+                <th className="py-1.5 text-right font-medium max-md:pl-4">{text.col.size}</th>
                 {direct ? <th className="w-10 py-1.5"><span className="sr-only">{t.restore.action}</span></th> : null}
               </tr>
             </thead>
@@ -403,9 +403,9 @@ export function ContentsCard({ disk, t, language, initial }: { disk: ExternalDis
                     {item.damaged ? <span className="block text-xs text-danger-text" data-damaged-versions={item.damaged}>{fill(t.direct.verify.count, { n: item.damaged })}</span> : null}
                   </td>
                   <td className="py-2 text-right">{item.versions}</td>
-                  <td className="py-2 pl-4 text-muted">{date(item.oldest)}</td>
-                  <td className="py-2">{date(item.newest)}</td>
-                  <td className="py-2 text-right text-muted">{formatBytes(item.size_bytes, language)}</td>
+                  <td className="py-2 pl-4 text-muted max-md:whitespace-nowrap">{date(item.oldest)}</td>
+                  <td className="py-2 max-md:whitespace-nowrap max-md:pl-4">{date(item.newest)}</td>
+                  <td className="py-2 text-right text-muted max-md:whitespace-nowrap max-md:pl-4">{formatBytes(item.size_bytes, language)}</td>
                   {direct ? (
                     <td className="py-1 pl-2 text-right">
                       <button

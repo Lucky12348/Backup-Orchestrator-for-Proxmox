@@ -183,6 +183,19 @@ def agent_update_failed(role: str, host: str | None, result: str | None) -> None
     emit("agent_update_failed", params={"role": _role(role), "host": host or role, "detail": detail}, dedup=f"{role}:{host}")
 
 
+def app_update_available(version: str) -> None:
+    emit("app_update_available", params={"version": version}, dedup=version)
+
+
+def app_updated(version: str) -> None:
+    emit("app_updated", params={"version": version}, dedup=version)
+
+
+def app_update_failed(update_id: int, version: str | None, installed: str, result: str) -> None:
+    """result: failed (nothing was changed) | rolled_back."""
+    emit("app_update_failed", params={"version": version or installed, "detail": catalog.APP_UPDATE_RESULTS[result]}, dedup=str(update_id))
+
+
 def integration_unreachable(target: str, url: str | None = None) -> None:
     """target: "pve" | "pbs"; url: its configured address (only the host is shown)."""
     host = urlsplit(url or "").hostname if url else None

@@ -19,7 +19,8 @@ export type AppEventType =
   | "run.progress"
   | "run.log"
   | "run.finished"
-  | "inbox.updated";
+  | "inbox.updated"
+  | "app.update";
 
 export const APP_EVENT_TYPES: AppEventType[] = [
   "disk.added",
@@ -31,6 +32,7 @@ export const APP_EVENT_TYPES: AppEventType[] = [
   "run.log",
   "run.finished",
   "inbox.updated",
+  "app.update",
 ];
 
 export interface DiskEventData {

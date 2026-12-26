@@ -75,6 +75,19 @@ function day(iso: string, now: Date, language: Language): string {
   return fr ? `le ${label}` : `on ${label}`;
 }
 
+/** The longest name kept whole on a phone, at the size of the sentence. */
+const WHOLE_NAME = 22;
+
+/** "dev-debian" never ends a line at its hyphen (word joiner); a longer name still may. */
+export function unbroken(text: string): string {
+  return text.replace(/\S+/g, (word) => (word.length <= WHOLE_NAME ? word.replace(/(?<=[\p{L}\d])-(?=[\p{L}\d])/gu, "-\u2060") : word));
+}
+
+/** Letters of the longest piece that stays on one line. */
+export function longestPiece(text: string): number {
+  return Math.max(...unbroken(text).split(/\s+|-(?!\u2060)/).map((piece) => piece.replace(/\u2060/g, "").length));
+}
+
 /** Every sentence, in both languages: a sentence is written whole, never glued from words. */
 interface Words {
   keepPlugged: (what: string, disk: string | null) => string;

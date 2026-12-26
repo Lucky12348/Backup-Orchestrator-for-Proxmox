@@ -10,6 +10,7 @@ import { useDashboard, type DashboardViewProps } from "../../views/dashboard/use
 import { DiskMark } from "../../views/disks/DiskTag";
 import { fill } from "../../views/format";
 import { daysSince } from "../../views/resources/matrixModel";
+import { byNumber } from "../../views/resources/resourcesModel";
 import { useResources } from "../../views/resources/useResources";
 import { BackupButton, RestoreButton } from "./actions";
 import { MachineMatrix } from "./MachineMatrix";
@@ -29,7 +30,7 @@ export function MatrixDashboard(props: DashboardViewProps) {
   const active = useActiveRun(t);
   const [choosing, setChoosing] = useState(false);
   const todoTitle = useRef<HTMLHeadingElement | null>(null);
-  const watched = vms.filter((vm) => !vm.ignored);
+  const watched = vms.filter((vm) => !vm.ignored).sort(byNumber);
   const Title = active ? "h2" : "h1"; // the task in progress is the title then
 
   return (

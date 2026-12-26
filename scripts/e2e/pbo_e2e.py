@@ -80,6 +80,53 @@ FAILED_LOG = re.compile(r"vzdump-(?:qemu|lxc)-(?P<vmid>\d+)-(?P<at>\d{4}_\d\d_\d
 UNFINISHED = re.compile(r"\.?vzdump-(?:qemu|lxc)-(?P<vmid>\d+)-.*\.(?:dat|tmp)")
 
 
+# Scenario 25. Everything here stays in the disposable container and goes with it.
+RELEASES_DIR = "/root/pbo-e2e-releases"
+RELEASES_URL = "http://127.0.0.1:8099"
+# Makes one release out of the installed PBO. Arguments: folder, tag, kind, schema revision.
+MAKE_RELEASE = """
+import hashlib, io, json, sys, tarfile
+from pathlib import Path
+
+folder, tag, kind, revision = sys.argv[1:]
+code, name = Path("/opt/pbo"), f"pbo-{tag[1:]}"
+place = Path(folder, "download", tag)
+place.mkdir(parents=True)
+
+def keep(item):
+    return None if {".venv", "__pycache__", "VERSION"} & set(item.name.split("/")) else item
+
+def add(archive, path, text):
+    item = tarfile.TarInfo(f"{name}/{path}")
+    item.size = len(text.encode())
+    archive.addfile(item, io.BytesIO(text.encode()))
+
+with tarfile.open(place / f"{name}.tar.gz", "w:gz", compresslevel=1) as archive:
+    archive.add(code, name, filter=keep)
+    if kind == "broken":  # its migration loses data, then it does not start
+        main = "apps/api/app/main.py"
+        add(archive, main, (code / main).read_text(encoding="utf-8") + "\\nraise RuntimeError('e2e: this release is broken')\\n")
+        lines = ["from alembic import op", "revision = '9999_e2e_broken'", f"down_revision = {revision!r}", "branch_labels = depends_on = None"]
+        lines += ["def upgrade():", "    op.execute('DELETE FROM app_settings')", "def downgrade():", "    pass", ""]
+        add(archive, "apps/api/app/db/migrations/versions/9999_e2e_broken.py", "\\n".join(lines))
+total = hashlib.sha256((place / f"{name}.tar.gz").read_bytes()).hexdigest()
+if kind != "no-sum":
+    (place / f"{name}.tar.gz.sha256").write_text(("0" * 64 if kind == "wrong-sum" else total) + f"  {name}.tar.gz\\n")
+release = {"tag_name": tag, "draft": False, "prerelease": False, "html_url": "", "published_at": "2026-01-01T00:00:00Z", "body": f"e2e notes of {tag}"}
+Path(folder, "releases").write_text(json.dumps([release]))
+"""
+# What an update must keep, or change: the service, the code, the database, the leftovers.
+UPDATE_FACTS = """
+cd /opt/pbo
+echo "active=$(systemctl is-active pbo.service)"
+echo "start=$(systemctl show pbo.service --property=InvocationID --value)"
+echo "code=$(find . -path ./.venv -prune -o -type f ! -path '*/__pycache__/*' -print0 | sort -z | xargs -0 sha256sum | sha256sum | cut -d' ' -f1)"
+echo "config=$(sha256sum </etc/pbo/pbo.env | cut -d' ' -f1)"
+echo "schema=$(cd / && runuser -u postgres -- psql -d pbo -tAc 'SELECT version_num FROM alembic_version')"
+echo "left=$(ls -d /opt/pbo.new /opt/pbo.new.download /var/lib/pbo/update-request /var/lib/pbo-update/state /var/lib/pbo-update/hold 2>/dev/null | tr '\\n' ' ')"
+"""
+
+
 # --- results -----------------------------------------------------------------------------
 
 
@@ -1855,6 +1902,73 @@ class Scenarios(Bench):
         check_equal("after a restart", (progress["backup_mode"], progress["completed"]), ("direct", False))
         check_equal("pairing of the agent, users and roles of Proxmox", self.pairing_of_the_host(), host)
         self.destroy_guest(vmid)
+
+    @scenario(25, "Updates asked from PBO, in a disposable container: installed, undone when broken, refused without a good checksum")
+    def update_from_pbo(self) -> None:
+        vmid, new = self.install_pbo()
+        new.call("POST", "/setup/admin", {"username": new.username, "password": new.password, "language": "en", "timezone": "Europe/Paris"}, public=True)
+        new.call("PATCH", "/settings", {"values": {"ROTATION_STALE_DAYS": 47}})
+        settings = new.get("/settings")
+        self.serve_releases(vmid)
+        try:
+            before = self.update_facts(vmid)
+            check_equal("PBO before the updates", (before["active"], before["left"]), ("active", ""))
+
+            self.publish(vmid, "v0.0.2", "good", before["schema"])
+            check_equal("the good release", self._ask_update(new, "v0.0.2"), ("success", None, "v0.0.2"))
+            good = self.update_facts(vmid)
+            check(good["start"] != before["start"], "PBO restarted on the new version", "the same start of pbo.service")
+            check_equal("PBO after the good release", {**good, "start": "", "code": ""}, {**before, "start": "", "code": ""})
+            check_equal("settings after the good release", new.get("/settings"), settings)
+
+            self.publish(vmid, "v0.0.3", "broken", before["schema"])
+            check_equal("the broken release", self._ask_update(new, "v0.0.3"), ("rolled_back", "not_healthy", "v0.0.2"))
+            back = self.update_facts(vmid)
+            check_equal("PBO after the return", {**back, "start": ""}, {**good, "start": ""})
+            check_equal("settings after the return", new.get("/settings"), settings)
+            check(new.get("/system/updates")["last"]["message"], "the reason of the return is shown", "nothing")
+
+            for tag, kind, code in (("v0.0.4", "wrong-sum", "checksum_mismatch"), ("v0.0.5", "no-sum", "checksum_missing")):
+                self.publish(vmid, tag, kind, before["schema"])
+                check_equal(f"release {kind}", self._ask_update(new, tag), ("failed", code, "v0.0.2"))
+                check_equal(f"PBO after a release {kind}: not even stopped", self.update_facts(vmid), back)
+            check_equal("settings at the end", new.get("/settings"), settings)
+        except CheckFailed:
+            self.say(self.update_journal(vmid), quiet=True)
+            raise
+        self.destroy_guest(vmid)
+
+    def _ask_update(self, new: Api, tag: str) -> tuple[str, str | None, str]:
+        """How the update ended: status, code, version installed."""
+        seen = new.get("/system/updates?refresh=true")
+        check_equal("version offered", (seen["available"] or {}).get("version"), tag)
+        check_equal("button instead of a command", seen["can_request"], True)
+        new.post("/system/updates")
+
+        def over() -> dict[str, Any] | None:
+            state = new.get("/system/updates")
+            return state if state["current"] is None and state["last"] and state["last"]["to_version"] == tag else None
+
+        state = self.wait(f"the update to {tag} ends", over, 900, every=3)
+        return state["last"]["status"], state["last"]["code"], state["installed"]
+
+    def serve_releases(self, vmid: int) -> None:
+        """The container serves the releases to itself: no port is opened, nothing to remove elsewhere."""
+        setup = (
+            f"mkdir -m 0700 {RELEASES_DIR} && echo v0.0.1 >/opt/pbo/VERSION && echo RELEASES_URL={RELEASES_URL} >>/etc/pbo/update.conf && "
+            f"systemd-run --quiet --unit=pbo-e2e-releases python3 -I -m http.server 8099 --bind 127.0.0.1 --directory {RELEASES_DIR}"
+        )
+        self.sh("pct", "exec", str(vmid), "--", "sh", "-c", setup)
+
+    def publish(self, vmid: int, tag: str, kind: str, schema: str) -> None:
+        self.sh("pct", "exec", str(vmid), "--", "python3", "-I", "-c", MAKE_RELEASE, RELEASES_DIR, tag, kind, schema, timeout=300)
+
+    def update_facts(self, vmid: int) -> dict[str, str]:
+        lines = self.sh("pct", "exec", str(vmid), "--", "sh", "-c", UPDATE_FACTS, timeout=300).stdout.splitlines()
+        return {key: value.strip() for key, _, value in (line.partition("=") for line in lines)}
+
+    def update_journal(self, vmid: int) -> str:
+        return self.sh("pct", "exec", str(vmid), "--", "tail", "-n", "60", "/var/lib/pbo-update/update.log", check=False).stdout
 
     @staticmethod
     def _setup_refusal(new: Api) -> str | None:

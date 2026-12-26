@@ -4,7 +4,7 @@
 import { isCancelledRun } from "../../runs/runState.ts";
 import { formatBytes, type Lang } from "../../units.ts";
 
-export type ActivityType = "backup" | "eject" | "verify" | "repair" | "restore" | "detection" | "planning";
+export type ActivityType = "backup" | "eject" | "verify" | "repair" | "restore" | "detection" | "planning" | "update";
 export type ActivityState = "ok" | "failed" | "running" | "info";
 
 export interface ActivityLike {
@@ -25,10 +25,12 @@ export interface ActivityLike {
   transferred_bytes: number | null;
   no_new_data: boolean;
   versions_copied?: number | null;
+  from_version?: string;
+  to_version?: string | null;
   message: string | null;
 }
 
-export const ACTIVITY_TYPES: readonly ActivityType[] = ["backup", "eject", "verify", "repair", "restore", "detection", "planning"];
+export const ACTIVITY_TYPES: readonly ActivityType[] = ["backup", "eject", "verify", "repair", "restore", "detection", "planning", "update"];
 export const ACTIVITY_STATES: readonly ActivityState[] = ["ok", "failed", "running", "info"];
 export const PERIODS = [1, 7, 30, 90, 366] as const;
 
@@ -36,7 +38,7 @@ export function activityState(item: ActivityLike): ActivityState {
   if (item.status === "pending" || item.status === "running") return "running";
   if (isCancelledRun({ status: item.status, current_step: item.step })) return "info";
   if (item.status === "success") return "ok";
-  if (item.status === "failed" || item.status === "missed") return "failed";
+  if (item.status === "failed" || item.status === "missed" || item.status === "rolled_back") return "failed";
   return "info";
 }
 
@@ -109,6 +111,10 @@ export interface SummaryTexts {
   missed: string;
   cancelled: string;
   to_confirm: string;
+  updateOk: string;
+  updateBack: string;
+  updateFailed: string;
+  updateCancelled: string;
   /** B56: a backup / verification / repair cancelled by the operator. */
   runCancelled: string;
 }
@@ -117,6 +123,10 @@ export interface SummaryTexts {
 export function activitySummary(item: ActivityLike, texts: SummaryTexts, lang: Lang, stepTexts: Record<string, string> = {}): string {
   const reason = (item.step && stepTexts[item.step]) || item.message || "";
   const state = activityState(item);
+  if (item.type === "update") {
+    const template = { success: texts.updateOk, rolled_back: texts.updateBack, cancelled: texts.updateCancelled }[item.status] ?? texts.updateFailed;
+    return template.replace("{from}", item.from_version ?? "").replace("{to}", item.to_version ?? "").replace("{reason}", reason);
+  }
   if (isCancelledRun({ status: item.status, current_step: item.step }) && item.type !== "planning" && item.type !== "detection") return item.type === "restore" ? texts.restoreCancelled : texts.runCancelled;
   if (item.type === "detection") {
     if (item.status === "unsafe_removal") return texts.unsafeRemoval;

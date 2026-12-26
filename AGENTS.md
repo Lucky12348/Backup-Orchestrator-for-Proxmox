@@ -1182,7 +1182,7 @@ Operator: `docs/RESTORE.md`. What Proxmox destroys, with file and function:
   why; it is never a success. The names, addresses and serials of a real environment
   stay in the configuration files.
 - CI cannot run the bench. `apps/api/tests/test_e2e_contract.py` plays scenarios 3, 4,
-  5, 8, 12, 14 to 17 and 20 to 24 against the real API with the simulated host: a change of an API
+  5, 8, 12, 14 to 17 and 20 to 25 against the real API with the simulated host: a change of an API
   answer that breaks the bench fails there.
 
 ## Concurrent first load, agent re-pairing, wizard texts, 500 (Phase 8.3.2)
@@ -1242,7 +1242,7 @@ Operator: `docs/RESTORE.md`. What Proxmox destroys, with file and function:
   stream `GET /api/v1/events` (session cookie, `: ping` every 15 s, stream
   closed after 1 h so the browser reconnects). Event types are a closed set
   (`EVENT_TYPES`): `disk.added|removed|updated`, `agent.online|offline`,
-  `run.progress|log|finished`, `inbox.updated`.
+  `run.progress|log|finished`, `inbox.updated`, `app.update`.
 - `disk.*` are published by `ingest_agent_disk_report` after the commit
   (`services/disk_events.py`: payload, `reject_reason` = `zero_size` |
   `too_small`, hot-plug history in `activity_events`, category `disk`).
@@ -1288,6 +1288,41 @@ Operator: `docs/RESTORE.md`. What Proxmox destroys, with file and function:
   (`ROUTE_ROLES` in `apps/agent/src/agent/server.py`, enforced in
   `require_agent_token` after the token check). Adding an agent route means
   adding it to `ROUTE_ROLES` (a test fails otherwise).
+
+## Updates of PBO from the UI (Phase 10, read before touching `update`, or a new kind of run)
+
+Operator: `docs/INSTALLATION.md` "Updates". The door to root: `docs/SECURITY.md`.
+
+- **Root**: `scripts/install/pbo-update.sh`, the only updater (community-scripts too).
+  PBO only creates `/var/lib/pbo/update-request`; `pbo-update.path` starts
+  `pbo-update --requested`. **Root never reads anything in that file**, never writes in a
+  directory of `pbo`, and chooses the version itself. Settings of root:
+  `/etc/pbo/update.conf`, read, never executed.
+- **State** in `/var/lib/pbo-update`: `state` (step under way, for the recovery), `hold`
+  (`ConditionPathExists=!` of `pbo.service`), `status.json` and `update.log` (read by PBO).
+  Order to keep: the state is written BEFORE the hold, and each step before it is done. One
+  way out: the EXIT trap (`pbo_on_exit`) → `pbo_rollback`, which can itself be cut.
+- The helpers of `pbo-install.sh` are sourced by the `update` of OLDER versions: keep them
+  compatible.
+- **Gate** (`services/update_gate.py`): an open row of `app_updates` (Alembic `0022`)
+  refuses any new operation, 409 `update_in_progress`. **Any new kind of operation calls
+  `assert_open(db)` in the transaction that records it** and is counted by `operations(db)`;
+  the lock makes both sides see each other (`test_no_window_between_the_check_and_the_gate`).
+- `services/app_updates.py`: `tick()` moves the row along and always ends it. Planned runs
+  due meanwhile wait, they are not missed.
+- `core/versions.py` is the only comparison of versions, for PBO and for the script
+  (standard library only: it is run alone).
+- Settings group `updates`; `release.yml` publishes a tag with a suffix as a preview.
+- **Web**: `src/views/updates/` (`updateModel.ts` pure, `UpdateProvider` = one state,
+  `UpdateScreen`, `UpdateField`). Release notes are text only. Never invent a duration.
+- Tests: `scripts/ci/test-update.sh [checks|versions|rollback|request|fail i n|cut i n]`
+  fails and cuts the real script at every command, `test_app_updates.py`,
+  `tests/phase10.test.ts`, bench 25.
+- **The sweeps (`fail`, `cut`, everything) run on Linux only**: about 700 updates, each
+  starting hundreds of processes. They saturated a Windows machine; the script refuses
+  them there. Use CI, or a temporary `ubuntu:24.04` container (repository mounted read
+  only, then copied inside; python3 added; not root): about one minute. On Windows, only
+  the short cases, one suite at a time.
 
 ## Repository map
 
@@ -1437,9 +1472,10 @@ deployment assumptions, ports, service names, or required env vars change.
 ## Deployment mechanics — LXC `update`, legacy Docker app VM
 
 **LXC install (documented path).** Inside the container, `update`
-(`scripts/install/pbo-update.sh`): `pg_dump` to `/var/backups/pbo` → new
-version into `/opt/pbo.new` (release asset with pre-built UI, or `git clone`
-of `--ref` + temporary Node.js build) → stop → swap `/opt/pbo` ↔
+(`scripts/install/pbo-update.sh`, also started from Settings › About, see "Updates of
+PBO from the UI"): checks → new version into `/opt/pbo.new` (release asset with
+pre-built UI and mandatory checksum, or `git clone` of `--ref` + temporary Node.js
+build) → stop → `pg_dump` to `/var/backups/pbo` → swap `/opt/pbo` ↔
 `/opt/pbo.previous` → fresh venv → Alembic → start →
 `/health`; on failure the previous code and the dump are restored. The host
 agent installed by `install.sh` is **not** a git checkout: it is updated by

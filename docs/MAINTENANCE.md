@@ -2,14 +2,11 @@
 
 ## LXC install (documented path)
 
-Inside the container, run `update` (see
-[INSTALLATION.md](INSTALLATION.md#5-updates)). It runs these steps, and on
-failure rolls back both the code and the database:
-
-1. Dump the database.
-2. Stage the new version.
-3. Swap it in and run the migrations.
-4. Check `/health`.
+**Settings › About › Update**, or `update` inside the container. Both run the same
+script, `scripts/install/pbo-update.sh`: checks, download, stop, database dump, swap,
+migrations, start, `/health`. A failure puts the previous code and database back. See
+[INSTALLATION.md](INSTALLATION.md#5-updates), and
+[SECURITY.md](SECURITY.md#updates-asked-from-the-web-ui) for what the button may do.
 
 The host agent installed with the one-line command updates itself to the
 agent shipped with the app: pinned download, SHA-256 checked, atomic switch,
@@ -22,7 +19,7 @@ Settings › Agents turns the automatic update on or off.
 
 - the installed PBO version (the `VERSION` file the installer writes);
 - the agents' versions;
-- whether a newer release exists. PBO asks GitHub for it, at most every 6
+- whether a newer release exists, and what changes. PBO asks GitHub for it, at most every 6
   hours; if the check fails, it says "unknown".
 
 ## The old update center was removed (Phase 5j)

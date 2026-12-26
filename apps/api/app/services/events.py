@@ -39,6 +39,7 @@ EVENT_TYPES = frozenset(
         "run.log",
         "run.finished",
         "inbox.updated",
+        "app.update",
     }
 )
 BUFFER_SIZE = 500

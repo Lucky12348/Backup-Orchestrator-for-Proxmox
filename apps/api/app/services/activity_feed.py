@@ -5,7 +5,8 @@
   size, "no new data", failure code/message, progress);
 * `detection`: USB disks plugged / unplugged (hot-plug history);
 * `planning`: planned runs that ended without a backup (missed, cancelled) or
-  wait for a confirmation.
+  wait for a confirmation;
+* `update`: updates of PBO itself, once over.
 
 Texts are built by the UI from codes and values (FR/EN); `message` is the raw
 text kept for the details and the search.
@@ -19,7 +20,7 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.models import ExternalBackupRun, ExternalDisk, ScheduledBackupEvent, ScheduledBackupRun, ScheduledBackupRunStatus
+from app.models import AppUpdate, ExternalBackupRun, ExternalDisk, ScheduledBackupEvent, ScheduledBackupRun, ScheduledBackupRunStatus
 from app.models.activity_event import ActivityEvent
 from app.services import recurrence
 from app.services.disk_identity import disk_matches_serial
@@ -108,6 +109,31 @@ def build_activity(db: Session, *, days: int = 90, now: datetime | None = None) 
                 "transferred_bytes": None,
                 "no_new_data": False,
                 "message": event.summary,
+            }
+        )
+
+    # Updates of PBO itself.
+    for update in db.scalars(select(AppUpdate).where(AppUpdate.created_at >= since, AppUpdate.finished_at.is_not(None))):
+        items.append(
+            {
+                "id": f"update-{update.id}",
+                "type": "update",
+                "status": update.status,
+                "at": _iso(update.created_at),
+                "finished_at": _iso(update.finished_at),
+                "duration_seconds": int((update.finished_at - update.created_at).total_seconds()),
+                "disk_id": None,
+                "disk_label": None,
+                "run_id": None,
+                "planned": update.trigger == "auto",
+                "auto_eject": False,
+                "step": update.code,
+                "progress_percent": None,
+                "transferred_bytes": None,
+                "no_new_data": False,
+                "from_version": update.from_version,
+                "to_version": update.to_version,
+                "message": update.message,
             }
         )
 

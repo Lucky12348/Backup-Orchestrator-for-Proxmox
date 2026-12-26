@@ -61,7 +61,7 @@ export interface Mark<M> {
   item: M;
   /** Place on the line, in % of its width. */
   at: number;
-  kind: "past" | "failed" | "next" | "later";
+  kind: "past" | "failed" | "missed" | "next" | "later";
   label: boolean;
 }
 
@@ -113,7 +113,7 @@ export function timeline<M extends MarkLike>(items: readonly M[], now: Date, { g
     marks: shown.map((item) => ({
       item,
       at: at.get(item)!,
-      kind: item === next ? "next" : AHEAD.has(item.status) ? "later" : item.status === "failed" || item.status === "missed" ? "failed" : "past",
+      kind: item === next ? "next" : AHEAD.has(item.status) ? "later" : item.status === "failed" || item.status === "missed" ? item.status : "past",
       label: named.has(item),
     })),
   };

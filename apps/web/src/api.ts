@@ -29,6 +29,7 @@ import type {
   DiskRetention,
   DirectInspection,
 } from "./types";
+import type { UpdatesOverview } from "./views/updates/updateModel";
 
 import { connectionLost, isGatewayError } from "./connection";
 import { AUTH_EXPIRED_EVENT } from "./session";
@@ -544,7 +545,7 @@ export function regenerateCalendarFeed() {
 
 export interface ActivityItem {
   id: string;
-  type: "backup" | "eject" | "detection" | "planning";
+  type: "backup" | "eject" | "detection" | "planning" | "update";
   status: string;
   at: string;
   finished_at: string | null;
@@ -561,6 +562,9 @@ export interface ActivityItem {
   transferred_bytes: number | null;
   no_new_data: boolean;
   versions_copied?: number | null;
+  /** Updates of PBO. */
+  from_version?: string;
+  to_version?: string | null;
   message: string | null;
 }
 
@@ -994,6 +998,35 @@ export interface AboutInfo {
   agents: { role: string; hostname: string; version: string | null; build_id: string | null; up_to_date: boolean; last_seen_at: string | null }[];
   links: { repository: string; releases: string; docs: string };
   update_command: string;
+}
+
+// --- Updates of PBO (Phase 10) -------------------------------------------------------
+
+export function getUpdates(refresh = false) {
+  return request<UpdatesOverview>(`/system/updates${refresh ? "?refresh=true" : ""}`);
+}
+
+/** `whenIdle`: as soon as the operation in progress is over. */
+export function requestUpdate(whenIdle: boolean) {
+  return request<UpdatesOverview>("/system/updates", { method: "POST", body: JSON.stringify({ when_idle: whenIdle }) });
+}
+
+export function cancelUpdate() {
+  return request<UpdatesOverview>("/system/updates/cancel", { method: "POST" });
+}
+
+export function ignoreUpdate(version: string) {
+  return request<UpdatesOverview>("/system/updates/ignore", { method: "POST", body: JSON.stringify({ version }) });
+}
+
+export function markUpdateSeen() {
+  return request<UpdatesOverview>("/system/updates/seen", { method: "POST" });
+}
+
+export async function getUpdateLog(): Promise<string> {
+  const response = await send("/system/updates/log", {});
+  if (!response.ok) throw serverError(response.status);
+  return response.text();
 }
 
 export function getAbout(refresh = false) {

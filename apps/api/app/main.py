@@ -13,7 +13,7 @@ from app.db.init import seed_database
 from app.db.migrate import run_migrations
 from app.db.preflight import DatabaseEncodingError, check_database_encoding
 from app.db.session import SessionLocal, engine
-from app.services import daily_tasks, engine_watch, notification_engine
+from app.services import app_updates, daily_tasks, engine_watch, notification_engine
 from app.services import run_events  # registers the run.* SQLAlchemy hooks
 from app.services.engines import BackupModeNotAvailable
 from app.services.notification_migration import migrate_legacy_ntfy
@@ -85,7 +85,9 @@ async def lifespan(_: FastAPI):
     notification_engine.set_session_factory(SessionLocal)
     notification_worker = asyncio.create_task(notification_engine.watch(SessionLocal))
     daily_worker = asyncio.create_task(daily_tasks.watch(SessionLocal))
+    update_worker = asyncio.create_task(app_updates.watch(SessionLocal))
     yield
+    update_worker.cancel()
     daily_worker.cancel()
     notification_worker.cancel()
     notification_engine.set_session_factory(None)

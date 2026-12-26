@@ -22,6 +22,7 @@ from sqlalchemy.orm import Session
 from app.models.backup_run import BackupRunStatus
 from app.models.external_backup_run import ExternalBackupRun
 from app.models.external_disk import ExternalDisk
+from app.services import update_gate
 from app.services.disk_events import is_ejected, min_disk_size_gib, reject_reason
 from app.services.external_backup_agent import (
     REQUIRED_HOST_CAPABILITIES,
@@ -78,6 +79,8 @@ def local_disk_reasons(db: Session, disk: ExternalDisk, *, smart_override: bool 
     """The checks that need no network call: the disk itself and the other
     runs. `run_external_backup` refuses with them too (409, no run created)."""
     reasons: list[dict[str, Any]] = []
+    if update_gate.current(db) is not None:
+        reasons.append(_reason(update_gate.CODE, update_gate.MESSAGE))
     if disk.smart_status == "danger" and not smart_override:
         # Phase 5f: SMART failing = blocked unless explicitly confirmed.
         details = disk.smart_details if isinstance(disk.smart_details, dict) else {}

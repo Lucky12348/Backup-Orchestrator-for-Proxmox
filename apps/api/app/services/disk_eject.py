@@ -10,7 +10,7 @@ from app.core.config import get_settings
 from app.models import BackupRunStatus, ExternalBackupMode, ExternalBackupRun, ExternalDisk
 from app.services import notifications
 from app.services.disk_handoff import _detach_usb_slot_via_host_agent, _get_qemu_config_usb_map
-from app.services import disk_events
+from app.services import disk_events, update_gate
 from app.services.external_backup_agent import AgentCommandError, get_external_backup_agent_bridge
 from app.services.external_backup_execution import build_dedicated_datastore_name
 from app.services.external_backups import append_external_backup_run_log
@@ -70,6 +70,7 @@ def eject_dedicated_external_disk(db: Session, disk_id: int) -> ExternalDisk:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=RUNNING_EJECT_REFUSAL)
 
     datastore_name, mount_path = _eject_target(disk)
+    update_gate.assert_open(db)
     run = _create_eject_activity(db, disk, datastore_name, mount_path)
 
     try:
@@ -280,6 +281,7 @@ def _eject_from_host(db: Session, disk: ExternalDisk) -> ExternalDisk:
     if not disk.connected:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail={"code": "disk_not_connected", "message": "The disk is not plugged in."})
     datastore_name, mount_path = _eject_target(disk)
+    update_gate.assert_open(db)
     run = _create_eject_activity(db, disk, datastore_name, mount_path)
     append_external_backup_run_log(db, run.id, step="eject", message=HOST_EJECT_MESSAGE)
     spin_down_message = _attempt_disk_spin_down(disk)

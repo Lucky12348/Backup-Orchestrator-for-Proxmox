@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { useNow } from "../../ui/useNow";
 import { useReconnect } from "../../useConnection";
-import { ArchiveRestore, CalendarClock, ChevronDown, HardDrive, Search, ShieldCheck, Trash2, Unplug, Wrench } from "lucide-react";
+import { ArchiveRestore, CalendarClock, ChevronDown, CircleArrowUp, HardDrive, Search, ShieldCheck, Trash2, Unplug, Wrench } from "lucide-react";
 import { Link, useLocation } from "react-router-dom";
 
 import { getActivityFeed, type ActivityItem } from "../../api";
@@ -36,12 +36,12 @@ import {
 } from "./activityModel";
 
 const STATE_KIND: Record<ActivityState, StatusKind | null> = { ok: "success", failed: "failed", running: "running", info: null };
-const TYPE_ICON: Record<ActivityType, typeof HardDrive> = { backup: HardDrive, eject: Unplug, verify: ShieldCheck, repair: Wrench, restore: ArchiveRestore, detection: HardDrive, planning: CalendarClock };
+const TYPE_ICON: Record<ActivityType, typeof HardDrive> = { backup: HardDrive, eject: Unplug, verify: ShieldCheck, repair: Wrench, restore: ArchiveRestore, detection: HardDrive, planning: CalendarClock, update: CircleArrowUp };
 
 /** Failure step code → its translated label (usb_device_not_found, copy_disk_full…). */
 function failureTexts(t: TranslationDictionary, direct: boolean): Record<string, string> {
   const entries = HANDOFF_CODES.map((code) => [code, t.handoff[code].step]);
-  return { ...Object.fromEntries(entries), ...t.restore.failure, ...(direct ? t.direct.failure : t.restorePbs.failure) };
+  return { ...Object.fromEntries(entries), ...t.updates.reasons, ...t.restore.failure, ...(direct ? t.direct.failure : t.restorePbs.failure) };
 }
 
 const select = "h-8 rounded-lg border border-solid border-border bg-subtle px-2 text-[13px] text-fg outline-none focus:border-accent";
@@ -264,8 +264,12 @@ export function ActivityRow({
             <TypeIcon className="h-3.5 w-3.5 text-faint" />
             {text.type[item.type]}
           </span>
-          <span className="text-faint">·</span>
-          <DiskTag id={item.disk_id} fallback={item.disk_label ?? t.restorePbs.place} t={t} className="text-muted" />
+          {item.type === "update" ? null : (
+            <>
+              <span className="text-faint">·</span>
+              <DiskTag id={item.disk_id} fallback={item.disk_label ?? t.restorePbs.place} t={t} className="text-muted" />
+            </>
+          )}
           {item.planned && item.type !== "planning" ? <span className="rounded bg-subtle px-1.5 text-[11px] text-faint">{text.planned}</span> : null}
           {badge}
         </span>
@@ -287,8 +291,8 @@ export function ActivityRow({
         <RunActivityRow item={item} summary={summary} language={language} t={t} rowClass={row}>
           {content}
         </RunActivityRow>
-      ) : item.type === "planning" ? (
-        <Link to="/planning" className={cn(row, "no-underline hover:bg-subtle")}>
+      ) : item.type === "planning" || item.type === "update" ? (
+        <Link to={item.type === "planning" ? "/planning" : "/settings#about"} className={cn(row, "no-underline hover:bg-subtle")}>
           {content}
         </Link>
       ) : (

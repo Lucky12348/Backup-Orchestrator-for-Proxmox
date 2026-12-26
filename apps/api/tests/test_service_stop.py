@@ -4,7 +4,6 @@ A real uvicorn process, with the options of the installed unit."""
 
 import os
 import re
-import shutil
 import signal
 import socket
 import subprocess
@@ -16,7 +15,7 @@ import httpx
 import pytest
 
 ROOT = Path(__file__).resolve().parents[3]
-INSTALLERS = ["scripts/install/pbo-install.sh", "scripts/community/install/pbo-install.sh"]
+INSTALLERS = ["scripts/install/pbo-install.sh"]
 STOP_OPTION = "--timeout-graceful-shutdown 5"
 
 
@@ -35,9 +34,15 @@ def test_units_bound_the_stop(installer):
 
 def test_update_writes_the_unit_of_the_new_version():
     script = (ROOT / "scripts/install/pbo-update.sh").read_text(encoding="utf-8")
+    # The library of the new version is read, then writes the unit…
+    apply = script[script.index("pbo_apply_system_files() {") :]
+    apply = apply[: apply.index("\n}\n")]
+    assert '"${PBO_DIR}/scripts/install/pbo-install.sh"' in apply
+    positions = [apply.index(step) for step in ('source "${lib}"', "pbo_write_service")]
+    assert positions == sorted(positions)
+    # … after the swap and before the start.
     main = script[script.index("pbo_update_main() {") :]
-    steps = ['source "${PBO_DIR}/scripts/install/pbo-install.sh"', "pbo_write_service", "systemctl start pbo.service"]
-    positions = [main.index(step) for step in steps]
+    positions = [main.index(step) for step in ('mv -T "${STAGE_DIR}" "${PBO_DIR}"', "pbo_apply_system_files", "pbo_start_service")]
     assert positions == sorted(positions)
     installer = (ROOT / INSTALLERS[0]).read_text(encoding="utf-8")
     write_service = installer[installer.index("pbo_write_service() {") :]
@@ -55,22 +60,15 @@ def test_units_have_a_writable_data_directory(installer):
     assert settings.count("StateDirectoryMode=0750") == 1
 
 
-@pytest.mark.skipif(shutil.which("bash") is None, reason="needs bash")
-@pytest.mark.parametrize("missing", [("graceful", "TimeoutStopSec", "StateDirectory"), ("StateDirectory",), ("StateDirectoryMode",), ()])
-def test_community_update_completes_an_older_unit_once(tmp_path, missing):
-    """The block of ct/pbo.sh itself, run twice on a unit of an older version."""
-    script = (ROOT / "scripts/community/ct/pbo.sh").read_text(encoding="utf-8")
-    block = re.search(r"^    UNIT=.*?^    systemctl daemon-reload$", script, re.M | re.S).group(0)
-    block = "set -e\nsystemctl() { :; }\n" + block.replace("/etc/systemd/system/pbo.service", "pbo.service") + "\n"
-    current = _settings(_unit(INSTALLERS[1]))
-    older = [line for line in current if not line.startswith(tuple(name for name in missing if name != "graceful"))]
-    if "graceful" in missing:
-        older = [line.replace(f" {STOP_OPTION}", "") for line in older]
-    unit = tmp_path / "pbo.service"
-    unit.write_bytes(("\n".join(older) + "\n").encode())
-    for _ in range(2):
-        subprocess.run([shutil.which("bash"), "-s"], input=block.encode(), cwd=tmp_path, check=True)
-        assert _settings(unit.read_text(encoding="utf-8")) == current
+def test_community_scripts_use_the_unit_and_the_updater_of_pbo():
+    """No second copy of the unit nor of the update: they would drift apart."""
+    install = (ROOT / "scripts/community/install/pbo-install.sh").read_text(encoding="utf-8")
+    steps = ["source /opt/pbo/scripts/install/pbo-install.sh", "export PBO_UPDATE_LINK=0", "\npbo_write_service\n", "\npbo_install_update_command\n", "systemctl enable -q --now pbo\n"]
+    positions = [install.index(step) for step in steps]
+    assert positions == sorted(positions)
+    assert "ExecStart=" not in install
+    update = (ROOT / "scripts/community/ct/pbo.sh").read_text(encoding="utf-8")
+    assert "/usr/local/bin/pbo-update" in update and "pg_dump" not in update and "systemctl stop" not in update
 
 
 def test_stop_with_an_open_event_stream(tmp_path):

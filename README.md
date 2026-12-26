@@ -18,7 +18,7 @@ bash pbo-install.sh
 Open `https://<lxc-ip>` and follow the setup wizard: admin account, **with or
 without PBS**, host agent (two commands to run on the Proxmox host), then Proxmox
 VE (and PBS) are connected for you — no API token to create or copy
-([permissions](docs/PERMISSIONS.md)). The last step checks everything. Update with `update` inside the LXC. Full guide:
+([permissions](docs/PERMISSIONS.md)). The last step checks everything. Update from Settings › About, or with `update` inside the LXC. Full guide:
 [docs/INSTALLATION.md](docs/INSTALLATION.md). The Docker Compose app VM is the
 legacy path ([docs/INSTALLATION_DOCKER_LEGACY.md](docs/INSTALLATION_DOCKER_LEGACY.md)).
 
@@ -112,7 +112,7 @@ Agent ports are intended to be tightly firewalled. PBO should be the only machin
 
 ### Updates
 
-LXC: `update` inside the container. Host agent: automatic self-update. Legacy
+LXC: Settings › About, or `update` inside the container. Host agent: automatic self-update. Legacy
 Docker app VM: `git pull` + `docker compose … up --build` by hand. The old
 in-app "git pull" update center was removed in Phase 5j (see
 [docs/MAINTENANCE.md](docs/MAINTENANCE.md)).

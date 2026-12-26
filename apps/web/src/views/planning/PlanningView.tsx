@@ -963,6 +963,7 @@ function SmallMonth({
             key={dayKey(day)}
             type="button"
             onClick={() => onPick(day)}
+            data-day
             className={cn(
               "relative h-[26px] rounded-full border-0 text-[11px]",
               !inMonth && "invisible",

@@ -19,7 +19,7 @@ from app.services.external_backup_agent import AgentCommandError
 from app.services.external_backup_agent import get_external_backup_agent_bridge
 from app.services.external_backup_execution import build_export_target_path
 from app.services.external_backup_execution import get_external_backup_execution_service  # noqa: F401 — same
-from app.services import notifications, run_control
+from app.services import notifications, run_control, update_gate
 from app.services.run_log import is_progress_line
 from app.services.pbs_progress import parse_pbs_progress_line, summarize_pbs_failure
 
@@ -303,6 +303,8 @@ def run_external_backup(
             mode=plan.mode,
             created_at=now,
         )
+        # Again: the checks above took time, and may have ended the transaction.
+        update_gate.assert_open(db)
         db.add(run)
         if restore is not None:
             db.flush()
@@ -717,6 +719,7 @@ def append_external_backup_run_log(
 
 
 def assert_no_active_external_backup(db: Session) -> None:
+    update_gate.assert_open(db)
     active_run = db.scalar(
         select(ExternalBackupRun)
         .where(ExternalBackupRun.status.in_([BackupRunStatus.PENDING, BackupRunStatus.RUNNING]))

@@ -23,6 +23,7 @@ from app.api.routes import (
     settings,
     setup,
     system,
+    updates,
     vms,
 )
 from app.auth import get_current_user, router as auth_router
@@ -61,6 +62,7 @@ protected_router.include_router(integrations_pbs.router)
 protected_router.include_router(planning.router)
 protected_router.include_router(proxmox.router)
 protected_router.include_router(system.router)
+protected_router.include_router(updates.router)
 protected_router.include_router(notifications.router)
 protected_router.include_router(notifications.inbox_router)
 protected_router.include_router(activity.router)

@@ -81,50 +81,14 @@ chmod 0600 /etc/pbo/pbo.env
 msg_ok "Set up ${APPLICATION}"
 
 msg_info "Creating Service"
-cat <<EOF >/etc/systemd/system/pbo.service
-[Unit]
-Description=Proxmox Backup Orchestrator (web UI + API)
-Wants=network-online.target
-After=network-online.target postgresql.service
-Requires=postgresql.service
-
-[Service]
-Type=simple
-User=pbo
-Group=pbo
-WorkingDirectory=/opt/pbo/apps/api
-EnvironmentFile=/etc/pbo/pbo.env
-# Writable data (disk photos): /var/lib/pbo, also under ProtectSystem=strict.
-StateDirectory=pbo
-StateDirectoryMode=0750
-Environment=PYTHONDONTWRITEBYTECODE=1
-# Clear message (no traceback) when the database is not UTF8.
-ExecStartPre=/opt/pbo/.venv/bin/python -m app.db.preflight
-ExecStart=/opt/pbo/.venv/bin/uvicorn app.main:app --host 0.0.0.0 --port 443 --ssl-certfile /etc/pbo/tls/cert.pem --ssl-keyfile /etc/pbo/tls/key.pem --no-server-header --timeout-graceful-shutdown 5
-Restart=on-failure
-RestartSec=5
-# An open browser tab keeps /api/v1/events open: uvicorn waits 5 s for it, then
-# the app stops its own tasks. systemd kills what is left after 20 s.
-TimeoutStopSec=20
-AmbientCapabilities=CAP_NET_BIND_SERVICE
-CapabilityBoundingSet=CAP_NET_BIND_SERVICE
-NoNewPrivileges=yes
-ProtectSystem=strict
-ProtectHome=yes
-PrivateTmp=yes
-PrivateDevices=yes
-ProtectKernelTunables=yes
-ProtectKernelModules=yes
-ProtectControlGroups=yes
-RestrictSUIDSGID=yes
-RestrictNamespaces=yes
-LockPersonality=yes
-RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
-UMask=0077
-
-[Install]
-WantedBy=multi-user.target
-EOF
+# The unit, the `pbo-update` command and the units behind the "Update" button are
+# those of the version just installed: written by its own functions.
+# PBO_UPDATE_LINK=0: /usr/bin/update belongs to community-scripts.
+# shellcheck source=../../install/pbo-install.sh
+source /opt/pbo/scripts/install/pbo-install.sh
+export PBO_UPDATE_LINK=0
+pbo_write_service
+pbo_install_update_command
 systemctl enable -q --now pbo
 msg_ok "Created Service"
 

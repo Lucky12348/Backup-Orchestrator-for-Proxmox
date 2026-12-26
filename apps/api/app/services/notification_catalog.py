@@ -89,6 +89,16 @@ EVENTS: tuple[EventSpec, ...] = (
     _event("agent_update_failed", "agents", "warning", 12, "/integrations",
            ("Agent update failed", "{role} agent ({host}): {detail}"),
            ("Mise à jour d’agent en échec", "Agent {role} ({host}) : {detail}")),
+    # PBO itself
+    _event("app_update_available", "app", "info", 0, "/settings#about",
+           ("PBO {version} is available", "What changes, and the update, are in Settings, About."),
+           ("PBO {version} est disponible", "Les nouveautés et la mise à jour sont dans Réglages, À propos.")),
+    _event("app_updated", "app", "info", 0, "/settings#about",
+           ("PBO was updated", "PBO now runs {version}."),
+           ("PBO est à jour", "PBO tourne maintenant en {version}.")),
+    _event("app_update_failed", "app", "error", 0, "/settings#about",
+           ("PBO update failed", "{version}: {detail}"),
+           ("Échec de la mise à jour de PBO", "{version} : {detail}")),
     # Integrations
     _event("pve_unreachable", "integrations", "error", 6, "/integrations",
            ("Proxmox VE unreachable", "PBO can no longer reach Proxmox VE{host}. Check the connection in Integrations."),
@@ -103,7 +113,7 @@ EVENTS: tuple[EventSpec, ...] = (
 
 EVENTS_BY_KEY: dict[str, EventSpec] = {event.key: event for event in EVENTS}
 EVENT_KEYS: tuple[str, ...] = tuple(EVENTS_BY_KEY)
-GROUPS: tuple[str, ...] = ("runs", "disks", "agents", "integrations")
+GROUPS: tuple[str, ...] = ("runs", "disks", "agents", "integrations", "app")
 
 TEST_MESSAGE = {
     "en": ("PBO test notification", "This channel works: PBO can reach it."),
@@ -186,6 +196,12 @@ UPDATE_RESULTS = {
     "failed": term("the update failed; the agent keeps its current version", "la mise à jour a échoué ; l’agent garde sa version actuelle"),
     "too_old": term("too old to update itself: run its install command once more", "trop ancien pour se mettre à jour : relancez sa commande d’installation"),
     "cancelled": term("the update was cancelled", "la mise à jour a été annulée"),
+}
+APP_UPDATE_RESULTS = {
+    "rolled_back": term("the previous version was put back. The journal is in Settings, About.",
+                        "la version précédente a été remise en place. Le journal est dans Réglages, À propos."),
+    "failed": term("nothing was changed. The journal is in Settings, About.",
+                   "rien n’a été modifié. Le journal est dans Réglages, À propos."),
 }
 
 

@@ -217,7 +217,7 @@ class Arguments(Case):
                 e2e.parse_only(text, range(1, 15))
 
     def test_the_scenarios_of_the_request_are_there(self):
-        self.assertEqual(sorted(e2e.SCENARIOS), list(range(1, 25)))
+        self.assertEqual(sorted(e2e.SCENARIOS), list(range(1, 26)))
         with self.assertRaises(ValueError):
             e2e.scenario(3, "again")(lambda bench: None)
 
@@ -482,8 +482,51 @@ class NewInstallation(Case):
                 self.room(*values)
 
 
+class FakeReleases(Case):
+    """Scenario 25: the releases are made by the real script, from a small PBO."""
+
+    def make(self, tag, kind):
+        code, served = self.folder / "pbo", self.folder / "served"
+        for path, text in {"apps/api/app/main.py": "app = 1\n", "VERSION": "v0.0.1\n", ".venv/bin/python": "x", "apps/api/__pycache__/a.pyc": "x"}.items():
+            (code / path).parent.mkdir(parents=True, exist_ok=True)
+            (code / path).write_text(text)
+        script = e2e.MAKE_RELEASE.replace('"/opt/pbo"', repr(str(code)))
+        self.assertIn(repr(str(code)), script)
+        subprocess.run([sys.executable, "-I", "-c", script, str(served), tag, kind, "0022_app_updates"], check=True)
+        release = json.loads((served / "releases").read_text())[0]
+        folder = served / "download" / tag
+        archive = folder / f"pbo-{tag[1:]}.tar.gz"
+        sums = Path(f"{archive}.sha256")
+        with tarfile.open(archive) as opened:
+            opened.extractall(folder, filter="data")
+        found = sums.read_text().split() if sums.exists() else None
+        return release, folder / f"pbo-{tag[1:]}", hashlib.sha256(archive.read_bytes()).hexdigest(), found
+
+    def test_a_good_release(self):
+        release, code, total, found = self.make("v0.0.2", "good")
+        self.assertEqual((release["tag_name"], release["prerelease"], release["draft"]), ("v0.0.2", False, False))
+        self.assertEqual(found, [total, "pbo-0.0.2.tar.gz"])
+        self.assertEqual([path.relative_to(code).as_posix() for path in code.rglob("*") if path.is_file()], ["apps/api/app/main.py"])
+
+    def test_the_broken_one_loses_data_then_does_not_start(self):
+        _, code, total, found = self.make("v0.0.3", "broken")
+        self.assertEqual(found[0], total)  # refused by its start only
+        with self.assertRaisesRegex(RuntimeError, "this release is broken"):
+            exec(compile((code / "apps/api/app/main.py").read_text(), "main", "exec"), {})
+        migration = (code / "apps/api/app/db/migrations/versions/9999_e2e_broken.py").read_text()
+        compile(migration, "migration", "exec")
+        self.assertIn("down_revision = '0022_app_updates'", migration)
+        self.assertIn("DELETE FROM app_settings", migration)
+
+    def test_a_wrong_checksum_and_none(self):
+        _, _, total, found = self.make("v0.0.4", "wrong-sum")
+        self.assertRegex(found[0], "^[0-9a-f]{64}$")
+        self.assertNotEqual(found[0], total)
+        self.assertIsNone(self.make("v0.0.5", "no-sum")[3])
+
+
 class Report(Case):
-    def results(self, status, count=24):
+    def results(self, status, count=25):
         return [e2e.Result(number, "A title " * 5, status, 61, "a reason", "e" * 500, "o\n@@USB plug b" * 90, [f"line {i} " + "x" * 400 for i in range(10)]) for number in range(1, count + 1)]
 
     def test_never_more_than_forty_lines(self):

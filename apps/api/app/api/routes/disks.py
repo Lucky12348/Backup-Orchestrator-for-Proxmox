@@ -3,7 +3,7 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel
 from sqlalchemy import select
 
-from app.api.dependencies import DbSession, DirectOnly, PbsOnly
+from app.api.dependencies import DbSession, DirectOnly, NotDuringUpdate, PbsOnly
 from app.models import ExternalDisk
 from app.schemas import (
     DiskHandoffRequest,
@@ -119,7 +119,7 @@ def cleanup_preparation_runs(db: DbSession, keep_last: int = 10) -> dict[str, in
     return {"deleted": deleted, "keep_last": keep_last}
 
 
-@router.post("/{disk_id}/handoff-to-pbs", response_model=DiskHandoffStatusRead, dependencies=[PbsOnly])
+@router.post("/{disk_id}/handoff-to-pbs", response_model=DiskHandoffStatusRead, dependencies=[PbsOnly, NotDuringUpdate])
 def handoff_disk_to_pbs_route(
     disk_id: int,
     payload: DiskHandoffRequest,
@@ -132,7 +132,7 @@ def handoff_disk_to_pbs_route(
     return DiskHandoffStatusRead.model_validate(result)
 
 
-@router.delete("/{disk_id}/handoff-to-pbs", response_model=DiskHandoffStatusRead, dependencies=[PbsOnly])
+@router.delete("/{disk_id}/handoff-to-pbs", response_model=DiskHandoffStatusRead, dependencies=[PbsOnly, NotDuringUpdate])
 def detach_disk_from_pbs_route(disk_id: int, db: DbSession) -> DiskHandoffStatusRead:
     disk = db.get(ExternalDisk, disk_id)
     if disk is None:

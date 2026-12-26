@@ -68,6 +68,11 @@ def is_executing(run_id: int | None) -> bool:
         return run_id in _executing
 
 
+def executing() -> list[int]:
+    with _lock:
+        return sorted(_executing)
+
+
 @contextmanager
 def bound(run_id: int) -> Iterator[None]:
     """The calling thread executes `run_id` (its PBS waits become cancellable)."""
