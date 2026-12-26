@@ -1,8 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
-import { ArchiveRestore, ExternalLink, EyeOff, HardDrive, Shield } from "lucide-react";
+import { HardDrive } from "lucide-react";
 import { useLocation } from "react-router-dom";
 
-import { getProxmoxApiUrl } from "../../api";
 import { useBackupMode } from "../../backupMode";
 import type { Language, TranslationDictionary } from "../../i18n";
 import type { ProxmoxBackupJob, VirtualMachine } from "../../types";
@@ -12,7 +11,8 @@ import { useNow } from "../../ui/useNow";
 import { useCommands } from "../commands";
 import { fill } from "../format";
 import { jobLabel } from "./jobsModel";
-import { editableJobs, filterResources, nextSelection, nodesOf, protectionCounts, pveGuestUrl, vmid, type ResourceFilters } from "./resourcesModel";
+import { editableJobs, filterResources, nextSelection, nodesOf, protectionCounts, vmid, type ResourceFilters } from "./resourcesModel";
+import { useMachineMenu } from "./useMachineMenu";
 
 export interface ResourcesViewProps {
   vms: VirtualMachine[];
@@ -53,28 +53,15 @@ export function useResources({ vms, jobs, language, t, onIgnore, onJobSelection,
   const nodes = nodesOf(vms);
   const editable = editableJobs(jobs);
   const targetJob = editable.find((job) => job.job_id === jobId) ?? editable[0];
+  const machineMenu = useMachineMenu({ targetJob, language, t, onIgnore, onJobSelection });
   const chosen = useMemo(() => vms.filter((vm) => selected.has(vm.id)), [vms, selected]);
   const set = (patch: Partial<ResourceFilters>) => setFilters((current) => ({ ...current, ...patch }));
   const allShownSelected = shown.length > 0 && shown.every((vm) => selected.has(vm.id));
-  const [pveUrl, setPveUrl] = useState<string | null>(null);
   const [expanded, setExpanded] = useState<Set<number>>(new Set());
-  useEffect(() => {
-    getProxmoxApiUrl().then(setPveUrl, () => setPveUrl(null));
-  }, []);
 
   /** Phase 5h: right click / ⋯ / long press / Shift+F10 on a row. */
   function resourceMenu(vm: VirtualMachine): MenuAction[] {
     const menu = t.menu.resource;
-    const id = vmid(vm);
-    const inJob = Boolean(targetJob && id !== null && targetJob.selected_vmids.includes(id));
-    const link = pveGuestUrl(pveUrl, vm);
-    const guard = async (task: () => Promise<void> | void) => {
-      try {
-        await task();
-      } catch (error) {
-        toastError(error);
-      }
-    };
     return [
       {
         key: "copies",
@@ -88,34 +75,7 @@ export function useResources({ vms, jobs, language, t, onIgnore, onJobSelection,
           return next;
         }),
       },
-      // PBS mode: the backups are in PBS, with or without an external copy.
-      { key: "restore", label: t.restore.action, icon: ArchiveRestore, disabled: id === null || (direct && !(vm.external_copies ?? []).length), onSelect: () => commands.restore({ guest: `${vm.vm_type === "ct" ? "ct" : "vm"}/${id}` }) },
-      { key: "pve", label: menu.openPve, icon: ExternalLink, disabled: !link, onSelect: () => void window.open(link ?? "", "_blank", "noopener,noreferrer") },
-      {
-        key: "protect",
-        label: targetJob ? fill(inJob ? menu.unprotect : menu.protect, { job: readableJob(targetJob, t, language) }) : menu.noJob,
-        icon: Shield,
-        disabled: !targetJob || id === null || vm.ignored,
-        confirm: inJob ? { title: fill(menu.unprotect, { job: targetJob ? readableJob(targetJob, t, language) : "" }), description: menu.unprotectText, confirmLabel: menu.confirm } : undefined,
-        onSelect: () =>
-          guard(async () => {
-            if (!targetJob || id === null) return;
-            await onJobSelection(targetJob.job_id, nextSelection(targetJob, [id], inJob ? "remove" : "add"));
-            toast({ tone: "success", title: fill(text.done, { n: 1 }) });
-          }),
-      },
-      {
-        key: "ignore",
-        label: vm.ignored ? text.include : text.ignore,
-        icon: EyeOff,
-        danger: !vm.ignored,
-        confirm: vm.ignored ? undefined : { title: fill(menu.ignoreTitle, { name: vm.name }), description: menu.ignoreText, confirmLabel: text.ignore },
-        onSelect: () =>
-          guard(async () => {
-            await onIgnore(vm, !vm.ignored);
-            toast({ tone: "success", title: fill(text.done, { n: 1 }) });
-          }),
-      },
+      ...machineMenu(vm),
     ];
   }
 

@@ -16,7 +16,7 @@ class SetupStatusRead(BaseModel):
     backup_mode: str | None = "pbs"
     mode_step: bool = False
     # UI_STYLE: the login page and the wizard have it before any session.
-    ui_style: str = "classic"
+    ui_style: str = "console"
 
 
 class SetupProgressRead(BaseModel):

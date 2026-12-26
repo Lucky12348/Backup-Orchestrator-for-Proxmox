@@ -301,7 +301,7 @@ function when(iso: string | null | undefined, language: Language, t: Translation
   return formatWhen(iso ?? null, language, new Date(), t.dashboardV2);
 }
 
-function VerifyBanner({
+export function VerifyBanner({
   disk,
   t,
   language,
@@ -432,7 +432,7 @@ export function ContentsCard({ disk, t, language, initial }: { disk: ExternalDis
 
 /** Phase 5h.1: the identity is edited in a side panel (not a permanent form),
  *  with a live preview of the name, colour and photo. */
-function IdentityPanel({
+export function IdentityPanel({
   open,
   disk,
   t,
@@ -593,7 +593,7 @@ function IdentityPanel({
   );
 }
 
-function HealthCard({ disk, t, language }: { disk: ExternalDisk; t: TranslationDictionary; language: Language }) {
+export function HealthCard({ disk, t, language }: { disk: ExternalDisk; t: TranslationDictionary; language: Language }) {
   const text = t.diskSheet;
   const status = disk.smart_status ?? null;
   const details = disk.smart_details ?? {};
@@ -639,7 +639,7 @@ export function retentionPreviewText(preview: RetentionPreview, t: TranslationDi
   return preview.deleted ? fill(text.some, { n: preview.deleted, groups: groups.join(", ") }) : text.none;
 }
 
-function RetentionCard({ disk, t, onChanged }: { disk: ExternalDisk; t: TranslationDictionary; onChanged: () => Promise<void> | void }) {
+export function RetentionCard({ disk, t, onChanged }: { disk: ExternalDisk; t: TranslationDictionary; onChanged: () => Promise<void> | void }) {
   const text = t.diskSheet;
   const { toast } = useToast();
   const toastError = useErrorToast(t);
@@ -716,7 +716,7 @@ function RetentionCard({ disk, t, onChanged }: { disk: ExternalDisk; t: Translat
 }
 
 /** Forgotten-rotation reminder (ROTATION_STALE_DAYS, every disk): its own card. */
-function ReminderCard({ t }: { t: TranslationDictionary }) {
+export function ReminderCard({ t }: { t: TranslationDictionary }) {
   const text = t.diskSheet;
   const { toast } = useToast();
   const toastError = useErrorToast(t);

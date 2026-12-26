@@ -91,8 +91,8 @@ class Settings:
     ui_home_page: str = "dashboard"
     public_url: str = ""
     # Appearance (one admin: stored for the account, applied at login).
-    # Phase 9.1: "bay" on a new install (ensure_ui_style); a value nobody knows reads as this one.
-    ui_style: str = "classic"
+    # Phase 9.1: "console" on a new install (ensure_ui_style); a value nobody knows reads as this one.
+    ui_style: str = "console"
     ui_theme: str = "system"
     ui_accent: str = "steel"
     ui_density: str = "comfortable"

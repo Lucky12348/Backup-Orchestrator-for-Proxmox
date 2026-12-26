@@ -16,6 +16,7 @@ import type { Language, TranslationDictionary } from "../i18n";
 import { wholePercent } from "../units";
 import { useRunMonitor } from "./RunMonitor";
 import { isCancelledRun } from "./runState";
+import { downloadJournal, runTitle } from "./runTitle";
 import {
   clockTime,
   copiedCount,
@@ -37,7 +38,6 @@ import {
   isDirectRun,
   isEjectRun,
   isRunning,
-  journalText,
   LEVEL_LABEL,
   machineSeconds,
   machinesSummary,
@@ -132,61 +132,7 @@ export function RunView({ run: loaded, t, language }: { run: RunLike; t: Transla
   const machine = currentMachine(run);
 
   const restoring = run.kind === "restore";
-  const title = restoring
-    ? running
-      ? phase === "verify"
-        ? run.disk_id === null ? t.restorePbs.verifying : text.title.restoreVerify
-        : text.title.restore
-      : run.status === "success"
-        ? text.title.restoreOk
-        : cancelled
-          ? text.title.cancelled
-          : run.current_step === "disk_pulled"
-            ? text.title.interrupted
-            : text.title.restoreFailed
-    : eject
-    ? run.status === "failed"
-      ? text.title.ejectFailed
-      : running
-        ? text.title.ejectRunning
-        : text.title.ejectSuccess
-    : run.status === "failed"
-      ? cancelled
-        ? text.title.cancelled
-        : run.current_step === "disk_pulled"
-        ? text.title.interrupted
-        : run.repair
-          ? text.title.repairFailed
-          : run.verify_only
-            ? run.current_step === "copy_damaged"
-              ? t.direct.run.verifyDamaged
-              : text.title.verifyFailed
-            : run.current_step === "copy_partial"
-              ? t.direct.run.partial
-              : run.current_step === "copy_damaged"
-                ? t.direct.run.damaged
-                : text.title.failed
-      : run.repair
-        ? run.status === "success"
-          ? text.title.repairOk
-          : text.title.repair
-        : run.verify_only
-        ? run.status === "success"
-          ? text.title.verifyOk
-          : text.title.verify
-        : run.status === "success"
-          ? states[steps.indexOf("eject")] === "done"
-            ? text.title.success
-            : text.title.successKeep
-          : phase === "eject"
-            ? text.title.ejecting
-            : phase === "verify"
-              ? text.title.verify
-              : phase === "cleanup"
-                ? text.title.cleanup
-                : phase === "contents"
-                  ? text.title.contents
-                  : text.title.running;
+  const title = runTitle(run, entries, t);
 
   const headerKind: StatusKind = running ? "running" : run.status === "success" ? "success" : cancelled ? "skipped" : "failed";
 
@@ -224,16 +170,6 @@ export function RunView({ run: loaded, t, language }: { run: RunLike; t: Transla
         ]
           .filter(Boolean)
           .join(" · ");
-
-  function download() {
-    const blob = new Blob([journalText(entries, t.runLog as Record<string, string>, monitor.journal?.timezone, lang)], { type: "text/plain;charset=utf-8" });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = `pbo-run-${run.id}.log`;
-    link.click();
-    URL.revokeObjectURL(url);
-  }
 
   async function doCancel() {
     setCancelling(true);
@@ -339,7 +275,7 @@ export function RunView({ run: loaded, t, language }: { run: RunLike; t: Transla
                 {text.filters[key]}
               </button>
             ))}
-            <button type="button" onClick={download} aria-label={text.download} title={text.download} className="rounded-md border-0 bg-transparent p-1 text-faint hover:text-console-fg">
+            <button type="button" onClick={() => downloadJournal(run, monitor.journal, t)} aria-label={text.download} title={text.download} className="rounded-md border-0 bg-transparent p-1 text-faint hover:text-console-fg">
               <Download className="h-4 w-4" />
             </button>
           </div>

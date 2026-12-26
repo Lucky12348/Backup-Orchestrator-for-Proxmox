@@ -2,7 +2,7 @@
 
 Proxmox Backup Orchestrator (PBO) copies the VMs and containers of a Proxmox VE host to USB disks that you rotate and keep somewhere else.
 
-![PBO dashboard: the USB disk plugged in, two other disks kept elsewhere, what there is to do and the latest backups](docs/assets/screens/dashboard.png)
+![Overview of PBO: what needs attention, the next backup, each machine with its last backup, the USB disks and the latest tasks](docs/assets/screens/dashboard.png)
 
 - **Back up.** Plug in a disk, choose the machines, start. Or plan it: PBO tells you which disk to plug in, and when.
 - **Verify.** PBO can read the copies back and tells you which ones are damaged.
@@ -60,30 +60,24 @@ PBO works with or without Proxmox Backup Server (PBS).
 
 No PBS today and a few machines: choose **without PBS**. PBS already runs, or you want many versions of large machines: choose **with PBS**. The choice is final once the wizard is finished. See the [full comparison](docs/INSTALLATION.md#with-or-without-pbs).
 
-## Four styles
+## The interface
 
-The interface has four styles, each one light or dark, in English or French. Change it at any time in Settings › Appearance.
+It works like the administration tools you know: a tree on the left, tables, and the tasks at the bottom. It is in English and French, light or dark, and it also works on a phone.
 
-| Bay, the default | Matrix |
-| --- | --- |
-| ![Bay style: each disk is a coloured block that fills up](docs/assets/screens/dashboard.png) | ![Matrix style: a table of machines and disks, coloured by the age of the newest copy](docs/assets/screens/style-matrix.png) |
-| **Phrase** | **Classic** |
-| ![Phrase style: one large sentence says that all is safe except one machine](docs/assets/screens/style-phrase.png) | ![Classic style: the share of machines covered, the next rotation and the last runs on cards](docs/assets/screens/style-classic.png) |
-
-Dark mode, here with Bay:
-
-![The Bay dashboard in dark mode](docs/assets/screens/dashboard-dark.png)
+![The same overview in dark mode](docs/assets/screens/dashboard-dark.png)
 
 <details>
-<summary>More screenshots: machines, a disk, a phone</summary>
+<summary>More screenshots: a machine, a disk, a phone</summary>
 
-![Resources page: for each machine, the age of its copy on each disk, and the versions that can be restored](docs/assets/screens/resources.png)
+![Page of a machine: its saved versions, the disk that holds each one and where that disk is, and the next backup](docs/assets/screens/resources.png)
 
-![Page of a disk: its contents, free space, health and how many versions it keeps](docs/assets/screens/disk.png)
+![Page of a disk: the machines on it, the tasks, its free space and its health](docs/assets/screens/disk.png)
 
-<img src="docs/assets/screens/phone.png" alt="The dashboard on a phone, with the disk plugged in at the top" width="320">
+<img src="docs/assets/screens/phone.png" alt="The overview on a phone: what to do first, then the machines" width="320">
 
 </details>
+
+Four other styles are in Settings › Appearance: Bay, Matrix, Phrase and Classic.
 
 ## What PBO does not do
 

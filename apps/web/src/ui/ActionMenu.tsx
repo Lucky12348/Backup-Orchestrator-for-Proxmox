@@ -259,7 +259,7 @@ export function ActionMenuArea({
 }
 
 /** The visible "⋯" button: same actions as the right click. */
-export function ActionMenuButton({ actions, label, className }: { actions: MenuAction[]; label: string; className?: string }) {
+export function ActionMenuButton({ actions, label, className, children }: { actions: MenuAction[]; label: string; className?: string; /** Words instead of the dots. */ children?: ReactNode }) {
   const menu = useMenu(actions, label);
   if (!menu.visible) return null;
   return (
@@ -276,12 +276,12 @@ export function ActionMenuButton({ actions, label, className }: { actions: MenuA
         }}
         onKeyDown={(event) => event.stopPropagation()}
         className={cn(
-          "flex h-8 w-8 flex-none items-center justify-center rounded-lg border-0 bg-transparent text-faint hover:bg-hover hover:text-fg",
+          children ? null : "flex h-8 w-8 flex-none items-center justify-center rounded-lg border-0 bg-transparent text-faint hover:bg-hover hover:text-fg",
           className,
         )}
         data-menu-button
       >
-        <MoreHorizontal className="h-4 w-4" />
+        {children ?? <MoreHorizontal className="h-4 w-4" />}
       </button>
       {menu.panel}
     </>

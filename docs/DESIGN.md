@@ -6,7 +6,8 @@ Appearance, in the user menu or with Ctrl K:
 
 | Style | In a few words | References |
 | --- | --- | --- |
-| `bay` | the disks first, a piece of software (new installations) | `docs/design/mockups-v1/baie-*`, `reglages-styles` |
+| `console` | an administration tool: what needs attention, machines, disks, tasks (new installations) | `docs/design/mockups-v2/` |
+| `bay` | the disks first, a piece of software | `docs/design/mockups-v1/baie-*`, `reglages-styles` |
 | `matrix` | a table: which machine is on which disk, and since when | `matrice-*`, `reglages-styles` |
 | `phrase` | one sentence and one colour say the state | `phrase-*`, `reglages-styles` |
 | `classic` | the interface before version 1.0 (existing installations) | `docs/design/mockups/*.html` |
@@ -22,6 +23,8 @@ The page has three parts: what is common, one part per style, and how to add one
   (`apps/web/tailwind.config.js`: `bg-surface`, `text-muted`, `bg-accent`…).
 - **Its shell**: menu, toolbar, areas.
 - **Its composition of three screens**: dashboard, resources, run in progress.
+- **Optional, its own pages** (`pages`: a machine, the disks, a disk, a task) **and its
+  own words** (`words`: some common texts said another way). Only `console` has them.
 
 Everything else exists once: data (`useDashboard`, `useResources`,
 `useDiskContents`, `RunMonitor`), models, menus, dialogs, routes, texts,
@@ -33,14 +36,14 @@ decides what is allowed.
 - Never write a raw colour in a shared component: a token. Text on the accent is
   `text-accent-fg`, never `text-white`.
 - Every text pair is WCAG AA (4.5:1), lines of controls and focus 3:1, in light
-  and dark. `apps/web/tests/styles.test.ts` and `newStyles.test.ts` read the colours
-  in the CSS of the styles.
+  and dark. `apps/web/tests/styles.test.ts`, `newStyles.test.ts` and `consoleStyle.test.ts`
+  read the colours in the CSS of the styles.
 - Everything works with the keyboard, the focus is visible, "reduce animations"
   is respected (`.pbo-ui` does it for every style).
 - Show only what PBO knows. No estimated end time without a real basis.
 - The colour of a disk is its identity, chosen by the operator. It is not a theme
   colour, and each style shows all of them.
-- Fonts come from npm packages and are served by PBO. Each has its licence in
+- Fonts come from npm packages and are served by PBO (`console` uses the system font). Each has its licence in
   `apps/web/public/fonts`.
 - Only the style in use is loaded: its code, its CSS and its font are one chunk.
 
@@ -65,8 +68,8 @@ A shared page says what a part IS; the style decides how it looks:
 ### The choice
 
 `UI_STYLE` is stored like the other appearance settings. A new installation gets
-`bay`; an existing one is stored as `classic` at the first start of this version
-(`settings_service.ensure_ui_style`). An unknown value means `classic`.
+`console`; an existing one keeps its style, and one older than this setting is stored as
+`classic` (`settings_service.ensure_ui_style`). An unknown value means `console`.
 `GET /setup/status` gives it before the login. `StyleProvider` shows nothing
 before the style is loaded, so no other style flashes; `pbo:style` in the browser
 only colours the loading screen.
@@ -74,6 +77,46 @@ only colours the loading screen.
 The accent colours only exist in `classic` (`accents` in
 `src/styles/registry.ts`). The setting is hidden elsewhere and its value kept. The
 "side menu" setting is hidden the same way in a style without one (`sideMenu`).
+
+## Style "console"
+
+Files: `apps/web/src/styles/console`. Its rules (state of a machine, order of what needs
+attention, next step, tree, height of the panel) are pure functions in `consoleModel.ts`,
+tested in `tests/consoleStyle.test.ts`.
+
+- **It answers in this order**: what is wrong, what to do next, which machines are backed
+  up, where and when. The biggest thing on a screen is never a number.
+- **Layout**: dark header (connection, "Back up now", "Restore…", search, inbox, account),
+  tree on the left, page, panel of the tasks at the bottom. During a task, "Back up now"
+  becomes "View the backup in progress" and the panel shows the live log. The folded
+  groups, the height and the state of the panel are kept in the browser (`stored.ts`).
+- **Tables and lines, no cards.** `DataTable` is the only table: on a phone each row
+  becomes a line on two levels (`phone` on a column says where the cell goes).
+- Corners of 3 px at most, no shadow, no gradient, no animation when something appears.
+- **Icons** only say a state (`MarkIcon`) or name a disk (`DiskIcon`), never decorate a
+  button or a menu entry. Each state has its own shape and a text for screen readers:
+  tick in a circle, triangle, octagon, empty circle, play.
+- **Colours**: one blue for what can be clicked; green, orange and red for states only.
+  The colour of a disk is on its icon only, lighter when the disk is not plugged in.
+- **A page, not a window**, for a machine (`/machines/:id`), a disk (`/disks/:id`) and a
+  task (`/runs/:id`: backup, check, restore, eject). Opening a run goes to its page.
+- **With PBS**, the backup in PBS and the copy on a disk are two columns and two dates.
+- **Words**: `text.ts` for its own screens, `words.ts` for the common texts it says another
+  way: machine, disk, backup, version, schedule, check, eject. One word per thing. A
+  button says what it does. Never replace `planningV2.form.autoTitle`, `sentence` or
+  `and` there: these names are saved on the server and recognised later.
+- The system font, 13 px on a computer and 16 px on a phone.
+
+| Token | Use | Light | Dark |
+| --- | --- | --- | --- |
+| `bg` | content | `#FFFFFF` | `#1B2023` |
+| `subtle` / `--cs-tree` | table headers, tree | `#F4F5F6` | `#23292D` |
+| `fg` / `muted` | text | `#222222` / `#55606A` | `#E4E7E9` / `#A9B3BB` |
+| `accent` / `accent-text` | main button / links | `#1A66B3` / `#1A5FA8` | `#1A66B3` / `#7DB7EE` |
+| `--cs-header` | header | `#22303C` | `#111619` |
+| `--cs-selected` | current row of the tree | `#CFE2F5` | `#1F4468` |
+| `--cs-ok` / `--cs-warn` / `--cs-err` | state icons | `#2E8540` / `#C47D00` / `#C9302C` | `#2E8540` / `#C47D00` / `#D9423B` |
+| `--cs-run` / `--cs-wait` | in progress, waiting | `#1A66B3` / `#7D8891` | `#2F7FD0` / `#8B98A2` |
 
 ## Style "bay"
 
@@ -358,7 +401,7 @@ Other appearance settings, applied as attributes on the `.pbo-ui` root by
      `.pbo-ui[data-style="<name>"]`, then the light theme with
      `[data-theme="light"]`. Every rule stays under this selector.
    - `index.ts`: exports `{ Shell, Dashboard, Resources }` (`StyleModule` in
-     `styles/types.ts`) and imports the css.
+     `styles/types.ts`) and imports the css. `pages` and `words` are optional.
    - `Preview.tsx`: the drawing shown in Settings, in HTML, with no import from the
      rest of the style.
 2. Add the name to `UiStyle` and `UI_STYLES` (`styles/styleModel.ts`), its entry in
@@ -368,7 +411,8 @@ Other appearance settings, applied as attributes on the `.pbo-ui` root by
    `src/i18n.ts`.
 4. Put the licence of its font in `apps/web/public/fonts`.
 5. Add its contrast checks to `tests/newStyles.test.ts` and its part to this page.
-6. Look at every page in light and dark, at 1440, 1024 and 390 px. The captures go
+6. Look at every page in light and dark, at 1440, 1024 and 390 px: `npm run demo` shows
+   them with fictitious data (<http://localhost:5174/demo>). The captures go
    to `apps/web/screenshots`, which git ignores.
 
 No other style has to change. If a shared page lacks a hook, add the hook to the

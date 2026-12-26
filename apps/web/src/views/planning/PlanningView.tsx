@@ -1,6 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from "react";
 import { CalendarPlus, ChevronLeft, ChevronRight, Download, Eye, Settings2, Share } from "lucide-react";
-import { useNavigate } from "react-router-dom";
+import { useLocation, useNavigate } from "react-router-dom";
 
 import {
   cancelScheduledBackupRun,
@@ -115,6 +115,13 @@ function browserZone(): string {
   }
 }
 
+/** Router state `{ planning }`: open the form on this planning, or on a new one for these disks and machines. */
+export interface PlanningRequest {
+  eventId?: number;
+  diskSerials?: string[];
+  vmGroups?: string[];
+}
+
 export interface PlanningViewProps {
   events: ScheduledBackupEvent[];
   disks: ExternalDisk[];
@@ -157,6 +164,16 @@ export function PlanningView(props: PlanningViewProps) {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [dialog, setDialog] = useState<DialogState | null>(null);
   const showProxmox = !hidden.has("proxmox");
+
+  // Another page asked for the form: its request is taken once, F5 never opens it again.
+  const location = useLocation();
+  useEffect(() => {
+    const request = (location.state as { planning?: PlanningRequest } | null)?.planning;
+    if (!request) return;
+    const event = props.events.find((item) => item.id === request.eventId);
+    setDialog(event ? { mode: "edit", event, add: request.vmGroups } : { mode: "create", start: slotStart(today(new Date(), tz), DEFAULT_HOUR, tz), preset: request });
+    navigate({ pathname: location.pathname, search: location.search }, { replace: true, state: null });
+  }, [location.key]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     if (props.now) return;

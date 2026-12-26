@@ -38,7 +38,7 @@ import {
 const AUTO_TEXTS = { en: translations.en.planningV2.form, fr: translations.fr.planningV2.form };
 
 /** "duplicate" (context menu): the event's settings in a new planning. */
-export type DialogState = { mode: "create"; start: Date; /** A day of the calendar was chosen: nothing before it. */ from?: boolean } | { mode: "edit"; event: ScheduledBackupEvent } | { mode: "duplicate"; event: ScheduledBackupEvent };
+export type DialogState = { mode: "create"; start: Date; /** A day of the calendar was chosen: nothing before it. */ from?: boolean; preset?: { diskSerials?: string[]; vmGroups?: string[] } } | { mode: "edit"; event: ScheduledBackupEvent; /** Machines to tick as well. */ add?: string[] } | { mode: "duplicate"; event: ScheduledBackupEvent };
 
 const field = "rounded-lg border border-solid border-border-strong bg-bg px-3 py-2 text-sm text-fg outline-none focus:border-accent";
 
@@ -111,13 +111,18 @@ export function PlanningDialog({
   useEffect(() => {
     if (!state) return setForm(null);
     setTouched(false);
-    if (state.mode === "edit") setForm(planFormFromEvent(state.event as never, tz, AUTO_TEXTS));
+    if (state.mode === "edit") {
+      const saved = planFormFromEvent(state.event as never, tz, AUTO_TEXTS);
+      setForm(state.add && !saved.allGuests ? { ...saved, vmGroups: [...new Set([...saved.vmGroups, ...state.add])] } : saved);
+    }
     else if (state.mode === "duplicate") {
       const copy = planFormFromEvent(state.event as never, tz, AUTO_TEXTS);
       setForm({ ...copy, title: fill(text.copyOf, { title: state.event.title }), titleTouched: true });
     } else {
       const local = zoned(state.start, tz);
-      setForm(newPlanForm(defaultDatastore, { day: { y: local.y, m: local.m, d: local.d }, hour: local.h, from: state.from }));
+      const empty = newPlanForm(defaultDatastore, { day: { y: local.y, m: local.m, d: local.d }, hour: local.h, from: state.from });
+      const { diskSerials, vmGroups } = state.preset ?? {};
+      setForm({ ...empty, ...(diskSerials?.length ? { diskSerials } : {}), ...(vmGroups?.length ? { vmGroups, allGuests: false } : {}) });
     }
     if (direct) return;
     void loadDatastores().then(

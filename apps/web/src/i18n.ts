@@ -1143,6 +1143,7 @@ export const translations = {
       style: "Interface style",
       styleHelp: "The change is immediate. The pages and the actions stay the same.",
       styles: {
+        console: { name: "Console", text: "Tables and a tree, like Proxmox: what is wrong and what to do next" },
         bay: { name: "Bay", text: "The disks first, as on a shelf" },
         matrix: { name: "Matrix", text: "Dense and technical, every copy on every disk" },
         phrase: { name: "Sentence", text: "The essential in one sentence, the colour tells the state", sample: "All is safe." },
@@ -1723,6 +1724,7 @@ export const translations = {
     launch: {
       title: "Start a backup",
       reuse: "The disk's PBO datastore is reused (no formatting). It is handed over to the PBS VM, the new snapshots are copied, then the disk's retention is applied.",
+      onlyGuest: "Backs up {guest} only. The room left on the disk is checked at the start.",
       firstUse: "First backup on this disk: PBO checks it is safe, then creates a removable PBS datastore on it (the disk is formatted).",
       target: "Target: {path}",
       estimate: "About {needed} to copy ({count} new snapshot(s)) · {free} free.",
@@ -3510,6 +3512,7 @@ export const translations = {
       style: "Style de l’interface",
       styleHelp: "Le changement est immédiat. Les pages et les actions restent les mêmes.",
       styles: {
+        console: { name: "Console", text: "Des tableaux et un arbre, comme Proxmox : ce qui ne va pas et quoi faire" },
         bay: { name: "Baie", text: "Les disques d’abord, comme sur une étagère" },
         matrix: { name: "Matrice", text: "Dense et technique, chaque copie sur chaque disque" },
         phrase: { name: "Phrase", text: "L’essentiel en une phrase, la couleur donne l’état", sample: "Tout est à l’abri." },
@@ -4090,6 +4093,7 @@ export const translations = {
     launch: {
       title: "Lancer une sauvegarde",
       reuse: "Le datastore PBO du disque est réutilisé (aucun formatage). Le disque est confié à la VM PBS, les nouveaux snapshots sont copiés, puis la rétention du disque est appliquée.",
+      onlyGuest: "Sauvegarde seulement {guest}. La place sur le disque est vérifiée au départ.",
       firstUse: "Première sauvegarde sur ce disque : PBO vérifie qu’il est sans risque, puis y crée un datastore PBS amovible (le disque est formaté).",
       target: "Cible : {path}",
       estimate: "Environ {needed} à copier ({count} nouveau(x) snapshot(s)) · {free} libres.",

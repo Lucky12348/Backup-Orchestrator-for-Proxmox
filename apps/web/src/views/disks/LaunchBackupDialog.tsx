@@ -31,6 +31,11 @@ function formatNumber(value: unknown, language: Language): string {
   return typeof value === "number" ? value.toLocaleString(language === "fr" ? "fr-FR" : "en-GB") : "?";
 }
 
+function withoutSizes(readiness: ExternalBackupReadiness): ExternalBackupReadiness {
+  const reasons = readiness.reasons.filter((reason) => reason.code !== "insufficient_space");
+  return { ...readiness, reasons, ready: reasons.length === 0, estimate: null };
+}
+
 /**
  * Start a backup (Phase 5f): what will happen, the estimated copy vs free
  * space, warnings (USB 2.0, SMART to watch, removal without eject), the
@@ -39,6 +44,7 @@ function formatNumber(value: unknown, language: Language): string {
  */
 export function LaunchBackupDialog({
   disk,
+  guest,
   onClose,
   onStart,
   language,
@@ -47,6 +53,8 @@ export function LaunchBackupDialog({
   initialPreview,
 }: {
   disk: ExternalDisk | null;
+  /** This machine only. The server checks the room for it when the backup starts. */
+  guest?: { group: string; name: string };
   onClose: () => void;
   onStart: (disk: ExternalDisk, choice: LaunchChoice) => void;
   language: Language;
@@ -90,9 +98,11 @@ export function LaunchBackupDialog({
   }, [disk, direct, initialReadiness]);
 
   if (!disk) return null;
-  const state = launchState(readiness, smartOverride);
+  // The answer is about all the machines: its sizes say nothing of a single one.
+  const checked = guest && readiness ? withoutSizes(readiness) : readiness;
+  const state = launchState(checked, smartOverride);
   const reasons = t.readiness as Record<string, string>;
-  const estimate = readiness?.estimate ?? null;
+  const estimate = checked?.estimate ?? null;
   const excluded = excludedVolumes(estimate?.machines);
   const warnings = (readiness?.warnings ?? []).filter((warning) => warning.code in text.warning);
 
@@ -111,7 +121,7 @@ export function LaunchBackupDialog({
         </div>
         <div className="flex flex-col gap-3 px-5 py-4 text-[13px] leading-[1.45]">
           <DialogDescription id="launch-text" className="m-0 text-sm text-muted">
-            {disk.prepared_as_pbs_datastore ? text.reuse : text.firstUse}
+            {guest ? fill(text.onlyGuest, { guest: guest.name }) : disk.prepared_as_pbs_datastore ? text.reuse : text.firstUse}
           </DialogDescription>
           {preview ? <span className="font-mono text-xs text-faint">{fill(text.target, { path: preview.target_path })}</span> : null}
 
@@ -211,7 +221,7 @@ export function LaunchBackupDialog({
           <button
             type="button"
             disabled={!state.canStart}
-            onClick={() => onStart(disk, { autoEject, verifyAfterBackup: verify, smartOverride: state.smartFailed && smartOverride })}
+            onClick={() => onStart(disk, { autoEject, verifyAfterBackup: verify, smartOverride: state.smartFailed && smartOverride, vmGroups: guest ? [guest.group] : undefined })}
             className="flex items-center gap-2 rounded-lg border-0 bg-accent px-3.5 py-2 text-sm font-medium text-accent-fg hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-50"
           >
             <Play className="h-4 w-4" />

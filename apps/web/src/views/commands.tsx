@@ -8,7 +8,8 @@ import type { RestoreTarget } from "./restore/restoreModel";
  * same launch dialog and eject confirmation as the Disks page buttons.
  */
 export interface Commands {
-  backup: (disk: ExternalDisk) => void;
+  /** With `guest`: this machine only. */
+  backup: (disk: ExternalDisk, guest?: { group: string; name: string }) => void;
   eject: (disk: ExternalDisk) => void;
   /** Direct mode (Phase 8.3): opens the preparation or the recovery key dialog. */
   direct: (dialog: "prepare" | "recoveryKey", disk: ExternalDisk) => void;

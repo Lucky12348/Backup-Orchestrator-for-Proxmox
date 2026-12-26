@@ -28,6 +28,7 @@ import {
   History,
 } from "lucide-react";
 import { useNavigate } from "react-router-dom";
+import { useUiStyle } from "../styles/StyleProvider";
 
 import { useBackupMode } from "../backupMode";
 import { startDiskVerify } from "../api";
@@ -177,6 +178,7 @@ export function CommandPalette({
   }, []);
 
   const mode = useBackupMode();
+  const machinePage = Boolean(useUiStyle().module?.pages);
   const entries = useMemo<PaletteEntry[]>(() => {
     const result: PaletteEntry[] = [];
     const pages: [string, string][] = [
@@ -236,7 +238,7 @@ export function CommandPalette({
         label: vm.name,
         hint: [vm.external_id ? `${kind} ${vm.external_id}` : kind, vm.node_name].filter(Boolean).join(" · "),
         keywords: [vm.external_id, kind, vm.node_name].filter(Boolean).join(" "),
-        target: { kind: "navigate", to: `/assets?q=${encodeURIComponent(vm.name)}` },
+        target: { kind: "navigate", to: machinePage && vm.external_id ? `/machines/${vm.external_id}` : `/assets?q=${encodeURIComponent(vm.name)}` },
       });
     }
     const diskName = (id: number | null) => id === null ? t.restorePbs.place : disks.find((disk) => disk.id === id)?.display_name ?? `#${id}`;
@@ -264,7 +266,7 @@ export function CommandPalette({
     return result;
     // `now` only formats run hints; recomputing on every render is not needed.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [disks, vms, runs, language, mode, t]);
+  }, [disks, vms, runs, language, mode, t, machinePage]);
 
   const sections = useMemo(() => searchPalette(entries, query), [entries, query]);
   const flat = flatten(sections);

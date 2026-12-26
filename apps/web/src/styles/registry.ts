@@ -1,10 +1,12 @@
 import { BayPreview } from "./bay/Preview";
 import { ClassicPreview } from "./classic/Preview";
+import { ConsolePreview } from "./console/Preview";
 import { MatrixPreview } from "./matrix/Preview";
 import { PhrasePreview } from "./phrase/Preview";
 import type { UiStyle } from "./styleModel";
 import type { StyleDefinition } from "./types";
 
+const CONSOLE_FONT = 'Arial, "Liberation Sans", Helvetica, sans-serif';
 const BAY_FONT = '"Archivo Variable", "Arial Narrow", Arial, sans-serif';
 const MATRIX_FONT = '"Hanken Grotesk Variable", Arial, sans-serif';
 const PHRASE_FONT = '"Schibsted Grotesk Variable", Arial, sans-serif';
@@ -12,6 +14,16 @@ const CLASSIC_SPLASH = { background: "#0D1117", color: "#A3A6AE", accent: "#8DB3
 
 /** One entry per style (docs/DESIGN.md, "Add a style"). */
 export const STYLES: Record<UiStyle, StyleDefinition> = {
+  console: {
+    load: () => import("./console"),
+    Preview: ConsolePreview,
+    accents: false,
+    sideMenu: true,
+    splash: {
+      light: { background: "#FFFFFF", color: "#55606A", accent: "#1A66B3", font: CONSOLE_FONT },
+      dark: { background: "#1C2124", color: "#A9B3BB", accent: "#7DB3E8", font: CONSOLE_FONT },
+    },
+  },
   bay: {
     load: () => import("./bay"),
     Preview: BayPreview,

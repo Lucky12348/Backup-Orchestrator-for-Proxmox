@@ -15,7 +15,7 @@ CHANGELOG="${CHANGELOG:-${ROOT}/CHANGELOG.md}"
 # end-to-end bench downloads it, docs/E2E.md).
 NOT_INSTALLED=(
   .codex .github AGENTS.md CLAUDE.md CONTRIBUTING.md ROADMAP.md
-  apps/agent/tests apps/api/tests apps/web/tests
+  apps/agent/tests apps/api/tests apps/web/tests apps/web/demo
   docs/assets docs/design
   scripts/ci scripts/community scripts/dev scripts/e2e
 )

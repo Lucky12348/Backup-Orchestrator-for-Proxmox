@@ -45,6 +45,10 @@ npm run dev
 Open <http://localhost:5173>. Without a Proxmox host, you see the demo data of
 `DEV_SEED`; the disks need the agent.
 
+To work on the interface only, no API is needed: `npm run demo` in `apps/web` shows it with
+fictitious data. Open <http://localhost:5174/demo> and choose a situation (a backup in
+progress, no disk yet, 60 machines, with PBS…).
+
 ## Before a pull request
 
 ```bash

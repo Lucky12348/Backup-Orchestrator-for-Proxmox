@@ -581,6 +581,8 @@ export type MonitorAction =
   | { type: "open"; runId: number }
   | { type: "minimize" }
   | { type: "close" }
+  /** Read a run without opening the window; null = back to the one under way. */
+  | { type: "follow"; runId: number | null }
   | { type: "expect" }
   | { type: "loaded"; run: RunLike }
   | { type: "event"; eventType: string; data: Record<string, unknown> };
@@ -594,6 +596,10 @@ export function monitorReducer(state: MonitorState, action: MonitorAction): Moni
     case "close": {
       const active = state.activeRunId === null ? null : state.runs[state.activeRunId];
       return { ...state, open: false, activeRunId: active && isRunning(active as RunLike) ? state.activeRunId : null };
+    }
+    case "follow": {
+      const running = Object.values(state.runs).find((run) => isRunning(run as RunLike));
+      return { ...state, activeRunId: action.runId ?? running?.id ?? null };
     }
     case "expect":
       return { ...state, openNext: true };

@@ -19,13 +19,14 @@ const WEB = join(import.meta.dirname, "..");
 const read = (...path: string[]) => readFileSync(join(WEB, ...path), "utf8");
 const css = read("src", "styles", "bay", "bay.css");
 
-test("the styles are those the server accepts; an unknown one is the classic look", () => {
+test("the styles are those the server accepts; an unknown one is the first of the list", () => {
   const spec = read("..", "api", "app", "services", "settings_service.py").match(/_spec\("UI_STYLE",[^)]*choices=\(([^)]*)\)/);
   assert.ok(spec);
   assert.deepEqual([...spec[1].matchAll(/"(\w+)"/g)].map((match) => match[1]).sort(), [...UI_STYLES].sort());
   assert.equal(readStyle("bay"), "bay");
-  for (const value of ["hologram", "", null, undefined, 3]) assert.equal(readStyle(value), "classic");
-  assert.equal(FALLBACK_STYLE, "classic");
+  for (const value of ["hologram", "", null, undefined, 3]) assert.equal(readStyle(value), "console");
+  assert.equal(FALLBACK_STYLE, "console");
+  assert.equal(UI_STYLES[0], FALLBACK_STYLE);
 });
 
 test("a style never imports another one, and nothing shared imports a style's code", () => {

@@ -103,7 +103,7 @@ SETTING_SPECS: tuple[SettingSpec, ...] = (
     _spec("UI_HOME_PAGE", str, "general", choices=("dashboard", "disks", "planning", "activity", "resources")),
     _spec("PUBLIC_URL", str, "general"),
     # Appearance
-    _spec("UI_STYLE", str, "appearance", choices=("bay", "matrix", "phrase", "classic")),
+    _spec("UI_STYLE", str, "appearance", choices=("console", "bay", "matrix", "phrase", "classic")),
     _spec("UI_THEME", str, "appearance", choices=("system", "light", "dark")),
     _spec("UI_ACCENT", str, "appearance", choices=("steel", "teal", "green", "amber", "rose", "violet")),
     _spec("UI_DENSITY", str, "appearance", choices=("comfortable", "compact")),
@@ -389,10 +389,10 @@ def _is_new_install(db: Session) -> bool:
 
 
 def ensure_ui_style(db: Session) -> None:
-    """At startup, once: a new install opens with "bay", one already in use keeps the
+    """At startup, once: a new install opens with "console", one already in use keeps the
     interface it knows. Then only the operator changes it."""
     if db.get(AppSetting, "UI_STYLE") is None:
-        update_settings(db, {"UI_STYLE": "bay" if _is_new_install(db) else "classic"})
+        update_settings(db, {"UI_STYLE": "console" if _is_new_install(db) else "classic"})
 
 
 def ensure_update_channel(db: Session, environ: Mapping[str, str]) -> None:

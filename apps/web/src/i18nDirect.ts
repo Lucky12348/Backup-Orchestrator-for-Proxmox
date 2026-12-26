@@ -6,7 +6,7 @@
 import type { BackupMode } from "./backupMode";
 import { translations, type Language, type TranslationDictionary } from "./i18n.ts";
 
-interface Texts {
+export interface Texts {
   [key: string]: string | Texts;
 }
 
@@ -184,8 +184,25 @@ const DIRECT = Object.fromEntries(
   (["en", "fr"] as const).map((language) => [language, replaced(translations[language] as unknown as Texts, DIRECT_TEXTS[language])]),
 ) as unknown as Record<Language, TranslationDictionary>;
 
+const LANGUAGES = new WeakMap<object, Language>([[translations.fr, "fr"], [DIRECT.fr, "fr"]]);
+
 export function languageOf(t: TranslationDictionary): Language {
-  return t === translations.fr || t === DIRECT.fr ? "fr" : "en";
+  return LANGUAGES.get(t) ?? "en";
+}
+
+const LAID = new WeakMap<object, WeakMap<object, TranslationDictionary>>();
+
+/** The same dictionary with some texts replaced (the words of a style). Made once: the object never changes. */
+export function withWords(base: TranslationDictionary, words: Texts): TranslationDictionary {
+  const known = LAID.get(base) ?? new WeakMap<object, TranslationDictionary>();
+  LAID.set(base, known);
+  let result = known.get(words);
+  if (!result) {
+    result = replaced(base as unknown as Texts, words) as unknown as TranslationDictionary;
+    known.set(words, result);
+    LANGUAGES.set(result, languageOf(base));
+  }
+  return result;
 }
 
 /** The texts of the application for this mode. The objects never change: safe in dependency lists. */

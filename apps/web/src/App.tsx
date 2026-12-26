@@ -1,6 +1,6 @@
 import { lazy, Suspense, useEffect, useState } from "react";
 import type { ReactNode } from "react";
-import { Navigate, Route, Routes, useLocation, useNavigate } from "react-router-dom";
+import { Navigate, Route, Routes, useLocation, useNavigate, useParams } from "react-router-dom";
 
 import { AuthProvider, useAuth } from "./AuthContext";
 import { BackupModeProvider } from "./backupMode";
@@ -10,8 +10,8 @@ import { StyleProvider, useUiStyle } from "./styles/StyleProvider";
 import { AppShellV2 } from "./shell/AppShellV2";
 import { ConnectionToast } from "./shell/ConnectionToast";
 import { NoticeToasts } from "./shell/NoticeToasts";
-import { DisksView } from "./views/disks/DisksView";
-import { DiskSheetView } from "./views/disks/DiskSheetView";
+import { DisksView, type DisksViewProps } from "./views/disks/DisksView";
+import { DiskSheetView, type DiskSheetViewProps } from "./views/disks/DiskSheetView";
 import { DirectDialogs } from "./views/disks/DirectDialogs";
 import { LaunchBackupDialog, type LaunchChoice } from "./views/disks/LaunchBackupDialog";
 import { ActivityView } from "./views/activity/ActivityView";
@@ -34,7 +34,7 @@ import { useAppData } from "./hooks/useAppData";
 import { translations, type Language } from "./i18n";
 import { dictionary } from "./i18nDirect";
 import { errorText } from "./notices";
-import type { ExternalDisk } from "./types";
+import type { ExternalDisk, VirtualMachine } from "./types";
 import { useOnline } from "./useConnection";
 
 interface ConfirmState {
@@ -79,7 +79,7 @@ function AuthenticatedApp() {
 
   // Phase 8.3: "direct" = the disk stays on the Proxmox host.
   const mode = data?.systemVersion?.backup_mode ?? "pbs";
-  const t = dictionary(language, mode);
+  const t = (styleModule?.words ?? dictionary)(language, mode);
   // Phase 6c: the source datastore was deleted on PBS (last datastore check).
   const missingDatastore =
     data?.datastoreHealth?.checked && data.datastoreHealth.source?.state === "missing" ? data.datastoreHealth.source.name : null;
@@ -100,7 +100,7 @@ function AuthenticatedApp() {
   function closeConfirm() { setConfirmState(null); }
 
   // Phase 5f: the launch dialog (estimate, warnings, SMART confirmation, options).
-  const [launchDisk, setLaunchDisk] = useState<ExternalDisk | null>(null);
+  const [launch, setLaunch] = useState<{ disk: ExternalDisk; guest?: { group: string; name: string } } | null>(null);
 
   // Phase 8.3: preparation or new recovery key of a disk kept on the Proxmox host.
   const [directDialog, setDirectDialog] = useState<{ request: "prepare" | "recoveryKey"; diskId: number } | null>(null);
@@ -108,7 +108,7 @@ function AuthenticatedApp() {
   // Phase 8.5: put a VM or a container back in Proxmox.
   const [restoreTarget, setRestoreTarget] = useState<RestoreTarget | null>(null);
 
-  function handleExternalBackupRequest(disk: ExternalDisk) {
+  function handleExternalBackupRequest(disk: ExternalDisk, guest?: { group: string; name: string }) {
     if (!disk.trusted) {
       openConfirm({
         title: t.confirmExternalBackupTitle,
@@ -118,15 +118,16 @@ function AuthenticatedApp() {
       });
       return;
     }
-    setLaunchDisk(disk);
+    setLaunch({ disk, guest });
   }
 
   function startLaunch(disk: ExternalDisk, choice: LaunchChoice) {
-    setLaunchDisk(null);
+    setLaunch(null);
     // Long action: follow it in the live run modal.
     void startExternalBackup(disk.id, t.externalBackupSummary, choice.autoEject, {
       verifyAfterBackup: choice.verifyAfterBackup,
       smartOverride: choice.smartOverride,
+      vmGroups: choice.vmGroups,
     }).then((run) => {
       if (run) openRunModal(run.id);
     });
@@ -169,9 +170,23 @@ function AuthenticatedApp() {
     );
   }
 
-  // The style in use arranges these two pages its own way.
-  const { Dashboard, Resources } = styleModule;
-  const machineActions = { jobs: data.proxmoxBackupJobs, onIgnore: mutateAssetIgnore, onJobSelection: mutateBackupJobSelection };
+  // The style in use arranges these pages its own way.
+  const { Dashboard, Resources, pages } = styleModule;
+  const changes = { onIgnore: mutateAssetIgnore, onJobSelection: mutateBackupJobSelection };
+  const machineActions = { jobs: data.proxmoxBackupJobs, ...changes };
+  const page = { language, t, onChanged: refresh };
+  const sheet: DiskSheetViewProps = { disks: data.disks, runs: data.externalBackupRuns, alerts: data.diskAlerts, events: data.scheduledBackupEvents, ...page };
+  const disksPage: DisksViewProps = {
+    disks: data.disks,
+    runs: data.externalBackupRuns,
+    alerts: data.diskAlerts,
+    datastoreHealth: data.datastoreHealth,
+    onBackup: (disk) => handleExternalBackupRequest(disk),
+    onEject: handleDiskEjectRequest,
+    isStarting: (diskId) => isSaving(`external-backup-${diskId}`),
+    isEjecting: (diskId) => isSaving(`disk-eject-${diskId}`),
+    ...page,
+  };
   return (
     <BackupModeProvider value={mode}>
       <UpdateProvider>
@@ -183,7 +198,11 @@ function AuthenticatedApp() {
         pbsConnected: mode === "direct" ? undefined : data.pbsStatus.connected,
         events: data.scheduledBackupEvents,
         runs: data.externalBackupRuns,
-      }}>
+        alerts: data.diskAlerts,
+        jobs: data.proxmoxBackupJobs,
+        node: data.proxmoxStatus.node_name ?? null,
+        agentKnown: data.agentStatus.last_heartbeat_at !== null,
+      }} actions={changes}>
         {/* B26: no global banner, every notice is a toast. */}
         <ConnectionToast t={t} />
         <UpdateScreen t={t} />
@@ -232,27 +251,16 @@ function AuthenticatedApp() {
             path="/assets"
           />
           <Route
-            element={
-              <DisksView
-                disks={data.disks}
-                runs={data.externalBackupRuns}
-                language={language}
-                t={t}
-                onBackup={(disk) => handleExternalBackupRequest(disk)}
-                alerts={data.diskAlerts}
-                onEject={handleDiskEjectRequest}
-                isStarting={(diskId) => isSaving(`external-backup-${diskId}`)}
-                isEjecting={(diskId) => isSaving(`disk-eject-${diskId}`)}
-                onChanged={refresh}
-                datastoreHealth={data.datastoreHealth}
-              />
-            }
+            element={pages ? <pages.Disks {...disksPage} /> : <DisksView {...disksPage} />}
             path="/disks"
           />
           <Route
-            element={<DiskSheetView disks={data.disks} runs={data.externalBackupRuns} alerts={data.diskAlerts} events={data.scheduledBackupEvents} language={language} t={t} onChanged={refresh} />}
+            element={pages ? <pages.Disk {...sheet} {...disksPage} /> : <DiskSheetView {...sheet} />}
             path="/disks/:id"
           />
+          {/* A link kept from a style with these pages still leads somewhere in the others. */}
+          <Route element={pages ? <pages.Machine {...page} /> : <MachineInList vms={data.vms} />} path="/machines/:vmid" />
+          <Route element={pages ? <pages.Run {...page} /> : <RunInWindow />} path="/runs/:id" />
           <Route
             element={
               <PlanningView
@@ -297,7 +305,7 @@ function AuthenticatedApp() {
           <Route element={<SettingsView language={language} t={t} />} path="/settings" />
         </Routes>
 
-      <LaunchBackupDialog disk={launchDisk} onClose={() => setLaunchDisk(null)} onStart={startLaunch} language={language} t={t} />
+      <LaunchBackupDialog disk={launch?.disk ?? null} guest={launch?.guest} onClose={() => setLaunch(null)} onStart={startLaunch} language={language} t={t} />
       <DirectDialogs
         request={directDialog?.request ?? null}
         disk={data.disks.find((disk) => disk.id === directDialog?.diskId)}
@@ -325,6 +333,20 @@ function AuthenticatedApp() {
   );
 }
 
+function MachineInList({ vms }: { vms: VirtualMachine[] }) {
+  const { vmid } = useParams();
+  const vm = vms.find((item) => item.external_id === vmid);
+  return <Navigate to={vm ? `/assets?q=${encodeURIComponent(vm.name)}` : "/assets"} replace />;
+}
+
+function RunInWindow() {
+  const { id } = useParams();
+  useEffect(() => {
+    if (Number(id)) openRunModal(Number(id));
+  }, [id]);
+  return <Navigate to="/activity" replace />;
+}
+
 export default function App() {
   return (
     <AuthProvider>
@@ -340,13 +362,13 @@ export default function App() {
 const SetupWizard = lazy(() => import("./setup/SetupWizard").then((module) => ({ default: module.SetupWizard })));
 
 function AppInner() {
-  const { status, setupCompleted, markSetupCompleted, language } = useAuth();
+  const { status, setupCompleted, markSetupCompleted, language, backupMode } = useAuth();
   const location = useLocation();
   const navigate = useNavigate();
-  // We need t for LoginPage — use default language here
-  const t = translations[language];
   const online = useOnline();
   const { module: styleModule } = useUiStyle();
+  // For the sign-in page.
+  const t = styleModule?.words?.(language, backupMode ?? "pbs") ?? translations[language];
 
   const loading = (
     <div className="centered-shell">

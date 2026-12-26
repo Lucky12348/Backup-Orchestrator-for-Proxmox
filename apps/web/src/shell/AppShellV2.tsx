@@ -7,7 +7,7 @@ import { diskPageUrl, toastForDiskEvent } from "../liveDisks";
 import { LiveRunModal } from "../runs/LiveRunModal";
 import { RunMonitorProvider } from "../runs/RunMonitor";
 import { useUiStyle } from "../styles/StyleProvider";
-import type { ShellStatus } from "../styles/types";
+import type { MachineActions, ShellStatus } from "../styles/types";
 import type { ExternalDisk, VirtualMachine } from "../types";
 import { ConfirmProvider } from "../ui/confirm";
 import { PortalContainerContext } from "../ui/portal";
@@ -29,6 +29,7 @@ interface AppShellV2Props {
   disks: ExternalDisk[];
   vms: VirtualMachine[];
   status: ShellStatus;
+  actions: MachineActions;
 }
 
 /** What every style shares around the pages: preferences, toasts, dialogs, the
@@ -43,7 +44,7 @@ export function AppShellV2(props: AppShellV2Props) {
 
 const HOME_REDIRECT_KEY = "pbo:home-redirected";
 
-function ShellRoot({ children, language, onLanguageChange, t, disks, vms, status }: AppShellV2Props) {
+function ShellRoot({ children, language, onLanguageChange, t, disks, vms, status, actions }: AppShellV2Props) {
   // Phase 5j: theme, accent, density, sidebar, motion = the account's settings.
   const { prefs, attributes, loaded, update } = useAppearance();
   const { style, module } = useUiStyle();
@@ -99,12 +100,14 @@ function ShellRoot({ children, language, onLanguageChange, t, disks, vms, status
                 newDisks={newDiskCount(disks)}
                 collapsed={prefs.sidebarCollapsed}
                 disks={disks}
+                vms={vms}
                 status={status}
+                actions={actions}
               >
                 {children}
               </Shell>
               <DiskEventToasts language={language} />
-              <LiveRunModal t={t} language={language} />
+              {module.pages ? null : <LiveRunModal t={t} language={language} />}
             </RunMonitorProvider>
           </ConfirmProvider>
         </ToastProvider>

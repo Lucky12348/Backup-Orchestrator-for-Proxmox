@@ -718,9 +718,9 @@ should reach them — and every call is additionally protected with an
 
 ## Interface styles (Phase 9.1, read before touching the web UI)
 
-- `UI_STYLE` = `bay` (new installs) | `matrix` | `phrase` | `classic` (existing ones, `ensure_ui_style` at
-  startup; also what an unknown value means). `docs/DESIGN.md`: common part, one part
-  per style, how to add one.
+- `UI_STYLE` = `console` (new installs, and what an unknown value means) | `bay` | `matrix` |
+  `phrase` | `classic` (installs older than the setting, `ensure_ui_style` at startup).
+  `docs/DESIGN.md`: common part, one part per style, how to add one.
 - `src/styles/<style>/` = css (tokens under `[data-style]`), `Shell`, `Dashboard`,
   `Resources`, `Preview`. Loaded only when in use (`StyleProvider`, `registry.ts`).
   Data and actions are shared: `useDashboard`, `useResources`, `useDiskContents`,
@@ -732,6 +732,14 @@ should reach them — and every call is additionally protected with an
   (`src/shell/areas.tsx`: in place in classic, portals into the shell in bay),
   `.pbo-card`, `.pbo-dot`, `data-tone`, `data-disk-color`, `data-disk-swatch`. Text on
   the accent = `text-accent-fg`.
+- **`console` (Phase 11.1)**: `consoleModel.ts` = the rules, pure (`machineState`,
+  `orderAttention`, `nextStep`, tree); never decide a state in a component. It alone has
+  `pages` (`/machines/:id`, `/disks/:id`, `/runs/:id`: opening a run navigates there) and
+  `words` (`words.ts`, laid over `i18n.ts` by `withWords`; find the language with
+  `languageOf(t)`). A new common text saying "planning", "copy"… needs its console words.
+  Never replace `planningV2.form.{autoTitle,sentence,and}` there (B63).
+- **Demo**: `npm run demo` (`apps/web/demo`), port 5174, fictitious data without the API;
+  `/demo` lists the situations. A new route or field of the API used by the UI goes there too.
 - **`classic` must not change by a pixel.** A new hook is an attribute, or a class
   without a rule in `ui.css`.
 - In `bay` the window does not scroll, `.bay-content` (`data-scroll-area`) does. Never
@@ -743,6 +751,7 @@ should reach them — and every call is additionally protected with an
   "all is safe" when PBO cannot know.
 - `tests/styles.test.ts` (list, `bay`) and `tests/newStyles.test.ts` (`matrix`, `phrase`):
   contrasts read in the CSS, disk colours, pure models, rendered screens.
+  `tests/consoleStyle.test.ts`: rules, words and contrasts of `console`.
 
 ## Visual identity of "classic" (Phase 5i, UI only — read docs/DESIGN.md first)
 

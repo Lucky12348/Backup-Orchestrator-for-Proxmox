@@ -17,6 +17,8 @@ interface RunMonitorValue {
   openRun: (runId: number) => void;
   /** The next run that appears opens the modal (eject, preparation: no run id up front). */
   expectRun: () => void;
+  /** A page shows this run (null: it no longer does). */
+  followRun: (runId: number | null) => void;
   minimize: () => void;
   close: () => void;
   refresh: () => void;
@@ -132,6 +134,7 @@ export function RunMonitorProvider({
     return merged.started_at ? merged : null;
   }, [activeId, details, state.runs]);
 
+  const followRun = useCallback((runId: number | null) => dispatch({ type: "follow", runId }), []);
   const value: RunMonitorValue = {
     state,
     activeRun,
@@ -141,6 +144,7 @@ export function RunMonitorProvider({
     groupName: (group) => groupNames[group],
     openRun: (runId) => dispatch({ type: "open", runId }),
     expectRun: () => dispatch({ type: "expect" }),
+    followRun,
     minimize: () => dispatch({ type: "minimize" }),
     close: () => dispatch({ type: "close" }),
     refresh: () => {

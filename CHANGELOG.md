@@ -30,7 +30,9 @@ you rely on it.
 
 ### Follow
 
-- Four interface styles, light and dark, in English and French, also on a phone.
+- An interface like the administration tools you know: what needs attention first, then the
+  machines, the disks and the tasks. A page for each machine, each disk and each task.
+- Light and dark, in English and French, also on a phone. Four other styles in Settings.
 - Notifications by ntfy, Gotify, Discord, Telegram, e-mail or webhook.
 - Watches the room, the health and the age of each disk.
 - Says when a disk was unplugged without being ejected, and what to check.
