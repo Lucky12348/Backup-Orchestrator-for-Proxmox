@@ -57,7 +57,6 @@ BACKUP_FILE=""
 STARTED_AT=""
 FAIL_COMMAND=""
 FAIL_MESSAGE=""
-LOCKED=0
 # 1 from the stop of the service to /health: a failure puts the previous version back.
 CRITICAL=0
 # 1 while the status file says "running" for this process.
@@ -193,7 +192,6 @@ pbo_lock() {
   exec 7>"${PBO_UPDATE_DIR}/lock"
   chmod 0600 "${PBO_UPDATE_DIR}/lock"
   flock --nonblock --exclusive 7 || pbo_die "another update is already running (journal: ${LOG_FILE})."
-  LOCKED=1
 }
 
 pbo_versions() {
@@ -365,7 +363,8 @@ pbo_restore_database() {
 pbo_apply_system_files() {
   local lib="${PBO_DIR}/scripts/install/pbo-install.sh"
   (
-    # shellcheck source=pbo-install.sh
+    # Followed at the top of this file; again here, SC2031 would be reported everywhere.
+    # shellcheck source=/dev/null
     source "${lib}"
     pbo_write_service
     pbo_install_update_command
@@ -373,7 +372,6 @@ pbo_apply_system_files() {
   # An older version does not know the request of the web UI.
   if ! grep -q "pbo-update.path" "${lib}"; then
     systemctl disable --quiet --now pbo-update.path pbo-update-recover.service 2>/dev/null || true
-    # shellcheck disable=SC2031
     rm -f "${PBO_SYSTEMD_DIR:?}/pbo-update.path" "${PBO_SYSTEMD_DIR:?}/pbo-update-recover.service"
   fi
 }

@@ -340,9 +340,9 @@ cases_request() {
     update --requested; consistent v1.1.0; [[ -e "${W}/victim/file" && ! -e "${W}/data/update-request" ]] || bad "the link was followed"
   fi
 
-  CASE=conf; setup s; runner; printf '# x\nREPO=me/fork\nRELEASES_URL=http://127.0.0.1:9/pbo/\n' >"${W}/etc/update.conf"; update --requested; consistent v1.1.0
+  CASE=conf; setup s; runner; printf '# x\nREPO=me/fork\nRELEASES_URL=http://127.0.0.1:9/pbo/\n' >"${W}/etc/update.conf"; chmod 644 "${W}/etc/update.conf"; update --requested; consistent v1.1.0
   grep -q "curl.* http://127.0.0.1:9/pbo/releases" "${W}/calls" || bad "RELEASES_URL not used"
-  CASE=conf-injection; setup s; runner; printf 'REPO=$(touch %s/owned)/x\n' "${W}" >"${W}/etc/update.conf"; update; [[ ! -e "${W}/owned" ]] || bad "executed"; ((CODE != 0)) || bad "accepted"
+  CASE=conf-injection; setup s; runner; printf 'REPO=$(touch %s/owned)/x\n' "${W}" >"${W}/etc/update.conf"; chmod 644 "${W}/etc/update.conf"; update; [[ ! -e "${W}/owned" ]] || bad "executed"; ((CODE != 0)) || bad "accepted"
 }
 
 # Every call of an update, one at a time. $1/$2: which part.
